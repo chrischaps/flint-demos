@@ -1,0 +1,12 @@
+# Flint demos: whole scenes made with the Flint engine, to watch or walk
+# through. This file marks the project root; every flint command, the viewer
+# and the player read it from any folder here, so none needs --schemas.
+
+[project]
+id = "flint-demos"
+# The engine's components and archetypes, then the room-builder layer the
+# demos are written in (`furniture`, `wall`, `door`, ...). Both come from the
+# engine subtree at engine/.
+schemas = ["engine/schemas", "engine/schemas/examples"]
+# What `flint play` opens when no scene is named.
+scene = "demos/plaintext/plaintext.scene.toml"

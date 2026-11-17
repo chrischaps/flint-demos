@@ -1,0 +1,1707 @@
+# Plaintext: a showcase film that plays itself (about 52 seconds).
+#
+#   flint play demos/plaintext/plaintext.scene.toml
+#
+# A roof garden above a city, at night, in the rain. Somebody has left an old
+# terminal on under an awning. It wakes, and the things nearest it turn to
+# text; then the roof does, and the city, and the film falls off the edge
+# into what the world is written in. At the bottom of it is the file you are
+# reading. One number in it is changed: the sun's. The world is drawn again
+# from the east, and it is morning.
+#
+# The joke is that it is true. This scene is a text file, the sun really is
+# the three numbers at [entities.sun.light], and the line the film retypes
+# is the one the director then sets.
+#
+# Nothing here is driven by hand: scripts/plaintext.rhai is the director (the
+# shot list, the camera, the styles, the light), on game time, so a capture
+# plays the same every run:
+#
+#   flint-player demos/plaintext/plaintext.scene.toml --frame-step 0.0166667 \
+#     --screenshot out/frame.png --screenshot-every 0.0166667 --exit-after 52
+#   flint render demos/plaintext/plaintext.scene.toml --scripts --time 22 -o page.png
+#
+# What is made by hand and what is grown:
+#   models/*.glb      the roof, its clutter, the terminal, the neon sun and the
+#                     four towers, modelled in Blender by tools/make_props.py
+#   specs/*.toml      the plum and the potted shrubs (living props) and the
+#                     street's texture, grown by `flint gen`'s generators
+#   particles/*.toml  the rain, the vent's steam and the petals
+#   mask.png          where the grass grows, and the city below, laid out
+#                     together by tools/lay_out.py
+#
+# README.md beside this file has the shot list.
+
+[scene]
+name = "Plaintext"
+version = "1.0"
+description = "A self-playing film: a roof garden at night turns to text, one line is changed, and it is morning"
+
+# The field everything living keeps time by: restless in the rain, and the
+# director lets it settle when the sun comes up.
+[wooze]
+preset = "linklater"
+amplitude = 0.7
+
+[living]
+shadows = "blended"
+
+# Where `flint render` stands with no script: by the south parapet, looking
+# across the garden at the terminal.
+[camera]
+position = [3.5, 1.7, 7.4]
+target = [-4.0, 1.2, 0.2]
+fov = 50.0
+
+[environment]
+ambient_sky = [0.06, 0.08, 0.15]
+ambient_ground = [0.10, 0.07, 0.07]
+
+# The scene's own picture: night. The director moves the fog and the grade
+# with the sky, and lays the text over all of it.
+[post_process]
+exposure = 1.0
+bloom_enabled = true
+bloom_intensity = 0.16
+bloom_threshold = 1.0
+vignette_enabled = true
+vignette_intensity = 0.42
+ssao_enabled = true
+ssao_radius = 0.5
+ssao_intensity = 0.8
+ssao_samples = 16
+fog_enabled = true
+fog_color = [0.04, 0.045, 0.085]
+fog_density = 0.006
+fog_start = 20.0
+fog_end = 260.0
+film_grain = 0.035
+grade_lift = [0.004, 0.008, 0.02]
+grade_gain = [0.96, 1.0, 1.08]
+
+# The text the world is under, before anything shows it: green phosphor on
+# near black, as the built-in `matrix` look has it. `reveal = 0` keeps it off
+# the frame until the director opens it (and `scope = "entities"` first, so
+# single props can go over one at a time).
+[post_process.styles.ascii]
+scope = "entities"
+cell = 10.0
+color = "palette"
+palette = "phosphor"
+ground = "dim"
+ramp = "detailed"
+contrast = 1.6
+glow = 0.6
+background = 0.04
+exposure = 1.0
+edges = 0.8
+order = 0.2                              # before the code rain and the wire, which draw over the text
+temporal = "reproject"
+
+[entities.director]
+
+[entities.director.script]
+source = "plaintext.rhai"
+
+# --- Light: the director moves all of this from night to morning ---
+
+[entities.sky]
+
+[entities.sky.sky]
+zenith_color = [0.006, 0.008, 0.022, 1.0]
+horizon_color = [0.05, 0.035, 0.075, 1.0]
+haze_color = [0.13, 0.07, 0.10, 0.6]
+cloud_tint = [0.07, 0.06, 0.105, 0.9]
+cloud_coverage = 0.72
+cloud_density = 0.4
+sun_glow = 0.0
+star_opacity = 0.15
+
+# The sun. These three numbers are the ones the film changes.
+[entities.sun]
+
+[entities.sun.transform]
+position = [60, 0, 0]
+
+[entities.sun.light]
+type = "directional"
+direction = [0.96, -0.24, 0.30]          # toward the sun: below the roofline
+color = [1.0, 0.62, 0.38]
+intensity = 0.0
+
+# What a city gives back to the underside of its own clouds
+[entities.skyglow]
+
+[entities.skyglow.transform]
+position = [0, 40, 0]
+
+[entities.skyglow.light]
+type = "directional"
+direction = [-0.3, 0.85, 0.42]
+color = [0.42, 0.50, 0.85]
+intensity = 0.55
+cast_shadows = false
+
+# --- The building, and the streets it stands in ---
+
+[entities.street]
+archetype = "furniture"
+
+[entities.street.transform]
+position = [0, 0, 0]
+
+[entities.street.bounds]
+min = [-420, -47.6, -420]
+max = [420, -46.6, 420]
+
+[entities.street.material]
+texture = "plaintext_street"
+texture_scale = 0.02
+roughness = 0.35
+metallic = 0.0
+
+[entities.city]
+
+[entities.city.transform]
+position = [0, 0, 0]
+
+[entities.home]
+parent = "city"
+
+[entities.home.transform]
+position = [0, 0, 0]
+
+[entities.home.model]
+asset = "home_tower"
+
+# --- The roof: made by hand (tools/make_props.py) ---
+
+[entities.roof]
+
+[entities.roof.transform]
+position = [0, 0, 0]
+
+[entities.deck]
+parent = "roof"
+
+[entities.deck.transform]
+position = [0, 0, 0]
+
+[entities.deck.model]
+asset = "roof_deck"
+
+[entities.bulkhead]
+parent = "roof"
+
+[entities.bulkhead.transform]
+position = [-8.2, 0, -5.6]
+
+[entities.bulkhead.model]
+asset = "bulkhead"
+
+[entities.door_glow]
+
+[entities.door_glow.transform]
+position = [-7.75, 2.4, -3.5]
+
+[entities.door_glow.light]
+type = "point"
+color = [1.0, 0.62, 0.30]
+intensity = 2.6
+range = 7.5
+
+[entities.antenna]
+parent = "roof"
+
+[entities.antenna.transform]
+position = [-9.3, 2.9, -6.2]
+rotation = [0, 200, 0]
+
+[entities.antenna.model]
+asset = "antenna"
+
+[entities.water_tower]
+parent = "roof"
+
+[entities.water_tower.transform]
+position = [-1.4, 0, -5.9]
+rotation = [0, 30, 0]
+
+[entities.water_tower.model]
+asset = "water_tower"
+
+[entities.skylight]
+parent = "roof"
+
+[entities.skylight.transform]
+position = [4.6, 0, -5.4]
+
+[entities.skylight.model]
+asset = "skylight"
+
+[entities.skylight_glow]
+
+[entities.skylight_glow.transform]
+position = [4.6, 1.5, -5.4]
+
+[entities.skylight_glow.light]
+type = "point"
+color = [0.45, 0.80, 1.0]
+intensity = 1.6
+range = 7.0
+
+[entities.ac_a]
+parent = "roof"
+
+[entities.ac_a.transform]
+position = [9.4, 0, -7.0]
+rotation = [0, 270, 0]
+
+[entities.ac_a.model]
+asset = "ac_unit"
+
+[entities.ac_b]
+parent = "roof"
+
+[entities.ac_b.transform]
+position = [9.4, 0, -5.0]
+rotation = [0, 270, 0]
+
+[entities.ac_b.model]
+asset = "ac_unit"
+
+[entities.vent]
+parent = "roof"
+
+[entities.vent.transform]
+position = [7.2, 0, -7.6]
+rotation = [0, 140, 0]
+
+[entities.vent.model]
+asset = "vent_stack"
+
+[entities.steam]
+
+[entities.steam.transform]
+position = [7.2, 1.85, -7.6]
+
+[entities.steam.particle_effect]
+effect = "plaintext_steam"
+
+# Two festoons of bulbs: from the stair hut and from the water tower, each
+# out to a pole of its own.
+[entities.festoon_a]
+parent = "roof"
+
+[entities.festoon_a.transform]
+position = [-4.25, 0, -1.15]
+rotation = [0, 134.0, 0]
+
+[entities.festoon_a.model]
+asset = "string_lights"
+
+[entities.festoon_a_glow]
+
+[entities.festoon_a_glow.transform]
+position = [-4.2, 1.7, -0.95]
+
+[entities.festoon_a_glow.light]
+type = "point"
+color = [1.0, 0.66, 0.32]
+intensity = 2.2
+range = 8.0
+
+[entities.festoon_b]
+parent = "roof"
+
+[entities.festoon_b.transform]
+position = [3.25, 0, -3.6]
+rotation = [0, 164.7, 0]
+
+[entities.festoon_b.model]
+asset = "string_lights"
+
+[entities.festoon_b_glow]
+
+[entities.festoon_b_glow.transform]
+position = [3.25, 1.7, -3.6]
+
+[entities.festoon_b_glow.light]
+type = "point"
+color = [1.0, 0.66, 0.32]
+intensity = 2.2
+range = 8.0
+
+# The neon sun on the east parapet: dead, until the real one is behind it.
+# Its tubes face west, across the garden.
+[entities.sign]
+parent = "roof"
+
+[entities.sign.transform]
+position = [10.3, 0, 0.4]
+rotation = [0, 270, 0]
+
+[entities.sign.model]
+asset = "neon_sun"
+
+[entities.sign_glow]
+
+[entities.sign_glow.transform]
+position = [9.6, 2.9, 0.4]
+
+[entities.sign_glow.light]
+type = "point"
+color = [1.0, 0.45, 0.22]
+intensity = 0.0
+range = 11.0
+
+# --- The bench under the awning, and the terminal somebody left on.
+#     Its screen faces east. ---
+
+[entities.bench]
+parent = "roof"
+
+[entities.bench.transform]
+position = [-8.0, 0, 0.6]
+rotation = [0, 90, 0]
+
+[entities.bench.model]
+asset = "workbench"
+
+[entities.terminal]
+parent = "roof"
+
+[entities.terminal.transform]
+position = [-8.125, 0.85, 0.6]
+rotation = [0, 90, 0]
+
+[entities.terminal.model]
+asset = "terminal"
+
+[entities.screen_glow]
+
+[entities.screen_glow.transform]
+position = [-6.9, 1.35, 0.6]
+
+[entities.screen_glow.light]
+type = "point"
+color = [0.30, 1.0, 0.45]
+intensity = 0.0
+range = 5.5
+
+[entities.chair]
+parent = "roof"
+
+[entities.chair.transform]
+position = [-6.5, 0, 1.7]
+rotation = [0, 235, 0]
+
+[entities.chair.model]
+asset = "chair"
+
+[entities.clutter]
+parent = "roof"
+
+[entities.clutter.transform]
+position = [-8.4, 0, 2.6]
+rotation = [0, 70, 0]
+
+[entities.clutter.model]
+asset = "clutter"
+
+# --- The garden. Beds first: tools/lay_out.py grows grass at the same places. ---
+
+[entities.bed_a]
+parent = "roof"
+[entities.bed_a.transform]
+position = [-6.2, 0, 7.3]
+[entities.bed_a.model]
+asset = "planter_long"
+
+[entities.bed_b]
+parent = "roof"
+[entities.bed_b.transform]
+position = [-1.6, 0, 7.3]
+[entities.bed_b.model]
+asset = "planter_long"
+
+[entities.bed_c]
+parent = "roof"
+[entities.bed_c.transform]
+position = [3.0, 0, 7.3]
+[entities.bed_c.model]
+asset = "planter_long"
+
+[entities.bed_d]
+parent = "roof"
+[entities.bed_d.transform]
+position = [7.6, 0, 7.3]
+[entities.bed_d.model]
+asset = "planter_long"
+
+[entities.bed_e]
+parent = "roof"
+[entities.bed_e.transform]
+position = [8.9, 0, 2.6]
+rotation = [0, 90, 0]
+[entities.bed_e.model]
+asset = "planter_long"
+
+[entities.bed_f]
+parent = "roof"
+[entities.bed_f.transform]
+position = [8.9, 0, -2.0]
+rotation = [0, 90, 0]
+[entities.bed_f.model]
+asset = "planter_long"
+
+[entities.bed_g]
+parent = "roof"
+[entities.bed_g.transform]
+position = [-3.4, 0, -2.2]
+[entities.bed_g.model]
+asset = "planter_long"
+
+[entities.meadow]
+
+[entities.meadow.transform]
+position = [-12, 0.44, -9]               # the mask's minimum corner, at the soil's height
+
+[entities.meadow.grass_ground]
+mask = "mask.png"
+width = 24.0
+depth = 18.0
+scale_by_mask = true
+"grass.density" = 900.0
+"grass.max_distance" = 40.0
+"grass.fade_start" = 30.0
+"grass.blade_width" = 0.03
+"grass.blade_height" = 0.42
+"grass.height_variation" = 0.6
+"grass.color_base" = [0.05, 0.12, 0.06]
+"grass.color_tip" = [0.36, 0.56, 0.26]
+"grass.color_dry" = [0.62, 0.60, 0.34]
+"grass.dry_amount" = 0.25
+"grass.wind_direction" = [0.9, 0.0, 0.3]
+"grass.wind_speed" = 1.8
+"grass.wind_strength" = 0.12
+"grass.density_threshold" = 0.06
+"grass.wooze" = true
+"grass.wooze_amplitude" = 0.1
+"grass.wooze_wavelength" = 1.2
+
+# The plum, in its drum
+[entities.drum]
+parent = "roof"
+
+[entities.drum.transform]
+position = [2.4, 0, 0.9]
+
+[entities.drum.model]
+asset = "planter_round"
+
+[entities.plum]
+
+[entities.plum.transform]
+position = [2.4, 0.62, 0.9]
+rotation = [0, 40, 0]
+
+[entities.plum.model]
+asset = "plaintext_plum"
+
+[entities.plum.living_prop]
+lineage_seed = 61
+
+[entities.petals]
+
+[entities.petals.transform]
+position = [2.4, 3.6, 0.9]
+
+[entities.petals.particle_effect]
+effect = "plaintext_petals"
+autoplay = false
+
+# Pots, and what grows in them
+[entities.pot_a]
+parent = "roof"
+[entities.pot_a.transform]
+position = [-6.6, 0, -3.3]
+[entities.pot_a.model]
+asset = "pot"
+[entities.shrub_a]
+[entities.shrub_a.transform]
+position = [-6.6, 0.40, -3.3]
+scale = [1.25, 1.25, 1.25]
+[entities.shrub_a.model]
+asset = "plaintext_shrub"
+[entities.shrub_a.living_prop]
+lineage_seed = 83
+
+[entities.pot_b]
+parent = "roof"
+[entities.pot_b.transform]
+position = [-9.9, 0, -3.3]
+rotation = [0, 50, 0]
+[entities.pot_b.model]
+asset = "pot"
+[entities.shrub_b]
+[entities.shrub_b.transform]
+position = [-9.9, 0.40, -3.3]
+rotation = [0, 110, 0]
+scale = [0.95, 0.95, 0.95]
+[entities.shrub_b.model]
+asset = "plaintext_shrub"
+[entities.shrub_b.living_prop]
+lineage_seed = 84
+
+[entities.pot_c]
+parent = "roof"
+[entities.pot_c.transform]
+position = [-6.9, 0, -0.9]
+rotation = [0, 120, 0]
+scale = [0.8, 0.8, 0.8]
+[entities.pot_c.model]
+asset = "pot"
+[entities.shrub_c]
+[entities.shrub_c.transform]
+position = [-6.9, 0.32, -0.9]
+rotation = [0, 200, 0]
+scale = [0.8, 0.8, 0.8]
+[entities.shrub_c.model]
+asset = "plaintext_shrub"
+[entities.shrub_c.living_prop]
+lineage_seed = 85
+
+[entities.pot_d]
+parent = "roof"
+[entities.pot_d.transform]
+position = [-0.9, 0, 5.2]
+rotation = [0, 10, 0]
+scale = [1.1, 1.1, 1.1]
+[entities.pot_d.model]
+asset = "pot"
+[entities.shrub_d]
+[entities.shrub_d.transform]
+position = [-0.9, 0.44, 5.2]
+rotation = [0, 290, 0]
+scale = [1.4, 1.4, 1.4]
+[entities.shrub_d.model]
+asset = "plaintext_shrub"
+[entities.shrub_d.living_prop]
+lineage_seed = 86
+
+[entities.pot_e]
+parent = "roof"
+[entities.pot_e.transform]
+position = [5.3, 0, 3.6]
+rotation = [0, 80, 0]
+[entities.pot_e.model]
+asset = "pot"
+[entities.shrub_e]
+[entities.shrub_e.transform]
+position = [5.3, 0.40, 3.6]
+rotation = [0, 30, 0]
+scale = [1.1, 1.1, 1.1]
+[entities.shrub_e.model]
+asset = "plaintext_shrub"
+[entities.shrub_e.living_prop]
+lineage_seed = 87
+
+[entities.pot_f]
+parent = "roof"
+[entities.pot_f.transform]
+position = [0.9, 0, -3.0]
+rotation = [0, 160, 0]
+scale = [0.9, 0.9, 0.9]
+[entities.pot_f.model]
+asset = "pot"
+[entities.shrub_f]
+[entities.shrub_f.transform]
+position = [0.9, 0.36, -3.0]
+rotation = [0, 250, 0]
+scale = [1.0, 1.0, 1.0]
+[entities.shrub_f.model]
+asset = "plaintext_shrub"
+[entities.shrub_f.living_prop]
+lineage_seed = 88
+
+# --- The rain: one slab of it, which the director carries with the camera ---
+
+[entities.rain]
+
+[entities.rain.transform]
+position = [0, 9, 0]
+
+[entities.rain.particle_effect]
+effect = "plaintext_rain"
+
+# --- city:begin (written by tools/lay_out.py; don't edit by hand)
+
+# The city: one tower to a block, laid out by tools/lay_out.py.
+
+[entities.block_w5_n4]
+parent = "city"
+[entities.block_w5_n4.transform]
+position = [-220.1, -46.6, -152.8]
+rotation = [0.0, 270, 0.0]
+scale = [1.09, 1.35, 1.09]
+[entities.block_w5_n4.model]
+asset = "tower_a"
+
+[entities.block_w5_n1]
+parent = "city"
+[entities.block_w5_n1.transform]
+position = [-220.3, -46.6, -38.6]
+rotation = [0.0, 270, 0.0]
+scale = [1.15, 0.99, 1.15]
+[entities.block_w5_n1.model]
+asset = "tower_d"
+
+[entities.block_w5_s1]
+parent = "city"
+[entities.block_w5_s1.transform]
+position = [-218.5, -46.6, 38.5]
+rotation = [0.0, 180, 0.0]
+scale = [1.09, 1.28, 1.09]
+[entities.block_w5_s1.model]
+asset = "tower_b"
+
+[entities.block_w5_s4]
+parent = "city"
+[entities.block_w5_s4.transform]
+position = [-221.4, -46.6, 151.0]
+rotation = [0.0, 0, 0.0]
+scale = [0.83, 1.87, 0.83]
+[entities.block_w5_s4.model]
+asset = "tower_c"
+
+[entities.block_w4_n5]
+parent = "city"
+[entities.block_w4_n5.transform]
+position = [-176.4, -46.6, -189.6]
+rotation = [0.0, 270, 0.0]
+scale = [1.02, 1.61, 1.02]
+[entities.block_w4_n5.model]
+asset = "tower_b"
+
+[entities.block_w4_n4]
+parent = "city"
+[entities.block_w4_n4.transform]
+position = [-176.8, -46.6, -152.5]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 1.64, 0.83]
+[entities.block_w4_n4.model]
+asset = "tower_c"
+
+[entities.block_w4_n3]
+parent = "city"
+[entities.block_w4_n3.transform]
+position = [-175.9, -46.6, -113.7]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 1.07, 0.83]
+[entities.block_w4_n3.model]
+asset = "tower_c"
+
+[entities.block_w4_n2]
+parent = "city"
+[entities.block_w4_n2.transform]
+position = [-176.6, -46.6, -76.0]
+rotation = [0.0, 0, 0.0]
+scale = [1.12, 1.61, 1.12]
+[entities.block_w4_n2.model]
+asset = "tower_d"
+
+[entities.block_w4_n1]
+parent = "city"
+[entities.block_w4_n1.transform]
+position = [-175.4, -46.6, -37.2]
+rotation = [0.0, 90, 0.0]
+scale = [1.23, 1.48, 1.23]
+[entities.block_w4_n1.model]
+asset = "tower_a"
+
+[entities.block_w4_s0]
+parent = "city"
+[entities.block_w4_s0.transform]
+position = [-175.6, -46.6, -0.4]
+rotation = [0.0, 270, 0.0]
+scale = [1.15, 1.64, 1.15]
+[entities.block_w4_s0.model]
+asset = "tower_d"
+
+[entities.block_w4_s2]
+parent = "city"
+[entities.block_w4_s2.transform]
+position = [-175.3, -46.6, 75.3]
+rotation = [0.0, 270, 0.0]
+scale = [0.95, 1.59, 0.95]
+[entities.block_w4_s2.model]
+asset = "tower_b"
+
+[entities.block_w4_s3]
+parent = "city"
+[entities.block_w4_s3.transform]
+position = [-176.9, -46.6, 114.3]
+rotation = [0.0, 180, 0.0]
+scale = [0.99, 1.48, 0.99]
+[entities.block_w4_s3.model]
+asset = "tower_b"
+
+[entities.block_w4_s4]
+parent = "city"
+[entities.block_w4_s4.transform]
+position = [-175.2, -46.6, 151.8]
+rotation = [0.0, 90, 0.0]
+scale = [1.06, 1.15, 1.06]
+[entities.block_w4_s4.model]
+asset = "tower_b"
+
+[entities.block_w4_s5]
+parent = "city"
+[entities.block_w4_s5.transform]
+position = [-177.3, -46.6, 190.2]
+rotation = [0.0, 0, 0.0]
+scale = [1.07, 1.56, 1.07]
+[entities.block_w4_s5.model]
+asset = "tower_b"
+
+[entities.block_w3_n5]
+parent = "city"
+[entities.block_w3_n5.transform]
+position = [-131.7, -46.6, -190.3]
+rotation = [0.0, 90, 0.0]
+scale = [1.11, 1.90, 1.11]
+[entities.block_w3_n5.model]
+asset = "tower_a"
+
+[entities.block_w3_n4]
+parent = "city"
+[entities.block_w3_n4.transform]
+position = [-132.8, -46.6, -152.8]
+rotation = [0.0, 0, 0.0]
+scale = [1.19, 1.50, 1.19]
+[entities.block_w3_n4.model]
+asset = "tower_b"
+
+[entities.block_w3_n3]
+parent = "city"
+[entities.block_w3_n3.transform]
+position = [-130.9, -46.6, -114.3]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 0.96, 0.83]
+[entities.block_w3_n3.model]
+asset = "tower_c"
+
+[entities.block_w3_n2]
+parent = "city"
+[entities.block_w3_n2.transform]
+position = [-132.5, -46.6, -75.5]
+rotation = [0.0, 0, 0.0]
+scale = [1.11, 1.37, 1.11]
+[entities.block_w3_n2.model]
+asset = "tower_a"
+
+[entities.block_w3_n1]
+parent = "city"
+[entities.block_w3_n1.transform]
+position = [-130.8, -46.6, -37.5]
+rotation = [0.0, 90, 0.0]
+scale = [1.20, 1.22, 1.20]
+[entities.block_w3_n1.model]
+asset = "tower_a"
+
+[entities.block_w3_s0]
+parent = "city"
+[entities.block_w3_s0.transform]
+position = [-130.8, -46.6, 0.6]
+rotation = [0.0, 90, 0.0]
+scale = [1.06, 1.60, 1.06]
+[entities.block_w3_s0.model]
+asset = "tower_a"
+
+[entities.block_w3_s1]
+parent = "city"
+[entities.block_w3_s1.transform]
+position = [-133.5, -46.6, 38.5]
+rotation = [0.0, 180, 0.0]
+scale = [1.07, 1.01, 1.07]
+[entities.block_w3_s1.model]
+asset = "tower_a"
+
+[entities.block_w3_s2]
+parent = "city"
+[entities.block_w3_s2.transform]
+position = [-132.7, -46.6, 75.7]
+rotation = [0.0, 180, 0.0]
+scale = [1.19, 1.35, 1.19]
+[entities.block_w3_s2.model]
+asset = "tower_b"
+
+[entities.block_w3_s3]
+parent = "city"
+[entities.block_w3_s3.transform]
+position = [-132.1, -46.6, 114.9]
+rotation = [0.0, 90, 0.0]
+scale = [1.00, 1.15, 1.00]
+[entities.block_w3_s3.model]
+asset = "tower_d"
+
+[entities.block_w3_s4]
+parent = "city"
+[entities.block_w3_s4.transform]
+position = [-133.5, -46.6, 152.0]
+rotation = [0.0, 0, 0.0]
+scale = [1.27, 1.04, 1.27]
+[entities.block_w3_s4.model]
+asset = "tower_d"
+
+[entities.block_w2_n4]
+parent = "city"
+[entities.block_w2_n4.transform]
+position = [-87.5, -46.6, -152.7]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 1.50, 0.83]
+[entities.block_w2_n4.model]
+asset = "tower_c"
+
+[entities.block_w2_n3]
+parent = "city"
+[entities.block_w2_n3.transform]
+position = [-88.3, -46.6, -115.0]
+rotation = [0.0, 270, 0.0]
+scale = [1.08, 1.70, 1.08]
+[entities.block_w2_n3.model]
+asset = "tower_d"
+
+[entities.block_w2_n2]
+parent = "city"
+[entities.block_w2_n2.transform]
+position = [-88.4, -46.6, -76.7]
+rotation = [0.0, 90, 0.0]
+scale = [1.20, 1.24, 1.20]
+[entities.block_w2_n2.model]
+asset = "tower_a"
+
+[entities.block_w2_n1]
+parent = "city"
+[entities.block_w2_n1.transform]
+position = [-89.3, -46.6, -37.1]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 0.89, 0.83]
+[entities.block_w2_n1.model]
+asset = "tower_c"
+
+[entities.block_w2_s0]
+parent = "city"
+[entities.block_w2_s0.transform]
+position = [-87.1, -46.6, -0.3]
+rotation = [0.0, 0, 0.0]
+scale = [1.29, 0.87, 1.29]
+[entities.block_w2_s0.model]
+asset = "tower_a"
+
+[entities.block_w2_s1]
+parent = "city"
+[entities.block_w2_s1.transform]
+position = [-88.3, -46.6, 38.4]
+rotation = [0.0, 90, 0.0]
+scale = [1.20, 1.52, 1.20]
+[entities.block_w2_s1.model]
+asset = "tower_d"
+
+[entities.block_w2_s2]
+parent = "city"
+[entities.block_w2_s2.transform]
+position = [-86.9, -46.6, 76.7]
+rotation = [0.0, 270, 0.0]
+scale = [0.98, 1.58, 0.98]
+[entities.block_w2_s2.model]
+asset = "tower_a"
+
+[entities.block_w2_s3]
+parent = "city"
+[entities.block_w2_s3.transform]
+position = [-87.4, -46.6, 113.6]
+rotation = [0.0, 180, 0.0]
+scale = [1.19, 1.17, 1.19]
+[entities.block_w2_s3.model]
+asset = "tower_d"
+
+[entities.block_w2_s4]
+parent = "city"
+[entities.block_w2_s4.transform]
+position = [-86.5, -46.6, 151.4]
+rotation = [0.0, 270, 0.0]
+scale = [1.02, 1.58, 1.02]
+[entities.block_w2_s4.model]
+asset = "tower_b"
+
+[entities.block_w1_n4]
+parent = "city"
+[entities.block_w1_n4.transform]
+position = [-43.4, -46.6, -152.5]
+rotation = [0.0, 90, 0.0]
+scale = [1.06, 1.50, 1.06]
+[entities.block_w1_n4.model]
+asset = "tower_b"
+
+[entities.block_w1_n3]
+parent = "city"
+[entities.block_w1_n3.transform]
+position = [-43.7, -46.6, -114.3]
+rotation = [0.0, 90, 0.0]
+scale = [1.01, 1.18, 1.01]
+[entities.block_w1_n3.model]
+asset = "tower_b"
+
+[entities.block_w1_n2]
+parent = "city"
+[entities.block_w1_n2.transform]
+position = [-44.0, -46.6, -76.8]
+rotation = [0.0, 90, 0.0]
+scale = [0.99, 0.98, 0.99]
+[entities.block_w1_n2.model]
+asset = "tower_b"
+
+[entities.block_w1_n1]
+parent = "city"
+[entities.block_w1_n1.transform]
+position = [-42.7, -46.6, -38.3]
+rotation = [0.0, 180, 0.0]
+scale = [0.97, 1.49, 0.97]
+[entities.block_w1_n1.model]
+asset = "tower_a"
+
+[entities.block_w1_s0]
+parent = "city"
+[entities.block_w1_s0.transform]
+position = [-44.2, -46.6, 0.0]
+rotation = [0.0, 180, 0.0]
+scale = [1.13, 1.04, 1.13]
+[entities.block_w1_s0.model]
+asset = "tower_d"
+
+[entities.block_w1_s1]
+parent = "city"
+[entities.block_w1_s1.transform]
+position = [-43.2, -46.6, 37.4]
+rotation = [0.0, 270, 0.0]
+scale = [1.02, 1.28, 1.02]
+[entities.block_w1_s1.model]
+asset = "tower_a"
+
+[entities.block_w1_s2]
+parent = "city"
+[entities.block_w1_s2.transform]
+position = [-45.4, -46.6, 76.5]
+rotation = [0.0, 0, 0.0]
+scale = [1.26, 1.54, 1.26]
+[entities.block_w1_s2.model]
+asset = "tower_d"
+
+[entities.block_w1_s3]
+parent = "city"
+[entities.block_w1_s3.transform]
+position = [-45.5, -46.6, 114.7]
+rotation = [0.0, 0, 0.0]
+scale = [1.00, 1.28, 1.00]
+[entities.block_w1_s3.model]
+asset = "tower_a"
+
+[entities.block_w1_s4]
+parent = "city"
+[entities.block_w1_s4.transform]
+position = [-45.4, -46.6, 152.7]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 1.16, 0.83]
+[entities.block_w1_s4.model]
+asset = "tower_c"
+
+[entities.block_e0_n5]
+parent = "city"
+[entities.block_e0_n5.transform]
+position = [-1.1, -46.6, -189.9]
+rotation = [0.0, 270, 0.0]
+scale = [1.01, 1.45, 1.01]
+[entities.block_e0_n5.model]
+asset = "tower_a"
+
+[entities.block_e0_n4]
+parent = "city"
+[entities.block_e0_n4.transform]
+position = [1.4, -46.6, -152.4]
+rotation = [0.0, 90, 0.0]
+scale = [0.96, 1.79, 0.96]
+[entities.block_e0_n4.model]
+asset = "tower_b"
+
+[entities.block_e0_n3]
+parent = "city"
+[entities.block_e0_n3.transform]
+position = [-0.6, -46.6, -113.9]
+rotation = [0.0, 180, 0.0]
+scale = [1.09, 1.17, 1.09]
+[entities.block_e0_n3.model]
+asset = "tower_a"
+
+[entities.block_e0_n2]
+parent = "city"
+[entities.block_e0_n2.transform]
+position = [1.4, -46.6, -75.7]
+rotation = [0.0, 270, 0.0]
+scale = [1.06, 1.19, 1.06]
+[entities.block_e0_n2.model]
+asset = "tower_b"
+
+[entities.block_e0_n1]
+parent = "city"
+[entities.block_e0_n1.transform]
+position = [1.5, -46.6, -38.5]
+rotation = [0.0, 270, 0.0]
+scale = [1.06, 1.21, 1.06]
+[entities.block_e0_n1.model]
+asset = "tower_b"
+
+[entities.block_e0_s1]
+parent = "city"
+[entities.block_e0_s1.transform]
+position = [-0.6, -46.6, 37.3]
+rotation = [0.0, 90, 0.0]
+scale = [1.24, 1.33, 1.24]
+[entities.block_e0_s1.model]
+asset = "tower_d"
+
+[entities.block_e0_s2]
+parent = "city"
+[entities.block_e0_s2.transform]
+position = [1.4, -46.6, 76.0]
+rotation = [0.0, 0, 0.0]
+scale = [1.00, 1.48, 1.00]
+[entities.block_e0_s2.model]
+asset = "tower_d"
+
+[entities.block_e0_s3]
+parent = "city"
+[entities.block_e0_s3.transform]
+position = [0.9, -46.6, 113.4]
+rotation = [0.0, 270, 0.0]
+scale = [0.98, 1.15, 0.98]
+[entities.block_e0_s3.model]
+asset = "tower_a"
+
+[entities.block_e0_s4]
+parent = "city"
+[entities.block_e0_s4.transform]
+position = [0.0, -46.6, 151.3]
+rotation = [0.0, 270, 0.0]
+scale = [1.13, 1.74, 1.13]
+[entities.block_e0_s4.model]
+asset = "tower_a"
+
+[entities.block_e0_s5]
+parent = "city"
+[entities.block_e0_s5.transform]
+position = [1.3, -46.6, 190.6]
+rotation = [0.0, 0, 0.0]
+scale = [0.83, 1.39, 0.83]
+[entities.block_e0_s5.model]
+asset = "tower_c"
+
+[entities.block_e1_n4]
+parent = "city"
+[entities.block_e1_n4.transform]
+position = [44.0, -46.6, -152.7]
+rotation = [0.0, 90, 0.0]
+scale = [1.03, 1.12, 1.03]
+[entities.block_e1_n4.model]
+asset = "tower_a"
+
+[entities.block_e1_n3]
+parent = "city"
+[entities.block_e1_n3.transform]
+position = [43.2, -46.6, -113.1]
+rotation = [0.0, 0, 0.0]
+scale = [0.83, 1.56, 0.83]
+[entities.block_e1_n3.model]
+asset = "tower_c"
+
+[entities.block_e1_n2]
+parent = "city"
+[entities.block_e1_n2.transform]
+position = [44.8, -46.6, -75.6]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 0.90, 0.83]
+[entities.block_e1_n2.model]
+asset = "tower_c"
+
+[entities.block_e1_n1]
+parent = "city"
+[entities.block_e1_n1.transform]
+position = [44.6, -46.6, -37.2]
+rotation = [0.0, 0, 0.0]
+scale = [1.24, 0.58, 1.24]
+[entities.block_e1_n1.model]
+asset = "tower_a"
+
+[entities.block_e1_s0]
+parent = "city"
+[entities.block_e1_s0.transform]
+position = [42.8, -46.6, 1.0]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 0.81, 0.83]
+[entities.block_e1_s0.model]
+asset = "tower_c"
+
+[entities.block_e1_s1]
+parent = "city"
+[entities.block_e1_s1.transform]
+position = [45.1, -46.6, 38.4]
+rotation = [0.0, 0, 0.0]
+scale = [0.83, 1.13, 0.83]
+[entities.block_e1_s1.model]
+asset = "tower_c"
+
+[entities.block_e1_s2]
+parent = "city"
+[entities.block_e1_s2.transform]
+position = [44.5, -46.6, 75.5]
+rotation = [0.0, 180, 0.0]
+scale = [1.04, 1.30, 1.04]
+[entities.block_e1_s2.model]
+asset = "tower_a"
+
+[entities.block_e1_s3]
+parent = "city"
+[entities.block_e1_s3.transform]
+position = [44.3, -46.6, 113.1]
+rotation = [0.0, 270, 0.0]
+scale = [1.24, 1.12, 1.24]
+[entities.block_e1_s3.model]
+asset = "tower_d"
+
+[entities.block_e1_s4]
+parent = "city"
+[entities.block_e1_s4.transform]
+position = [45.2, -46.6, 152.5]
+rotation = [0.0, 270, 0.0]
+scale = [1.01, 1.54, 1.01]
+[entities.block_e1_s4.model]
+asset = "tower_a"
+
+[entities.block_e1_s5]
+parent = "city"
+[entities.block_e1_s5.transform]
+position = [42.9, -46.6, 190.0]
+rotation = [0.0, 90, 0.0]
+scale = [1.10, 1.00, 1.10]
+[entities.block_e1_s5.model]
+asset = "tower_a"
+
+[entities.block_e2_n5]
+parent = "city"
+[entities.block_e2_n5.transform]
+position = [88.1, -46.6, -190.7]
+rotation = [0.0, 0, 0.0]
+scale = [0.83, 1.12, 0.83]
+[entities.block_e2_n5.model]
+asset = "tower_c"
+
+[entities.block_e2_n4]
+parent = "city"
+[entities.block_e2_n4.transform]
+position = [87.7, -46.6, -151.1]
+rotation = [0.0, 0, 0.0]
+scale = [1.09, 1.57, 1.09]
+[entities.block_e2_n4.model]
+asset = "tower_d"
+
+[entities.block_e2_n3]
+parent = "city"
+[entities.block_e2_n3.transform]
+position = [86.8, -46.6, -114.9]
+rotation = [0.0, 0, 0.0]
+scale = [1.20, 1.41, 1.20]
+[entities.block_e2_n3.model]
+asset = "tower_a"
+
+[entities.block_e2_n2]
+parent = "city"
+[entities.block_e2_n2.transform]
+position = [88.7, -46.6, -76.8]
+rotation = [0.0, 0, 0.0]
+scale = [1.23, 0.89, 1.23]
+[entities.block_e2_n2.model]
+asset = "tower_a"
+
+[entities.block_e2_n1]
+parent = "city"
+[entities.block_e2_n1.transform]
+position = [88.2, -46.6, -37.4]
+rotation = [0.0, 0, 0.0]
+scale = [0.83, 0.83, 0.83]
+[entities.block_e2_n1.model]
+asset = "tower_c"
+
+[entities.block_e2_s0]
+parent = "city"
+[entities.block_e2_s0.transform]
+position = [87.5, -46.6, -0.2]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 1.33, 0.83]
+[entities.block_e2_s0.model]
+asset = "tower_c"
+
+[entities.block_e2_s1]
+parent = "city"
+[entities.block_e2_s1.transform]
+position = [87.1, -46.6, 38.8]
+rotation = [0.0, 0, 0.0]
+scale = [1.26, 0.91, 1.26]
+[entities.block_e2_s1.model]
+asset = "tower_a"
+
+[entities.block_e2_s2]
+parent = "city"
+[entities.block_e2_s2.transform]
+position = [87.0, -46.6, 75.0]
+rotation = [0.0, 270, 0.0]
+scale = [1.03, 1.35, 1.03]
+[entities.block_e2_s2.model]
+asset = "tower_b"
+
+[entities.block_e2_s3]
+parent = "city"
+[entities.block_e2_s3.transform]
+position = [87.7, -46.6, 114.8]
+rotation = [0.0, 90, 0.0]
+scale = [1.20, 1.10, 1.20]
+[entities.block_e2_s3.model]
+asset = "tower_a"
+
+[entities.block_e2_s5]
+parent = "city"
+[entities.block_e2_s5.transform]
+position = [87.5, -46.6, 190.8]
+rotation = [0.0, 180, 0.0]
+scale = [0.96, 1.79, 0.96]
+[entities.block_e2_s5.model]
+asset = "tower_a"
+
+[entities.block_e3_n5]
+parent = "city"
+[entities.block_e3_n5.transform]
+position = [130.8, -46.6, -190.0]
+rotation = [0.0, 90, 0.0]
+scale = [1.26, 1.72, 1.26]
+[entities.block_e3_n5.model]
+asset = "tower_d"
+
+[entities.block_e3_n4]
+parent = "city"
+[entities.block_e3_n4.transform]
+position = [133.1, -46.6, -152.6]
+rotation = [0.0, 270, 0.0]
+scale = [1.14, 0.96, 1.14]
+[entities.block_e3_n4.model]
+asset = "tower_d"
+
+[entities.block_e3_n3]
+parent = "city"
+[entities.block_e3_n3.transform]
+position = [132.4, -46.6, -113.9]
+rotation = [0.0, 0, 0.0]
+scale = [1.26, 0.93, 1.26]
+[entities.block_e3_n3.model]
+asset = "tower_a"
+
+[entities.block_e3_n2]
+parent = "city"
+[entities.block_e3_n2.transform]
+position = [131.5, -46.6, -76.4]
+rotation = [0.0, 90, 0.0]
+scale = [1.24, 1.58, 1.24]
+[entities.block_e3_n2.model]
+asset = "tower_a"
+
+[entities.block_e3_n1]
+parent = "city"
+[entities.block_e3_n1.transform]
+position = [130.7, -46.6, -37.0]
+rotation = [0.0, 0, 0.0]
+scale = [0.83, 0.87, 0.83]
+[entities.block_e3_n1.model]
+asset = "tower_c"
+
+[entities.block_e3_s0]
+parent = "city"
+[entities.block_e3_s0.transform]
+position = [131.7, -46.6, 0.5]
+rotation = [0.0, 0, 0.0]
+scale = [0.83, 1.32, 0.83]
+[entities.block_e3_s0.model]
+asset = "tower_c"
+
+[entities.block_e3_s1]
+parent = "city"
+[entities.block_e3_s1.transform]
+position = [131.7, -46.6, 37.4]
+rotation = [0.0, 180, 0.0]
+scale = [0.83, 1.20, 0.83]
+[entities.block_e3_s1.model]
+asset = "tower_c"
+
+[entities.block_e3_s2]
+parent = "city"
+[entities.block_e3_s2.transform]
+position = [130.7, -46.6, 76.6]
+rotation = [0.0, 0, 0.0]
+scale = [1.05, 1.04, 1.05]
+[entities.block_e3_s2.model]
+asset = "tower_d"
+
+[entities.block_e3_s3]
+parent = "city"
+[entities.block_e3_s3.transform]
+position = [132.0, -46.6, 113.4]
+rotation = [0.0, 90, 0.0]
+scale = [1.11, 0.93, 1.11]
+[entities.block_e3_s3.model]
+asset = "tower_a"
+
+[entities.block_e3_s4]
+parent = "city"
+[entities.block_e3_s4.transform]
+position = [131.4, -46.6, 152.0]
+rotation = [0.0, 0, 0.0]
+scale = [1.29, 1.79, 1.29]
+[entities.block_e3_s4.model]
+asset = "tower_a"
+
+[entities.block_e4_n5]
+parent = "city"
+[entities.block_e4_n5.transform]
+position = [177.3, -46.6, -190.8]
+rotation = [0.0, 180, 0.0]
+scale = [1.00, 1.35, 1.00]
+[entities.block_e4_n5.model]
+asset = "tower_b"
+
+[entities.block_e4_n2]
+parent = "city"
+[entities.block_e4_n2.transform]
+position = [177.5, -46.6, -76.6]
+rotation = [0.0, 0, 0.0]
+scale = [1.25, 1.66, 1.25]
+[entities.block_e4_n2.model]
+asset = "tower_a"
+
+[entities.block_e4_n1]
+parent = "city"
+[entities.block_e4_n1.transform]
+position = [175.5, -46.6, -37.8]
+rotation = [0.0, 180, 0.0]
+scale = [1.07, 0.86, 1.07]
+[entities.block_e4_n1.model]
+asset = "tower_a"
+
+[entities.block_e4_s0]
+parent = "city"
+[entities.block_e4_s0.transform]
+position = [176.9, -46.6, 0.5]
+rotation = [0.0, 0, 0.0]
+scale = [0.83, 0.94, 0.83]
+[entities.block_e4_s0.model]
+asset = "tower_c"
+
+[entities.block_e4_s1]
+parent = "city"
+[entities.block_e4_s1.transform]
+position = [175.1, -46.6, 38.3]
+rotation = [0.0, 270, 0.0]
+scale = [1.07, 0.81, 1.07]
+[entities.block_e4_s1.model]
+asset = "tower_a"
+
+[entities.block_e4_s2]
+parent = "city"
+[entities.block_e4_s2.transform]
+position = [175.6, -46.6, 75.6]
+rotation = [0.0, 0, 0.0]
+scale = [1.07, 1.27, 1.07]
+[entities.block_e4_s2.model]
+asset = "tower_b"
+
+[entities.block_e4_s4]
+parent = "city"
+[entities.block_e4_s4.transform]
+position = [175.9, -46.6, 151.6]
+rotation = [0.0, 0, 0.0]
+scale = [1.05, 0.97, 1.05]
+[entities.block_e4_s4.model]
+asset = "tower_d"
+
+[entities.block_e5_n4]
+parent = "city"
+[entities.block_e5_n4.transform]
+position = [219.5, -46.6, -151.3]
+rotation = [0.0, 180, 0.0]
+scale = [1.28, 1.63, 1.28]
+[entities.block_e5_n4.model]
+asset = "tower_d"
+
+[entities.block_e5_n2]
+parent = "city"
+[entities.block_e5_n2.transform]
+position = [221.4, -46.6, -75.2]
+rotation = [0.0, 270, 0.0]
+scale = [1.21, 1.81, 1.21]
+[entities.block_e5_n2.model]
+asset = "tower_a"
+
+[entities.block_e5_s2]
+parent = "city"
+[entities.block_e5_s2.transform]
+position = [221.4, -46.6, 76.4]
+rotation = [0.0, 180, 0.0]
+scale = [0.96, 1.45, 0.96]
+[entities.block_e5_s2.model]
+asset = "tower_a"
+
+[entities.block_e5_s3]
+parent = "city"
+[entities.block_e5_s3.transform]
+position = [219.7, -46.6, 113.5]
+rotation = [0.0, 270, 0.0]
+scale = [1.10, 1.52, 1.10]
+[entities.block_e5_s3.model]
+asset = "tower_d"
+
+# What moves down there. Each is two lamps' worth of light on a dark box;
+# the director (scripts/plaintext.rhai, `drive`) moves them along the two
+# streets the film flies: the one south of the roof and the one east of it.
+
+[entities.car_00]
+archetype = "furniture"
+parent = "city"
+[entities.car_00.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_00.bounds]
+min = [-2.1, 0.0, -0.9]
+max = [2.1, 1.4, 0.9]
+[entities.car_00.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.08, 0.04, 1.0]
+emissive_scale = 1.6
+roughness = 0.4
+
+[entities.car_01]
+archetype = "furniture"
+parent = "city"
+[entities.car_01.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_01.bounds]
+min = [-2.1, 0.0, -0.9]
+max = [2.1, 1.4, 0.9]
+[entities.car_01.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.9, 0.7, 1.0]
+emissive_scale = 2.2
+roughness = 0.4
+
+[entities.car_02]
+archetype = "furniture"
+parent = "city"
+[entities.car_02.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_02.bounds]
+min = [-0.9, 0.0, -2.1]
+max = [0.9, 1.4, 2.1]
+[entities.car_02.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.08, 0.04, 1.0]
+emissive_scale = 1.6
+roughness = 0.4
+
+[entities.car_03]
+archetype = "furniture"
+parent = "city"
+[entities.car_03.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_03.bounds]
+min = [-0.9, 0.0, -2.1]
+max = [0.9, 1.4, 2.1]
+[entities.car_03.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.9, 0.7, 1.0]
+emissive_scale = 2.2
+roughness = 0.4
+
+[entities.car_04]
+archetype = "furniture"
+parent = "city"
+[entities.car_04.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_04.bounds]
+min = [-2.1, 0.0, -0.9]
+max = [2.1, 1.4, 0.9]
+[entities.car_04.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.08, 0.04, 1.0]
+emissive_scale = 1.6
+roughness = 0.4
+
+[entities.car_05]
+archetype = "furniture"
+parent = "city"
+[entities.car_05.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_05.bounds]
+min = [-2.1, 0.0, -0.9]
+max = [2.1, 1.4, 0.9]
+[entities.car_05.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.9, 0.7, 1.0]
+emissive_scale = 2.2
+roughness = 0.4
+
+[entities.car_06]
+archetype = "furniture"
+parent = "city"
+[entities.car_06.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_06.bounds]
+min = [-0.9, 0.0, -2.1]
+max = [0.9, 1.4, 2.1]
+[entities.car_06.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.08, 0.04, 1.0]
+emissive_scale = 1.6
+roughness = 0.4
+
+[entities.car_07]
+archetype = "furniture"
+parent = "city"
+[entities.car_07.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_07.bounds]
+min = [-0.9, 0.0, -2.1]
+max = [0.9, 1.4, 2.1]
+[entities.car_07.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.9, 0.7, 1.0]
+emissive_scale = 2.2
+roughness = 0.4
+
+[entities.car_08]
+archetype = "furniture"
+parent = "city"
+[entities.car_08.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_08.bounds]
+min = [-2.1, 0.0, -0.9]
+max = [2.1, 1.4, 0.9]
+[entities.car_08.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.08, 0.04, 1.0]
+emissive_scale = 1.6
+roughness = 0.4
+
+[entities.car_09]
+archetype = "furniture"
+parent = "city"
+[entities.car_09.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_09.bounds]
+min = [-2.1, 0.0, -0.9]
+max = [2.1, 1.4, 0.9]
+[entities.car_09.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.9, 0.7, 1.0]
+emissive_scale = 2.2
+roughness = 0.4
+
+[entities.car_10]
+archetype = "furniture"
+parent = "city"
+[entities.car_10.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_10.bounds]
+min = [-0.9, 0.0, -2.1]
+max = [0.9, 1.4, 2.1]
+[entities.car_10.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.08, 0.04, 1.0]
+emissive_scale = 1.6
+roughness = 0.4
+
+[entities.car_11]
+archetype = "furniture"
+parent = "city"
+[entities.car_11.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_11.bounds]
+min = [-0.9, 0.0, -2.1]
+max = [0.9, 1.4, 2.1]
+[entities.car_11.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.9, 0.7, 1.0]
+emissive_scale = 2.2
+roughness = 0.4
+
+[entities.car_12]
+archetype = "furniture"
+parent = "city"
+[entities.car_12.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_12.bounds]
+min = [-2.1, 0.0, -0.9]
+max = [2.1, 1.4, 0.9]
+[entities.car_12.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.08, 0.04, 1.0]
+emissive_scale = 1.6
+roughness = 0.4
+
+[entities.car_13]
+archetype = "furniture"
+parent = "city"
+[entities.car_13.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_13.bounds]
+min = [-2.1, 0.0, -0.9]
+max = [2.1, 1.4, 0.9]
+[entities.car_13.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.9, 0.7, 1.0]
+emissive_scale = 2.2
+roughness = 0.4
+
+[entities.car_14]
+archetype = "furniture"
+parent = "city"
+[entities.car_14.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_14.bounds]
+min = [-0.9, 0.0, -2.1]
+max = [0.9, 1.4, 2.1]
+[entities.car_14.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.08, 0.04, 1.0]
+emissive_scale = 1.6
+roughness = 0.4
+
+[entities.car_15]
+archetype = "furniture"
+parent = "city"
+[entities.car_15.transform]
+position = [0.0, -46.6, 0.0]
+[entities.car_15.bounds]
+min = [-0.9, 0.0, -2.1]
+max = [0.9, 1.4, 2.1]
+[entities.car_15.material]
+color = [0.02, 0.02, 0.025, 1.0]
+emissive = [1.0, 0.9, 0.7, 1.0]
+emissive_scale = 2.2
+roughness = 0.4
+
+# --- city:end

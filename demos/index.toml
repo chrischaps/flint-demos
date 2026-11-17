@@ -1,0 +1,32 @@
+# Every demo, what it is and what it shows. `flint examples --dir demos`
+# lists them; `flint examples --dir demos --check` fails when a scene here is
+# missing, a scene on disk isn't listed, or one fails `flint validate`.
+#
+#   film    plays itself from start to end, on game time
+#   place   somewhere to walk round
+#   bench   a scene for checking a demo's parts, not for watching
+
+[[example]]
+scene = "plaintext/plaintext.scene.toml"
+topic = "film"
+purpose = "Plaintext, 52 s: a roof garden at night turns into the text it is written in, and morning comes back when one number in the scene file is retyped"
+
+[[example]]
+scene = "kindling/kindling.scene.toml"
+topic = "film"
+purpose = "Kindling, 52 s: a stone circle among living trees drawn as a plan, a sketch and a wash, then lit; one script cuts and fades five looks"
+
+[[example]]
+scene = "understudy/understudy.scene.toml"
+topic = "film"
+purpose = "Understudy, a 28 s loop: a wooden mannequin walks out of a live clearing through a torn page into a world drawn in pencil, laid out as comic panels"
+
+[[example]]
+scene = "luminarium/luminarium.scene.toml"
+topic = "place"
+purpose = "The Luminarium: a hall of PBR materials, procedural textures, imported models, many coloured lights and cascaded shadows, to walk through"
+
+[[example]]
+scene = "kindling/props_check.scene.toml"
+topic = "bench"
+purpose = "Kindling's seven Blender props side by side, carved faces to the camera"

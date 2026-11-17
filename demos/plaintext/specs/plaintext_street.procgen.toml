@@ -1,0 +1,53 @@
+# Plaintext's streets, forty-six metres down: wet asphalt, patched and
+# stained, with nothing fine in it. It is only ever seen from the roof,
+# through rain, or as text.
+#
+#   flint gen demos/plaintext/specs/plaintext_street.procgen.toml -o street.png
+
+generator = "texture_v1"
+
+[meta]
+name = "plaintext_street"
+description = "Wet patched asphalt seen from a long way up"
+version = "1.0.0"
+tags = ["texture", "ground", "asphalt", "city", "plaintext"]
+
+[seed]
+mode = "fixed"
+value = 404
+
+[params]
+pattern = "pipeline"
+width = 1024
+height = 1024
+output_maps = ["albedo"]
+
+[[params.ops]]
+type = "noise_layer"
+output = "patches"
+noise_type = "perlin"
+frequency = 22.0
+octaves = 6
+scale_x = 1.0
+scale_y = 1.0
+
+[[params.ops]]
+type = "color_ramp"
+input = "patches"
+interpolation = "ease"
+
+[[params.ops.stops]]
+position = 0.3
+color = "#0B0C10"
+
+[[params.ops.stops]]
+position = 0.5
+color = "#15171D"
+
+[[params.ops.stops]]
+position = 0.66
+color = "#1E2027"
+
+[[params.ops.stops]]
+position = 0.82
+color = "#2A2A30"

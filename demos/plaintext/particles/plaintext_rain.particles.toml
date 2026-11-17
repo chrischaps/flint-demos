@@ -1,0 +1,25 @@
+# Plaintext's rain: a slab of it that the director carries with the camera,
+# so wherever the film looks it is raining there. Streaks, not drops: each
+# is stretched along its own fall.
+name = "plaintext_rain"
+seed = 1201
+
+[[emitters]]
+name = "streaks"
+emission_rate = 1500.0
+max_particles = 1400
+lifetime = [0.7, 0.9]
+speed = [15.0, 19.0]
+direction = [0.12, -1.0, 0.05]
+spread = 2.0
+gravity = [0, -3.0, 0]
+blend_mode = "additive"
+sort = "none"
+stretch = 0.035
+size = { start = [0.012, 0.012], end = [0.012, 0.012] }
+size_scale = [0.7, 1.4]
+color = { keys = [ { t = 0.0, v = [0.62, 0.74, 0.9, 0.0] }, { t = 0.15, v = [0.62, 0.74, 0.9, 0.42] }, { t = 1.0, v = [0.62, 0.74, 0.9, 0.3] } ] }
+
+[emitters.shape]
+kind = "box"
+extents = [13.0, 0.4, 11.0]

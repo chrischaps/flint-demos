@@ -1,0 +1,23 @@
+# What the engine and its tools write while you work
+/dist/
+/save/
+/screenshots/
+captures/
+traces/
+renders/
+out/
+frames/
+.flint/procgen-cache/
+.flint/input.user.toml
+.flint/viewer-edits.jsonl
+# A bare `flint render` writes here
+render.png
+
+# Rust build output (the engine's, built at engine/)
+target/
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

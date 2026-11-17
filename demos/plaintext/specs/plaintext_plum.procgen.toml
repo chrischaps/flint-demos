@@ -1,0 +1,59 @@
+# Plaintext's plum: the one old thing on the roof, grown crooked out of a
+# concrete drum and in blossom in the rain. Pale enough to read as the
+# brightest glyphs on the page once the world goes to text.
+#
+#   flint gen demos/plaintext/specs/plaintext_plum.procgen.toml --strip -o plum.png
+
+generator = "tree_v1"
+
+[meta]
+name = "plaintext_plum"
+description = "A crooked rooftop plum in blossom, never quite the same tree twice"
+version = "1.0.0"
+tags = ["tree", "vegetation", "blossom", "plum", "living", "plaintext"]
+
+[seed]
+mode = "fixed"
+value = 61
+
+[params]
+trunk_height = 2.3
+trunk_radius_base = 0.2
+trunk_radius_top = 0.09
+trunk_segments = 12
+radial_segments = 8
+trunk_curve_noise = 0.5                  # it has leaned into every wind up here
+bark_color_base = "#2A2024"
+bark_roughness = 0.9
+bark_normal_strength = 1.2
+branch_method = "lsystem"
+lsystem_iterations = 5
+branch_start = 0.4
+crown_radius = 2.5
+branch_angle_min = 30.0
+branch_angle_max = 62.0
+lsystem_angle_variation = 20.0
+branch_length_falloff = 0.7
+branch_radius_falloff = 0.56
+leaf_style = "billboard"
+leaf_density = 0.9
+leaves_per_tip = 7
+leaf_spread_radius = 0.36
+leaf_along_branch_density = 0.85
+leaf_along_branch_min_depth = 2
+leaf_size = 0.15
+leaf_size_variation = 0.35
+leaf_color_base = "#F0C4D2"
+leaf_shades = 4
+leaf_color_variation = 0.1
+leaf_season = 0.1
+leaf_season_variation = 0.1
+
+[living]
+lineage_seed = 61
+pose_ring = 8
+stagger = "per_branch"
+drift = { amplitude = 0.45, params = ["branch_angle", "lsystem_tropism", "trunk_curve"] }
+jitter = { amplitude = 0.08, targets = ["leaf_cards"], step = 0.125, glide = 0.0 }
+variance = { amount = 0.4, steady = 0.75, keep_size = true }
+echoes = { count = 4, spread = 1.0, alpha = 0.18 }

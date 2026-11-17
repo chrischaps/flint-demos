@@ -1,0 +1,972 @@
+# Kindling: a showcase film that plays itself (about 50 seconds).
+#
+#   flint play demos/kindling/kindling.scene.toml
+#
+# A ring of standing stones in an autumn clearing, a cold brazier on a dais at
+# its centre, and the last of the light going down behind the tallest stone.
+# The film is the place being made: first a plan (blueprint, seen from
+# straight above), then a sketch (graphite, walking in along the path), then a
+# wash of ink through the gate. A flint is struck, and colour arrives with the
+# fire (watercolor), and then the thing itself, as Flint renders it, at night,
+# with the keepers walking round the flame. At the end it goes back to paper.
+#
+# Nothing here is driven by hand: scripts/kindling.rhai is the director (the
+# shot list, the camera, the looks, the light), on game time, so a capture
+# plays the same every run:
+#
+#   flint-player demos/kindling/kindling.scene.toml --frame-step 0.0166667 \
+#     --screenshot out/frame.png --screenshot-every 0.0166667 --exit-after 50
+#   flint render demos/kindling/kindling.scene.toml --scripts --time 21 -o strike.png
+#
+# What is made by hand and what is grown:
+#   models/*.glb      the stones, the gate, the dais, the brazier and the cairns,
+#                     modelled in Blender by tools/make_props.py
+#   specs/*.toml      the trees (living props), the keepers (living forms) and
+#                     the floor's texture, grown by `flint gen`'s generators
+#   particles/*.toml  the fire, the strike and the motes
+#   mask.png          where the grass grows, and the trees below, laid out
+#                     together by tools/lay_out.py
+#
+# README.md beside this file has the shot list.
+
+[scene]
+name = "Kindling"
+version = "1.0"
+description = "A self-playing film: a stone circle drawn as a plan, a sketch and a wash, then lit"
+
+# The field everything living keeps time by. The clearing nearly holds still
+# until the fire is lit; the director turns it up at the strike.
+[wooze]
+preset = "linklater"
+amplitude = 0.3
+
+[living]
+shadows = "blended"
+
+# Where `flint render` stands with no script: inside the gate, looking at the brazier.
+[camera]
+position = [0.4, 1.7, -12.5]
+target = [0.0, 1.9, 0.0]
+fov = 46.0
+
+[environment]
+ambient_sky = [0.30, 0.36, 0.50]
+ambient_ground = [0.12, 0.09, 0.08]
+
+# The scene's own picture, under every look: the last frame of the film is
+# this alone.
+[post_process]
+look = "blueprint"
+exposure = 1.0
+bloom_enabled = true
+bloom_intensity = 0.09
+bloom_threshold = 1.1
+vignette_enabled = true
+vignette_intensity = 0.34
+ssao_enabled = true
+ssao_radius = 0.6
+ssao_intensity = 0.75
+ssao_samples = 16
+fog_enabled = true
+fog_color = [0.86, 0.62, 0.48]
+fog_density = 0.011
+fog_start = 16.0
+fog_end = 160.0
+boil_on = 1
+grade_lift = [0.012, 0.016, 0.03]
+grade_gain = [1.05, 1.0, 0.95]
+
+[entities.director]
+[entities.director.script]
+source = "kindling.rhai"
+
+# --- Light: the director moves all of this from the last hour to night ---
+
+[entities.sky]
+[entities.sky.sky]
+zenith_color = [0.10, 0.20, 0.44, 1.0]
+horizon_color = [0.95, 0.62, 0.40, 1.0]
+haze_color = [1.0, 0.66, 0.42, 0.8]
+cloud_tint = [1.0, 0.78, 0.66, 0.85]
+cloud_coverage = 0.38
+sun_glow = 1.8
+star_opacity = 0.0
+
+[entities.sun]
+[entities.sun.transform]
+position = [0, 50, 0]
+[entities.sun.light]
+type = "directional"
+direction = [0.14, 0.20, 0.97]      # toward the sun: low in the south, behind the tall stone
+color = [1.0, 0.74, 0.50]
+intensity = 3.0
+
+[entities.fill]
+[entities.fill.transform]
+position = [0, 30, 0]
+[entities.fill.light]
+type = "directional"
+direction = [-0.35, 0.8, -0.5]
+color = [0.50, 0.60, 0.90]
+intensity = 0.5
+
+# --- The ground ---
+
+[entities.ground]
+archetype = "furniture"
+[entities.ground.transform]
+position = [0, 0, 0]
+[entities.ground.bounds]
+min = [-320, -0.4, -320]
+max = [320, 0, 320]
+[entities.ground.material]
+texture = "kindling_floor"
+texture_scale = 0.005555                 # a box's UVs are metres: once across 180 m, the seams out in the fog
+roughness = 0.95
+metallic = 0.0
+
+[entities.meadow]
+[entities.meadow.transform]
+position = [-36, 0, -36]                 # the mask's minimum corner
+[entities.meadow.grass_ground]
+mask = "mask.png"
+width = 72.0
+depth = 72.0
+scale_by_mask = true
+"grass.density" = 40.0
+"grass.max_distance" = 50.0
+"grass.fade_start" = 36.0
+"grass.blade_width" = 0.085
+"grass.blade_height" = 0.34
+"grass.height_variation" = 0.55
+"grass.color_base" = [0.13, 0.15, 0.07]
+"grass.color_tip" = [0.74, 0.56, 0.26]
+"grass.color_dry" = [0.84, 0.50, 0.28]
+"grass.dry_amount" = 0.5
+"grass.wind_direction" = [0.5, 0.0, 0.85]
+"grass.wind_speed" = 1.3
+"grass.wind_strength" = 0.07
+"grass.density_threshold" = 0.06
+"grass.wooze" = true
+"grass.wooze_amplitude" = 0.14
+"grass.wooze_wavelength" = 2.5
+
+# --- The circle: made by hand (tools/make_props.py), and on one shallow wooze
+#     so the stones breathe together, a little, like everything else here ---
+
+[entities.circle]
+[entities.circle.transform]
+position = [0, 0, 0]
+[entities.circle.shallow_wooze]
+amplitude = 0.018
+wavelength = 2.2
+
+[entities.dais]
+parent = "circle"
+[entities.dais.transform]
+position = [0, 0, 0]
+[entities.dais.model]
+asset = "dais"
+
+[entities.brazier]
+parent = "circle"
+[entities.brazier.transform]
+position = [0, 0.32, 0]
+rotation = [0, 25, 0]
+[entities.brazier.model]
+asset = "brazier"
+
+[entities.gate]
+parent = "circle"
+[entities.gate.transform]
+position = [0, 0, -8.6]
+rotation = [0, 180, 0]                   # its runes face the way you come in
+[entities.gate.model]
+asset = "trilithon"
+
+# Seven stones, each turned so its carved face looks at the fire. The tall one
+# due south is the one the sun sets behind.
+[entities.stone_a]
+parent = "circle"
+[entities.stone_a.transform]
+position = [0.0, 0, 7.0]
+rotation = [0, 180, 0]
+scale = [1.12, 1.12, 1.12]
+[entities.stone_a.model]
+asset = "menhir_tall"
+
+[entities.stone_b]
+parent = "circle"
+[entities.stone_b.transform]
+position = [4.68, 0, 5.2]
+rotation = [0, 226, 0]
+[entities.stone_b.model]
+asset = "menhir_broad"
+
+[entities.stone_c]
+parent = "circle"
+[entities.stone_c.transform]
+position = [7.0, 0, 0.24]
+rotation = [0, 264, 0]
+[entities.stone_c.model]
+asset = "menhir_leaning"
+
+[entities.stone_d]
+parent = "circle"
+[entities.stone_d.transform]
+position = [5.2, 0, -4.68]
+rotation = [0, 316, 0]
+scale = [0.9, 0.9, 0.9]
+[entities.stone_d.model]
+asset = "menhir_tall"
+
+[entities.stone_e]
+parent = "circle"
+[entities.stone_e.transform]
+position = [-5.2, 0, -4.68]
+rotation = [0, 44, 0]
+scale = [1.08, 1.08, 1.08]
+[entities.stone_e.model]
+asset = "menhir_leaning"
+
+[entities.stone_f]
+parent = "circle"
+[entities.stone_f.transform]
+position = [-7.0, 0, 0.24]
+rotation = [0, 96, 0]
+scale = [0.95, 0.95, 0.95]
+[entities.stone_f.model]
+asset = "menhir_tall"
+
+[entities.stone_g]
+parent = "circle"
+[entities.stone_g.transform]
+position = [-4.68, 0, 5.2]
+rotation = [0, 134, 0]
+scale = [1.05, 1.05, 1.05]
+[entities.stone_g.model]
+asset = "menhir_broad"
+
+# --- The way in: three cairns, each with a lantern someone keeps lit ---
+
+[entities.cairn_a]
+[entities.cairn_a.transform]
+position = [2.6, 0, -13.4]
+rotation = [0, 20, 0]
+[entities.cairn_a.model]
+asset = "cairn_lantern"
+
+[entities.cairn_a_glow]
+[entities.cairn_a_glow.transform]
+position = [2.6, 1.25, -13.4]
+[entities.cairn_a_glow.light]
+type = "point"
+color = [1.0, 0.62, 0.28]
+intensity = 2.2
+range = 5.5
+
+[entities.cairn_b]
+[entities.cairn_b.transform]
+position = [-2.9, 0, -19.6]
+rotation = [0, 205, 0]
+scale = [1.1, 1.1, 1.1]
+[entities.cairn_b.model]
+asset = "cairn_lantern"
+
+[entities.cairn_b_glow]
+[entities.cairn_b_glow.transform]
+position = [-2.9, 1.35, -19.6]
+[entities.cairn_b_glow.light]
+type = "point"
+color = [1.0, 0.62, 0.28]
+intensity = 2.2
+range = 5.5
+
+[entities.cairn_c]
+[entities.cairn_c.transform]
+position = [3.4, 0, -26.5]
+rotation = [0, 110, 0]
+scale = [0.92, 0.92, 0.92]
+[entities.cairn_c.model]
+asset = "cairn_lantern"
+
+[entities.cairn_c_glow]
+[entities.cairn_c_glow.transform]
+position = [3.4, 1.15, -26.5]
+[entities.cairn_c_glow.light]
+type = "point"
+color = [1.0, 0.62, 0.28]
+intensity = 2.2
+range = 5.5
+
+# --- The fire: dark until the director strikes it ---
+
+[entities.fire]
+[entities.fire.transform]
+position = [0, 1.42, 0]
+[entities.fire.particle_effect]
+effect = "kindling_fire"
+autoplay = false
+
+[entities.fire_glow]
+[entities.fire_glow.transform]
+position = [0, 2.0, 0]
+[entities.fire_glow.light]
+type = "point"
+color = [1.0, 0.52, 0.18]
+intensity = 0.0
+range = 26.0
+source_radius = 0.3
+
+[entities.motes]
+[entities.motes.transform]
+position = [0, 1.3, 0]
+[entities.motes.particle_effect]
+effect = "kindling_motes"
+autoplay = false
+
+# --- The keepers: five pale living forms between the stones, facing the
+#     brazier. Once it is lit the director walks them round it. ---
+
+[entities.keeper_a]
+[entities.keeper_a.transform]
+position = [3.56, 0.0, 2.59]
+rotation = [0, 234, 0]
+[entities.keeper_a.model]
+asset = "kindling_keeper"
+[entities.keeper_a.living_prop]
+lineage_seed = 5
+
+[entities.keeper_b]
+[entities.keeper_b.transform]
+position = [3.56, 0.0, -2.59]
+rotation = [0, 306, 0]
+scale = [0.94, 0.94, 0.94]
+[entities.keeper_b.model]
+asset = "kindling_keeper"
+[entities.keeper_b.living_prop]
+lineage_seed = 6
+
+[entities.keeper_c]
+[entities.keeper_c.transform]
+position = [-1.36, 0.0, -4.18]
+rotation = [0, 378, 0]
+scale = [1.06, 1.06, 1.06]
+[entities.keeper_c.model]
+asset = "kindling_keeper"
+[entities.keeper_c.living_prop]
+lineage_seed = 7
+
+[entities.keeper_d]
+[entities.keeper_d.transform]
+position = [-4.40, 0.0, -0.00]
+rotation = [0, 450, 0]
+scale = [0.9, 0.9, 0.9]
+[entities.keeper_d.model]
+asset = "kindling_keeper"
+[entities.keeper_d.living_prop]
+lineage_seed = 8
+
+[entities.keeper_e]
+[entities.keeper_e.transform]
+position = [-1.36, 0.0, 4.18]
+rotation = [0, 522, 0]
+[entities.keeper_e.model]
+asset = "kindling_keeper"
+[entities.keeper_e.living_prop]
+lineage_seed = 9
+
+# --- The trees: living props, placed by tools/lay_out.py (don't edit between
+#     the two marker lines; change the plan there and run it) ---
+
+# --- trees:begin
+
+[entities.birch_00.transform]
+position = [8.3, 0.0, -14.0]
+rotation = [0.0, 163.3, 0.0]
+scale = [1.05, 1.05, 1.05]
+[entities.birch_00.model]
+asset = "kindling_birch"
+[entities.birch_00.living_prop]
+lineage_seed = 40
+
+[entities.birch_01.transform]
+position = [-20.5, 0.0, -9.3]
+rotation = [0.0, 108.7, 0.0]
+scale = [1.01, 1.01, 1.01]
+[entities.birch_01.model]
+asset = "kindling_birch"
+[entities.birch_01.living_prop]
+lineage_seed = 40
+
+[entities.birch_02.transform]
+position = [-12.3, 0.0, -5.8]
+rotation = [0.0, 74.8, 0.0]
+scale = [1.06, 1.06, 1.06]
+[entities.birch_02.model]
+asset = "kindling_birch"
+[entities.birch_02.living_prop]
+lineage_seed = 38
+
+[entities.birch_03.transform]
+position = [-19.0, 0.0, 0.9]
+rotation = [0.0, 78.4, 0.0]
+scale = [1.01, 1.01, 1.01]
+[entities.birch_03.model]
+asset = "kindling_birch"
+[entities.birch_03.living_prop]
+lineage_seed = 38
+
+[entities.birch_04.transform]
+position = [14.0, 0.0, 5.7]
+rotation = [0.0, 336.8, 0.0]
+scale = [0.95, 0.95, 0.95]
+[entities.birch_04.model]
+asset = "kindling_birch"
+[entities.birch_04.living_prop]
+lineage_seed = 38
+
+[entities.birch_05.transform]
+position = [-13.4, 0.0, 9.7]
+rotation = [0.0, 334.6, 0.0]
+scale = [1.03, 1.03, 1.03]
+[entities.birch_05.model]
+asset = "kindling_birch"
+[entities.birch_05.living_prop]
+lineage_seed = 39
+
+[entities.birch_06.transform]
+position = [11.9, 0.0, 9.9]
+rotation = [0.0, 68.8, 0.0]
+scale = [0.95, 0.95, 0.95]
+[entities.birch_06.model]
+asset = "kindling_birch"
+[entities.birch_06.living_prop]
+lineage_seed = 38
+
+[entities.birch_07.transform]
+position = [-8.4, 0.0, 13.3]
+rotation = [0.0, 39.5, 0.0]
+scale = [0.93, 0.93, 0.93]
+[entities.birch_07.model]
+asset = "kindling_birch"
+[entities.birch_07.living_prop]
+lineage_seed = 39
+
+[entities.birch_08.transform]
+position = [17.8, 0.0, 13.9]
+rotation = [0.0, 301.5, 0.0]
+scale = [0.92, 0.92, 0.92]
+[entities.birch_08.model]
+asset = "kindling_birch"
+[entities.birch_08.living_prop]
+lineage_seed = 39
+
+[entities.cypress_00.transform]
+position = [-5.6, 0.0, -23.4]
+rotation = [0.0, 243.8, 0.0]
+scale = [1.11, 1.11, 1.11]
+[entities.cypress_00.model]
+asset = "kindling_cypress"
+[entities.cypress_00.living_prop]
+lineage_seed = 25
+
+[entities.cypress_01.transform]
+position = [7.8, 0.0, -19.2]
+rotation = [0.0, 274.2, 0.0]
+scale = [1.22, 1.22, 1.22]
+[entities.cypress_01.model]
+asset = "kindling_cypress"
+[entities.cypress_01.living_prop]
+lineage_seed = 25
+
+[entities.cypress_02.transform]
+position = [-5.2, 0.0, -18.9]
+rotation = [0.0, 230.9, 0.0]
+scale = [1.09, 1.09, 1.09]
+[entities.cypress_02.model]
+asset = "kindling_cypress"
+[entities.cypress_02.living_prop]
+lineage_seed = 24
+
+[entities.cypress_03.transform]
+position = [-9.4, 0.0, -18.6]
+rotation = [0.0, 167.5, 0.0]
+scale = [1.16, 1.16, 1.16]
+[entities.cypress_03.model]
+asset = "kindling_cypress"
+[entities.cypress_03.living_prop]
+lineage_seed = 25
+
+[entities.cypress_04.transform]
+position = [-12.4, 0.0, -15.6]
+rotation = [0.0, 211.7, 0.0]
+scale = [1.19, 1.19, 1.19]
+[entities.cypress_04.model]
+asset = "kindling_cypress"
+[entities.cypress_04.living_prop]
+lineage_seed = 23
+
+[entities.cypress_05.transform]
+position = [-13.8, 0.0, 13.9]
+rotation = [0.0, 99.2, 0.0]
+scale = [0.96, 0.96, 0.96]
+[entities.cypress_05.model]
+asset = "kindling_cypress"
+[entities.cypress_05.living_prop]
+lineage_seed = 23
+
+[entities.cypress_06.transform]
+position = [-11.1, 0.0, 18.7]
+rotation = [0.0, 261.3, 0.0]
+scale = [0.99, 0.99, 0.99]
+[entities.cypress_06.model]
+asset = "kindling_cypress"
+[entities.cypress_06.living_prop]
+lineage_seed = 23
+
+[entities.oak_00.transform]
+position = [20.1, 0.0, -4.2]
+rotation = [0.0, 322.3, 0.0]
+scale = [0.97, 0.97, 0.97]
+[entities.oak_00.model]
+asset = "kindling_oak"
+[entities.oak_00.living_prop]
+lineage_seed = 13
+
+[entities.oak_01.transform]
+position = [-12.7, 0.0, 1.7]
+rotation = [0.0, 73.5, 0.0]
+scale = [1.18, 1.18, 1.18]
+[entities.oak_01.model]
+asset = "kindling_oak"
+[entities.oak_01.living_prop]
+lineage_seed = 13
+
+[entities.oak_02.transform]
+position = [23.1, 0.0, 3.3]
+rotation = [0.0, 325.1, 0.0]
+scale = [0.94, 0.94, 0.94]
+[entities.oak_02.model]
+asset = "kindling_oak"
+[entities.oak_02.living_prop]
+lineage_seed = 11
+
+[entities.oak_03.transform]
+position = [7.8, 0.0, 15.0]
+rotation = [0.0, 114.1, 0.0]
+scale = [1.03, 1.03, 1.03]
+[entities.oak_03.model]
+asset = "kindling_oak"
+[entities.oak_03.living_prop]
+lineage_seed = 11
+
+# The forest beyond the clearing: grown once, standing still.
+
+[entities.far_00.transform]
+position = [12.6, 0.0, -54.9]
+rotation = [0.0, 75.3, 0.0]
+scale = [1.10, 1.10, 1.10]
+[entities.far_00.model]
+asset = "kindling_birch"
+
+[entities.far_01.transform]
+position = [-12.0, 0.0, -51.4]
+rotation = [0.0, 296.2, 0.0]
+scale = [1.25, 1.25, 1.25]
+[entities.far_01.model]
+asset = "kindling_birch"
+
+[entities.far_02.transform]
+position = [12.7, 0.0, -49.2]
+rotation = [0.0, 153.0, 0.0]
+scale = [1.40, 1.40, 1.40]
+[entities.far_02.model]
+asset = "kindling_birch"
+
+[entities.far_03.transform]
+position = [9.0, 0.0, -43.5]
+rotation = [0.0, 81.5, 0.0]
+scale = [1.53, 1.53, 1.53]
+[entities.far_03.model]
+asset = "kindling_cypress"
+
+[entities.far_04.transform]
+position = [-29.0, 0.0, -40.0]
+rotation = [0.0, 36.7, 0.0]
+scale = [1.43, 1.43, 1.43]
+[entities.far_04.model]
+asset = "kindling_birch"
+
+[entities.far_05.transform]
+position = [-39.0, 0.0, -38.2]
+rotation = [0.0, 137.5, 0.0]
+scale = [1.56, 1.56, 1.56]
+[entities.far_05.model]
+asset = "kindling_birch"
+
+[entities.far_06.transform]
+position = [16.2, 0.0, -36.6]
+rotation = [0.0, 341.0, 0.0]
+scale = [1.14, 1.14, 1.14]
+[entities.far_06.model]
+asset = "kindling_birch"
+
+[entities.far_07.transform]
+position = [-24.5, 0.0, -36.4]
+rotation = [0.0, 164.8, 0.0]
+scale = [1.35, 1.35, 1.35]
+[entities.far_07.model]
+asset = "kindling_cypress"
+
+[entities.far_08.transform]
+position = [39.2, 0.0, -35.9]
+rotation = [0.0, 183.6, 0.0]
+scale = [1.54, 1.54, 1.54]
+[entities.far_08.model]
+asset = "kindling_cypress"
+
+[entities.far_09.transform]
+position = [11.3, 0.0, -34.4]
+rotation = [0.0, 109.5, 0.0]
+scale = [1.50, 1.50, 1.50]
+[entities.far_09.model]
+asset = "kindling_birch"
+
+[entities.far_10.transform]
+position = [-40.4, 0.0, -29.5]
+rotation = [0.0, 209.5, 0.0]
+scale = [1.24, 1.24, 1.24]
+[entities.far_10.model]
+asset = "kindling_cypress"
+
+[entities.far_11.transform]
+position = [-29.2, 0.0, -28.4]
+rotation = [0.0, 161.8, 0.0]
+scale = [1.28, 1.28, 1.28]
+[entities.far_11.model]
+asset = "kindling_cypress"
+
+[entities.far_12.transform]
+position = [10.0, 0.0, -23.9]
+rotation = [0.0, 46.4, 0.0]
+scale = [1.03, 1.03, 1.03]
+[entities.far_12.model]
+asset = "kindling_birch"
+
+[entities.far_13.transform]
+position = [-17.3, 0.0, -23.3]
+rotation = [0.0, 20.3, 0.0]
+scale = [0.93, 0.93, 0.93]
+[entities.far_13.model]
+asset = "kindling_birch"
+
+[entities.far_14.transform]
+position = [28.1, 0.0, -23.2]
+rotation = [0.0, 112.0, 0.0]
+scale = [1.59, 1.59, 1.59]
+[entities.far_14.model]
+asset = "kindling_birch"
+
+[entities.far_15.transform]
+position = [-21.8, 0.0, -21.8]
+rotation = [0.0, 268.9, 0.0]
+scale = [1.15, 1.15, 1.15]
+[entities.far_15.model]
+asset = "kindling_birch"
+
+[entities.far_16.transform]
+position = [-49.4, 0.0, -21.6]
+rotation = [0.0, 91.6, 0.0]
+scale = [1.56, 1.56, 1.56]
+[entities.far_16.model]
+asset = "kindling_cypress"
+
+[entities.far_17.transform]
+position = [16.2, 0.0, -20.0]
+rotation = [0.0, 272.3, 0.0]
+scale = [1.04, 1.04, 1.04]
+[entities.far_17.model]
+asset = "kindling_birch"
+
+[entities.far_18.transform]
+position = [-42.0, 0.0, -19.2]
+rotation = [0.0, 20.3, 0.0]
+scale = [1.16, 1.16, 1.16]
+[entities.far_18.model]
+asset = "kindling_cypress"
+
+[entities.far_19.transform]
+position = [-36.0, 0.0, -19.1]
+rotation = [0.0, 178.6, 0.0]
+scale = [1.20, 1.20, 1.20]
+[entities.far_19.model]
+asset = "kindling_cypress"
+
+[entities.far_20.transform]
+position = [31.7, 0.0, -16.7]
+rotation = [0.0, 14.0, 0.0]
+scale = [1.58, 1.58, 1.58]
+[entities.far_20.model]
+asset = "kindling_cypress"
+
+[entities.far_21.transform]
+position = [-21.2, 0.0, -13.4]
+rotation = [0.0, 268.2, 0.0]
+scale = [1.08, 1.08, 1.08]
+[entities.far_21.model]
+asset = "kindling_cypress"
+
+[entities.far_22.transform]
+position = [56.2, 0.0, -13.2]
+rotation = [0.0, 287.5, 0.0]
+scale = [1.44, 1.44, 1.44]
+[entities.far_22.model]
+asset = "kindling_cypress"
+
+[entities.far_23.transform]
+position = [22.3, 0.0, -12.1]
+rotation = [0.0, 91.7, 0.0]
+scale = [0.98, 0.98, 0.98]
+[entities.far_23.model]
+asset = "kindling_cypress"
+
+[entities.far_24.transform]
+position = [34.0, 0.0, -9.5]
+rotation = [0.0, 109.7, 0.0]
+scale = [1.46, 1.46, 1.46]
+[entities.far_24.model]
+asset = "kindling_birch"
+
+[entities.far_25.transform]
+position = [24.8, 0.0, -8.3]
+rotation = [0.0, 317.3, 0.0]
+scale = [1.08, 1.08, 1.08]
+[entities.far_25.model]
+asset = "kindling_birch"
+
+[entities.far_26.transform]
+position = [-28.7, 0.0, -7.7]
+rotation = [0.0, 209.6, 0.0]
+scale = [1.10, 1.10, 1.10]
+[entities.far_26.model]
+asset = "kindling_birch"
+
+[entities.far_27.transform]
+position = [-47.4, 0.0, -6.0]
+rotation = [0.0, 12.8, 0.0]
+scale = [1.20, 1.20, 1.20]
+[entities.far_27.model]
+asset = "kindling_cypress"
+
+[entities.far_28.transform]
+position = [41.5, 0.0, -3.1]
+rotation = [0.0, 21.2, 0.0]
+scale = [1.23, 1.23, 1.23]
+[entities.far_28.model]
+asset = "kindling_cypress"
+
+[entities.far_29.transform]
+position = [-24.2, 0.0, -1.6]
+rotation = [0.0, 61.0, 0.0]
+scale = [1.10, 1.10, 1.10]
+[entities.far_29.model]
+asset = "kindling_birch"
+
+[entities.far_30.transform]
+position = [56.9, 0.0, -0.1]
+rotation = [0.0, 245.5, 0.0]
+scale = [1.32, 1.32, 1.32]
+[entities.far_30.model]
+asset = "kindling_cypress"
+
+[entities.far_31.transform]
+position = [-57.6, 0.0, 0.8]
+rotation = [0.0, 233.4, 0.0]
+scale = [1.16, 1.16, 1.16]
+[entities.far_31.model]
+asset = "kindling_birch"
+
+[entities.far_32.transform]
+position = [48.1, 0.0, 7.0]
+rotation = [0.0, 304.0, 0.0]
+scale = [1.43, 1.43, 1.43]
+[entities.far_32.model]
+asset = "kindling_cypress"
+
+[entities.far_33.transform]
+position = [38.0, 0.0, 9.0]
+rotation = [0.0, 135.4, 0.0]
+scale = [1.20, 1.20, 1.20]
+[entities.far_33.model]
+asset = "kindling_birch"
+
+[entities.far_34.transform]
+position = [-39.6, 0.0, 12.7]
+rotation = [0.0, 117.6, 0.0]
+scale = [1.10, 1.10, 1.10]
+[entities.far_34.model]
+asset = "kindling_birch"
+
+[entities.far_35.transform]
+position = [29.9, 0.0, 15.8]
+rotation = [0.0, 278.1, 0.0]
+scale = [1.53, 1.53, 1.53]
+[entities.far_35.model]
+asset = "kindling_cypress"
+
+[entities.far_36.transform]
+position = [49.3, 0.0, 15.8]
+rotation = [0.0, 265.4, 0.0]
+scale = [1.38, 1.38, 1.38]
+[entities.far_36.model]
+asset = "kindling_birch"
+
+[entities.far_37.transform]
+position = [17.4, 0.0, 21.6]
+rotation = [0.0, 144.8, 0.0]
+scale = [1.03, 1.03, 1.03]
+[entities.far_37.model]
+asset = "kindling_birch"
+
+[entities.far_38.transform]
+position = [53.3, 0.0, 21.6]
+rotation = [0.0, 18.7, 0.0]
+scale = [1.30, 1.30, 1.30]
+[entities.far_38.model]
+asset = "kindling_birch"
+
+[entities.far_39.transform]
+position = [29.6, 0.0, 21.7]
+rotation = [0.0, 143.3, 0.0]
+scale = [1.17, 1.17, 1.17]
+[entities.far_39.model]
+asset = "kindling_cypress"
+
+[entities.far_40.transform]
+position = [-27.4, 0.0, 22.3]
+rotation = [0.0, 315.1, 0.0]
+scale = [1.18, 1.18, 1.18]
+[entities.far_40.model]
+asset = "kindling_birch"
+
+[entities.far_41.transform]
+position = [48.6, 0.0, 22.4]
+rotation = [0.0, 187.3, 0.0]
+scale = [1.15, 1.15, 1.15]
+[entities.far_41.model]
+asset = "kindling_cypress"
+
+[entities.far_42.transform]
+position = [-18.8, 0.0, 22.7]
+rotation = [0.0, 339.3, 0.0]
+scale = [0.99, 0.99, 0.99]
+[entities.far_42.model]
+asset = "kindling_cypress"
+
+[entities.far_43.transform]
+position = [-7.4, 0.0, 29.3]
+rotation = [0.0, 70.3, 0.0]
+scale = [1.05, 1.05, 1.05]
+[entities.far_43.model]
+asset = "kindling_cypress"
+
+[entities.far_44.transform]
+position = [48.7, 0.0, 29.6]
+rotation = [0.0, 301.0, 0.0]
+scale = [1.44, 1.44, 1.44]
+[entities.far_44.model]
+asset = "kindling_cypress"
+
+[entities.far_45.transform]
+position = [-42.1, 0.0, 29.8]
+rotation = [0.0, 284.5, 0.0]
+scale = [1.55, 1.55, 1.55]
+[entities.far_45.model]
+asset = "kindling_cypress"
+
+[entities.far_46.transform]
+position = [-40.3, 0.0, 34.8]
+rotation = [0.0, 349.8, 0.0]
+scale = [1.42, 1.42, 1.42]
+[entities.far_46.model]
+asset = "kindling_cypress"
+
+[entities.far_47.transform]
+position = [-18.4, 0.0, 34.9]
+rotation = [0.0, 72.8, 0.0]
+scale = [1.57, 1.57, 1.57]
+[entities.far_47.model]
+asset = "kindling_cypress"
+
+[entities.far_48.transform]
+position = [29.9, 0.0, 36.8]
+rotation = [0.0, 87.3, 0.0]
+scale = [1.53, 1.53, 1.53]
+[entities.far_48.model]
+asset = "kindling_birch"
+
+[entities.far_49.transform]
+position = [41.0, 0.0, 38.5]
+rotation = [0.0, 127.5, 0.0]
+scale = [1.26, 1.26, 1.26]
+[entities.far_49.model]
+asset = "kindling_cypress"
+
+[entities.far_50.transform]
+position = [-1.3, 0.0, 40.3]
+rotation = [0.0, 146.0, 0.0]
+scale = [1.25, 1.25, 1.25]
+[entities.far_50.model]
+asset = "kindling_cypress"
+
+[entities.far_51.transform]
+position = [-6.0, 0.0, 42.1]
+rotation = [0.0, 289.3, 0.0]
+scale = [1.31, 1.31, 1.31]
+[entities.far_51.model]
+asset = "kindling_cypress"
+
+[entities.far_52.transform]
+position = [-32.9, 0.0, 43.5]
+rotation = [0.0, 114.0, 0.0]
+scale = [1.44, 1.44, 1.44]
+[entities.far_52.model]
+asset = "kindling_birch"
+
+[entities.far_53.transform]
+position = [27.3, 0.0, 45.4]
+rotation = [0.0, 11.0, 0.0]
+scale = [1.41, 1.41, 1.41]
+[entities.far_53.model]
+asset = "kindling_cypress"
+
+[entities.far_54.transform]
+position = [-26.1, 0.0, 45.5]
+rotation = [0.0, 119.6, 0.0]
+scale = [1.24, 1.24, 1.24]
+[entities.far_54.model]
+asset = "kindling_cypress"
+
+[entities.far_55.transform]
+position = [-2.5, 0.0, 48.8]
+rotation = [0.0, 130.5, 0.0]
+scale = [1.24, 1.24, 1.24]
+[entities.far_55.model]
+asset = "kindling_birch"
+
+[entities.far_56.transform]
+position = [-14.4, 0.0, 52.4]
+rotation = [0.0, 336.0, 0.0]
+scale = [1.60, 1.60, 1.60]
+[entities.far_56.model]
+asset = "kindling_birch"
+
+[entities.far_57.transform]
+position = [-9.8, 0.0, 52.9]
+rotation = [0.0, 337.1, 0.0]
+scale = [1.31, 1.31, 1.31]
+[entities.far_57.model]
+asset = "kindling_cypress"
+
+# --- trees:end

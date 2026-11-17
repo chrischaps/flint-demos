@@ -1,0 +1,30 @@
+# Plaintext's petals: what the plum lets go of when the morning comes.
+# Started by the director at daybreak, from the crown.
+name = "plaintext_petals"
+seed = 61
+
+[[emitters]]
+name = "petals"
+emission_rate = 26.0
+max_particles = 260
+lifetime = [4.0, 8.0]
+speed = [0.2, 0.9]
+direction = [-1.0, 0.1, 0.2]
+spread = 70.0
+gravity = [-0.35, -0.42, 0.08]
+damping = 0.6
+blend_mode = "alpha"
+size = { keys = [ { t = 0.0, v = [0.0, 0.0] }, { t = 0.08, v = [0.045, 0.03] }, { t = 0.9, v = [0.045, 0.03] }, { t = 1.0, v = [0.0, 0.0] } ] }
+size_scale = [0.7, 1.4]
+color = { start = [1.0, 0.86, 0.9, 0.95], end = [1.0, 0.8, 0.84, 0.8] }
+angular_velocity = [-200, 200]
+
+[emitters.shape]
+kind = "sphere"
+radius = 1.7
+
+[[emitters.forces]]
+kind = "noise"
+strength = 0.9
+frequency = 0.5
+speed = 0.3

@@ -1,0 +1,59 @@
+# Kindling's floor: trodden earth, moss and leaf litter in soft patches a few
+# metres across, kept to broad strokes so every look has something to draw
+# and nothing to fuss over.
+#
+# Grown from Woozy Grove's floor (engine/examples/specs/grove_floor.procgen.toml).
+#
+#   flint gen demos/kindling/specs/kindling_floor.procgen.toml -o floor.png
+
+generator = "texture_v1"
+
+[meta]
+name = "kindling_floor"
+description = "Trodden earth, moss and autumn litter round a stone circle"
+version = "1.0.0"
+tags = ["texture", "ground", "forest", "moss", "kindling"]
+
+[seed]
+mode = "fixed"
+value = 217
+
+[params]
+pattern = "pipeline"
+width = 2048
+height = 2048
+output_maps = ["albedo"]
+
+[[params.ops]]
+type = "noise_layer"
+output = "patches"
+noise_type = "perlin"
+frequency = 34.0
+octaves = 7
+scale_x = 1.0
+scale_y = 1.0
+
+[[params.ops]]
+type = "color_ramp"
+input = "patches"
+interpolation = "ease"
+
+[[params.ops.stops]]
+position = 0.28
+color = "#241E14"                        # loam, in the hollows
+
+[[params.ops.stops]]
+position = 0.44
+color = "#343A1C"                        # moss, in shade
+
+[[params.ops.stops]]
+position = 0.56
+color = "#4A4A22"                        # moss, in light
+
+[[params.ops.stops]]
+position = 0.68
+color = "#6B5226"                        # dry grass
+
+[[params.ops.stops]]
+position = 0.8
+color = "#7A4424"                        # fallen leaves

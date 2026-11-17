@@ -1,0 +1,64 @@
+# The Kindling props side by side, carved faces (+Z) toward the camera:
+# what `tools/make_props.py` wrote into models/, as the engine draws it.
+#
+#   flint render demos/kindling/props_check.scene.toml --output check.png \
+#       --width 1600 --height 900 --no-grid
+
+[scene]
+name = "Kindling props check"
+version = "1.0"
+
+[camera]
+position = [-0.5, 4.5, 17.0]
+target = [-0.5, 1.4, 0.0]
+fov = 45.0
+
+[entities.sun]
+[entities.sun.light]
+type = "directional"
+direction = [0.5, 0.6, 0.6]   # points TOWARD the light
+color = [1.0, 0.9, 0.8]
+intensity = 2.5
+
+[entities.trilithon]
+[entities.trilithon.transform]
+position = [-8.5, 0.0, -1.0]
+[entities.trilithon.model]
+asset = "trilithon"
+
+[entities.menhir_tall]
+[entities.menhir_tall.transform]
+position = [-5.0, 0.0, 0.0]
+[entities.menhir_tall.model]
+asset = "menhir_tall"
+
+[entities.menhir_broad]
+[entities.menhir_broad.transform]
+position = [-2.9, 0.0, 0.0]
+[entities.menhir_broad.model]
+asset = "menhir_broad"
+
+[entities.menhir_leaning]
+[entities.menhir_leaning.transform]
+position = [-0.7, 0.0, 0.0]
+[entities.menhir_leaning.model]
+asset = "menhir_leaning"
+
+[entities.cairn_lantern]
+[entities.cairn_lantern.transform]
+position = [1.3, 0.0, 1.0]
+[entities.cairn_lantern.model]
+asset = "cairn_lantern"
+
+[entities.dais]
+[entities.dais.transform]
+position = [6.0, 0.0, 0.0]
+[entities.dais.model]
+asset = "dais"
+
+# the brazier stands where it will in the scene: on the hearth slab
+[entities.brazier]
+[entities.brazier.transform]
+position = [6.0, 0.325, 0.0]
+[entities.brazier.model]
+asset = "brazier"

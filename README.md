@@ -1,0 +1,70 @@
+# Flint demos
+
+Whole scenes made with [Flint](https://github.com/chrischaps/Flint), the
+CLI-first game engine: short films that play themselves and places to walk
+through. Each is a folder of TOML, Rhai scripts and its own models, and every
+frame is drawn live by the engine.
+
+| Demo | What it is |
+|---|---|
+| [Plaintext](demos/plaintext/README.md) | 52 s. A roof garden above a city at night, in the rain. An old terminal wakes, the world turns into the text it is written in, and morning comes back when one number in the scene's own file is retyped. |
+| [Kindling](demos/kindling/README.md) | 52 s. A stone circle among living trees, drawn as a plan, a sketch and a wash, then lit. One script cuts and fades five looks and flies the camera. |
+| [Understudy](demos/understudy/README.md) | A 28 s loop. A wooden mannequin walks out of a live clearing through a torn page into a world drawn in pencil, laid out as comic panels. |
+| [The Luminarium](demos/luminarium/README.md) | A hall of PBR stone, wood and tile under many coloured lights and cascaded shadows, to walk through. |
+
+`demos/index.toml` lists them with a topic and a line each.
+
+## Playing one
+
+The engine is carried as a git subtree at `engine/`. Build it once (a
+release build; it takes a few minutes and a few GB):
+
+```bash
+cargo build --release --manifest-path engine/Cargo.toml
+```
+
+Then, from this folder:
+
+```bash
+engine/target/release/flint play demos/plaintext/plaintext.scene.toml
+engine/target/release/flint examples --dir demos            # every demo
+engine/target/release/flint render demos/kindling/kindling.scene.toml --scripts --time 21 -o strike.png
+```
+
+The demos' own notes write these as `flint ...` and `flint-player ...`:
+put `engine/target/release` on your PATH, or use a Flint checkout's
+binaries, as long as they are built from the same engine.
+
+## Taking an engine update
+
+```bash
+git remote add flint-engine https://github.com/chrischaps/Flint.git   # once
+git subtree pull --prefix=engine flint-engine main --squash
+cargo build --release --manifest-path engine/Cargo.toml
+engine/target/release/flint check demos
+engine/target/release/flint examples --dir demos --check
+```
+
+The squash hides the engine's commit subjects; `bash engine/scripts/changelog.sh since <day of the last pull>`
+lists every change a project can notice since then. Then play each demo
+once and watch the log.
+
+## Adding a demo
+
+A folder under `demos/` with its scene, its scripts and whatever it alone
+uses (`models/`, `specs/`, `particles/`, `fonts/` beside the scene). Models
+and textures that several demos share live in `demos/models/` and
+`demos/textures/`: the engine looks beside the scene, then in each folder
+above it up to this root, then in `engine/`. Add an entry to
+`demos/index.toml`, and run `flint check` and `flint examples --dir demos --check`.
+
+Engine bugs and wishes a demo runs into go to
+[Flint's issues](https://github.com/chrischaps/Flint/issues), not here.
+
+## Licences
+
+Flint is MIT-licensed (its `Cargo.toml`), and the demos' own scenes, scripts
+and models are offered on the same terms. Understudy's lettering is Patrick
+Hand under the SIL Open Font License
+(`demos/understudy/fonts/PatrickHand-OFL.txt`). `demos/models/` and
+`demos/textures/` are copies of files in Flint's `examples/`.
