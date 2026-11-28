@@ -4,8 +4,8 @@
 
 use crate::effect::{CountDef, ShapeField};
 use crate::{
-    BurstDef, Curve, CurveDef, EmitterDef, ForceDef, Interp, ParticleBlendMode, ParticleEffect,
-    RangeDef, ShapeDef, SortMode, SubEmitterDef,
+    BurstDef, Curve, CurveDef, EmitterDef, ForceDef, Interp, LifeEmitterDef, ParticleBlendMode,
+    ParticleEffect, RangeDef, ShapeDef, SortMode, SubEmitterDef,
 };
 use egui::{Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use flint_widgets::{
@@ -245,6 +245,9 @@ fn draw_left_panel(
                                     ui.close();
                                 }
                             });
+                            if let Some(base) = &effect.emitters[i].extends {
+                                ui.weak(format!("\u{2190} {base}"));
+                            }
                             ui.weak(format!("{alive}/{cap}"));
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -350,6 +353,9 @@ fn draw_left_panel(
                     let sibling_names: Vec<String> =
                         effect.emitters.iter().map(|e| e.name.clone()).collect();
                     if let Some(i) = *selected {
+                        if i < effect.emitters.len() && section_extends(ui, effect, i) {
+                            a.changed = true;
+                        }
                         if let Some(em) = effect.emitters.get_mut(i) {
                             let mut changed = false;
                             changed |= section_emission(ui, em);
@@ -1192,6 +1198,84 @@ fn sub_emitter_ui(
     c
 }
 
+fn life_emitter_ui(
+    ui: &mut egui::Ui,
+    slot: &mut Option<LifeEmitterDef>,
+    siblings: &[String],
+    me: usize,
+) -> bool {
+    let mut c = false;
+    let targets: Vec<&str> = siblings
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != me)
+        .map(|(_, s)| s.as_str())
+        .collect();
+    let mut on = slot.is_some();
+    if check(ui, "while alive", &mut on) {
+        *slot = if on {
+            targets.first().map(|t| LifeEmitterDef {
+                emitter: t.to_string(),
+                rate: 30.0,
+                per_meter: 0.0,
+                inherit_velocity: 0.0,
+            })
+        } else {
+            None
+        };
+        c = true;
+    }
+    if let Some(life) = slot {
+        if targets.is_empty() {
+            ui.weak("add another emitter to target");
+        } else {
+            ui.indent("while alive", |ui| {
+                c |= combo_str(ui, "into", &mut life.emitter, &targets);
+                c |= drag_f32(ui, "rate /s", &mut life.rate, 0.5, 0.0..=1000.0);
+                c |= drag_f32(ui, "per metre", &mut life.per_meter, 0.1, 0.0..=200.0);
+                c |= drag_f32(
+                    ui,
+                    "inherit velocity",
+                    &mut life.inherit_velocity,
+                    0.01,
+                    -2.0..=2.0,
+                );
+            });
+        }
+    }
+    c
+}
+
+/// The emitter this one extends (#1729), and which of its keys are its
+/// own: the rest are the base's, and follow it when the base is edited.
+fn section_extends(ui: &mut egui::Ui, effect: &mut ParticleEffect, i: usize) -> bool {
+    const NONE: &str = "(nothing)";
+    let mut choices = vec![NONE.to_string()];
+    choices.extend(
+        (0..effect.emitters.len())
+            .filter(|&b| b != i && effect.can_extend(i, b))
+            .map(|b| effect.emitters[b].name.clone()),
+    );
+    let targets: Vec<&str> = choices.iter().map(String::as_str).collect();
+    let mut pick = effect.emitters[i]
+        .extends
+        .clone()
+        .unwrap_or_else(|| NONE.to_string());
+    let changed = combo_str(ui, "extends", &mut pick, &targets);
+    if changed {
+        effect.emitters[i].extends = (pick != NONE).then_some(pick);
+    }
+    if let (Some(base), Some(own)) = (&effect.emitters[i].extends, effect.own_keys(i)) {
+        let said = if own.is_empty() {
+            format!("every key is {base}'s")
+        } else {
+            format!("own: {}; the rest is {base}'s", own.join(", "))
+        };
+        ui.label(egui::RichText::new(said).small().weak());
+    }
+    changed
+}
+
 fn section_sub_emitters(
     ui: &mut egui::Ui,
     em: &mut EmitterDef,
@@ -1200,10 +1284,11 @@ fn section_sub_emitters(
 ) -> bool {
     let mut c = false;
     egui::CollapsingHeader::new("Sub-emitters")
-        .default_open(em.on_death.is_some() || em.on_birth.is_some())
+        .default_open(em.on_death.is_some() || em.on_birth.is_some() || em.on_life.is_some())
         .show(ui, |ui| {
             c |= sub_emitter_ui(ui, "on death", &mut em.on_death, siblings, me);
             c |= sub_emitter_ui(ui, "on birth", &mut em.on_birth, siblings, me);
+            c |= life_emitter_ui(ui, &mut em.on_life, siblings, me);
         });
     c
 }

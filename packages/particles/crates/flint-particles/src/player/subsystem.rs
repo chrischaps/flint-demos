@@ -68,7 +68,7 @@ pub struct Particles {
 impl Particles {
     /// Carry out one `particle` call on the run's system, as the player's
     /// core did (#1622 moved it here, word for word).
-    fn apply(particles: &mut ParticleSystem, what: &Particle) {
+    pub(super) fn apply(particles: &mut ParticleSystem, what: &Particle) {
         match what {
             Particle::Burst { entity, count } => {
                 particles.sync.queue_burst(*entity, (*count).max(0) as u32);
@@ -77,9 +77,14 @@ impl Particles {
                 handle,
                 name,
                 position,
+                prewarm,
             } => {
                 let pos = [position.0 as f32, position.1 as f32, position.2 as f32];
-                if !particles.sync.spawn_effect(*handle, name, pos) {
+                let prewarm = prewarm.map(|s| crate::effect::PrewarmDef::Seconds(s as f32));
+                if !particles
+                    .sync
+                    .spawn_effect_prewarmed(*handle, name, pos, prewarm)
+                {
                     tracing::warn!(
                         target: "script",
                         "play_effect: {}",
