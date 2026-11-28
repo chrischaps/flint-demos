@@ -42,9 +42,9 @@ PY
     --target -20,10,-40 --distance 150 --pitch 50 --yaw -30 \
     --debug-mode wireframe-overlay -o "$OUT/chunks.png"
 
-# The grass at four densities, looking along the grass station's slope
+# The grass at four densities, from low on the grass station's slope
 "$F" render "$SCENE" --no-grid --width 1600 --height 900 \
-    --target 6,14.5,-36 --distance 7 --pitch 28 --yaw 90 \
+    --target 22,9,-40 --distance 17 --pitch 20 --yaw -76 \
     --sweep island.terrain.grass.density=5,15,45,90 -o "$OUT/grass_density.png"
 
 # The tour's three suns over the island: day, morning, dusk

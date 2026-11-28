@@ -280,9 +280,11 @@ fn on_update() {
     // --- Outside: captions off for stills, a station picked by a timeline ---
     let e = expression();
     if e.contains("captions") { captions = e.captions; }
-    if e.contains("station") && e.station.to_int() - 1 != idx {
+    if e.contains("station") {
+        // A timeline that names a station holds it, even the one autoplay
+        // is already on
         auto_play = false;
-        want = e.station.to_int() - 1;
+        if e.station.to_int() - 1 != idx { want = e.station.to_int() - 1; }
     }
     // ...and `cut`: start that station where it starts, with no flight in
     let cut = e.contains("cut") && e.cut;
