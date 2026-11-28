@@ -17,6 +17,7 @@
 pub mod curves;
 pub mod effect;
 pub mod emitter;
+pub mod extends;
 pub mod loader;
 pub mod noise;
 pub mod particle;
@@ -35,12 +36,12 @@ use flint_runtime::RuntimeSystem;
 
 pub use curves::{Curve, Interp};
 pub use effect::{
-    BurstDef, CountDef, CurveDef, EmitterDef, EmitterProblem, ForceDef, Key, ParticleEffect,
-    RangeDef, ResolveContext, ShapeDef, SubEmitterDef,
+    BurstDef, CountDef, CurveDef, EmitterDef, EmitterProblem, ForceDef, Key, LifeEmitterDef,
+    ParticleEffect, PrewarmDef, RangeDef, ResolveContext, ShapeDef, SubEmitterDef,
 };
 pub use emitter::{
-    Burst, EmissionShape, EmitterConfig, EmitterState, Force, ParticleBlendMode, SortMode,
-    SubEmitter,
+    Burst, EmissionShape, EmitterConfig, EmitterState, Force, LifeEmitter, ParticleBlendMode,
+    SortMode, SubEmitter,
 };
 pub use loader::{
     load_effect_from_file, load_effect_from_str, load_effects_from_dir,
@@ -271,6 +272,7 @@ pub fn point() -> flint_package::particles::Particles {
         of_mut: of_mut_dyn,
         set_drawn,
         emitter_problems,
+        effect_load: loader::effect_load,
     }
 }
 
