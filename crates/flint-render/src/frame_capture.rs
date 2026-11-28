@@ -34,6 +34,7 @@
 //! [`SceneRenderer::describe_next_frame`]: crate::SceneRenderer::describe_next_frame
 //! [`SceneRenderer::describe_frame`]: crate::SceneRenderer::describe_frame
 
+pub use crate::frame_replay::CameraState;
 use crate::gpu_timer::{GpuScope, GpuTimer, GpuTimings};
 use crate::render_stats::RenderStats;
 use serde::{Deserialize, Serialize};
@@ -41,7 +42,8 @@ use std::collections::BTreeMap;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::frame_capture_write::{
-    write_capture, write_capture_on, write_replay, ReplayFiles, WrittenCapture, REPLAY_FILES,
+    write_capture, write_capture_on, write_capture_with, write_replay, ReplayFiles, WrittenCapture,
+    REPLAY_FILES,
 };
 pub use crate::frame_taps::{CaptureTargets, CapturedFrame, CapturedImage, FrameCapture};
 
@@ -60,6 +62,13 @@ pub struct FrameDescription {
     /// [`VERSION`] when written by this engine.
     pub version: u32,
     pub frame: FrameInfo,
+    /// The camera the frame drew with (#1176), as the host handed it to
+    /// the renderer: a comic page's own camera, each panel's under its
+    /// [`PanelDescription::camera`]. `None` in a description written before
+    /// it. A replay draws with it: `replay/inputs.json` carries no camera
+    /// of its own since, so the two can't disagree.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraState>,
     /// The frame's totals, as the F2 overlay counts them. `gpu_passes` is
     /// left out: each pass carries its own `gpu_ms`.
     pub stats: RenderStats,
@@ -85,6 +94,9 @@ pub struct FrameDescription {
     pub captured_at: Option<String>,
     /// The engine that drew it.
     pub engine: Option<EngineDescription>,
+    /// The checkout the run's project was in, when it was one (#1290).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectDescription>,
     /// The scene it drew, by path and hash.
     pub scene: Option<SceneDescription>,
     /// Why the frame was captured (#1086): a time, a key, a script, a hitch.
@@ -111,6 +123,7 @@ impl Default for FrameDescription {
             format: FORMAT.to_string(),
             version: VERSION,
             frame: FrameInfo::default(),
+            camera: None,
             stats: RenderStats::default(),
             lights: LightsDescription::default(),
             targets: Vec::new(),
@@ -121,6 +134,7 @@ impl Default for FrameDescription {
             written_by: None,
             captured_at: None,
             engine: None,
+            project: None,
             scene: None,
             trigger: None,
             cpu: None,
@@ -175,6 +189,25 @@ impl FrameDescription {
     /// The first pass named `name` (a panel's included).
     pub fn pass(&self, name: &str) -> Option<&PassDescription> {
         self.all_passes().into_iter().find(|p| p.name == name)
+    }
+
+    /// The camera `image` was drawn from (#1176): its panel's when a comic
+    /// panel's pass wrote it, else the frame's. `None` for a shadow map's
+    /// layer (a light's view, not the camera's) and for a description that
+    /// names no camera (written before #1176).
+    pub fn camera_of(&self, image: &ImageDescription) -> Option<&CameraState> {
+        if image.layer.is_some() {
+            return None;
+        }
+        fn holds(passes: &[PassDescription], image: &ImageDescription) -> bool {
+            passes
+                .iter()
+                .any(|p| p.images.iter().any(|i| i.file == image.file) || holds(&p.passes, image))
+        }
+        match self.panels.iter().find(|p| holds(&p.passes, image)) {
+            Some(panel) => panel.camera.as_ref(),
+            None => self.camera.as_ref(),
+        }
     }
 
     /// Lay one frame's raw GPU times (`GpuTimer::recorded`'s, not the
@@ -265,11 +298,30 @@ pub struct FrameInfo {
 pub struct EngineDescription {
     /// The crate version (`CARGO_PKG_VERSION`).
     pub version: String,
-    /// The checkout's commit when the frame was captured (`git rev-parse
-    /// HEAD` at the project's root: a game carrying the engine as a subtree
-    /// names its own), `None` where git couldn't say.
+    /// The commit the binary that drew it was built from, stamped at
+    /// compile time (#1290; before it, the HEAD of the project it ran in,
+    /// which in a game's repository is the game's). `None` when the build
+    /// didn't know.
     pub commit: Option<String>,
-    /// Whether that checkout had changes to tracked files.
+    /// Whether the tree it was built from has changes to tracked files,
+    /// asked of the build's source folder while that is still at `commit`;
+    /// `None` when it couldn't be asked.
+    pub dirty: Option<bool>,
+    /// Where the engine's sources sat in the checkout `commit` is of, when
+    /// not at its root: `engine/` for a player a game built from its
+    /// subtree, whose commit `commit` then is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subdir: Option<String>,
+}
+
+/// The checkout the captured run's project was in (#1290): a game's own
+/// repository, at run time.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectDescription {
+    /// Its HEAD, `None` where git couldn't say.
+    pub commit: Option<String>,
+    /// Whether it had changes to tracked files.
     pub dirty: Option<bool>,
 }
 
@@ -339,7 +391,8 @@ pub struct CpuFrame {
     pub scripts_ms: BTreeMap<String, f32>,
     pub present_ms: Option<f32>,
     pub fixed_steps: u32,
-    /// The GPU time read back during it (a frame or two old).
+    /// The GPU's busy time on its own work (#1104); `None` when it wasn't
+    /// timed or its read-back hadn't come back when the capture was made.
     pub gpu_ms: Option<f32>,
     /// What the engine did in it (#1077).
     pub notes: Vec<CpuNote>,
@@ -536,6 +589,10 @@ pub struct ImageDescription {
     /// (depth or a 32-bit float, ZIP), `exr-u32` or `raw` (the texels as
     /// copied, for a format nothing else holds).
     pub stored: String,
+    /// What copying it out took on the GPU, ms (#1160): from a timestamp
+    /// before the copy to one after, on the capture's own query set. `None`
+    /// when the adapter can't time.
+    pub gpu_copy_ms: Option<f64>,
     /// The read-back this came from, while the capture is in memory.
     #[serde(skip)]
     pub(crate) tap: Option<usize>,
@@ -557,13 +614,41 @@ pub struct CaptureDescription {
     pub untapped: Vec<String>,
     /// Recording the copies into the frame's encoder, on the frame thread, ms.
     pub record_ms: f64,
-    /// Waiting for the GPU to finish the frame and its copies, ms (headless
-    /// only: a window polls and never waits, ADR 0126 decision 5).
+    /// The copies on the GPU, ms (#1160): every image's `gpu_copy_ms`
+    /// together, timed on the capture's own query set, so the frame's own
+    /// timer keeps its scopes for the passes. `None` when the adapter
+    /// can't time. Bloom's step copies sit inside its timer scope, so on a
+    /// captured frame Bloom's `gpu_ms` holds them too.
+    pub gpu_copy_ms: Option<f64>,
+    /// How many copies `gpu_copy_ms` holds: all of them where the adapter
+    /// can time, up to `frame_taps::MAX_TIMED_COPIES` (256).
+    pub gpu_copies_timed: u32,
+    /// Waiting for the copies to be mapped, ms, on the CPU (headless only:
+    /// a window polls and never waits, ADR 0126 decision 5). Anything still
+    /// on the GPU is in it; `flint render` waits only after the frame's own
+    /// pixels are read back, so there it is mapping alone.
     pub wait_ms: Option<f64>,
     /// Copying out of mapped memory, ms.
     pub copy_out_ms: f64,
     /// Encoding and writing the files, ms (on the writer's threads).
     pub encode_ms: f64,
+}
+
+impl CaptureDescription {
+    /// What the copies took on the GPU, as a clause for a host's line
+    /// (#1160): `, copied in 4.3 ms on the GPU`, with `(20 of 24 timed)`
+    /// when some weren't; empty when none was timed.
+    pub fn gpu_copy_words(&self) -> String {
+        let Some(ms) = self.gpu_copy_ms else {
+            return String::new();
+        };
+        let some = if self.gpu_copies_timed < self.images {
+            format!(" ({} of {} timed)", self.gpu_copies_timed, self.images)
+        } else {
+            String::new()
+        };
+        format!(", copied in {ms:.2} ms on the GPU{some}")
+    }
 }
 
 /// One draw.
@@ -601,6 +686,11 @@ pub struct DrawDescription {
     /// Set aside: `frustum`, `lod` (another level of detail draws from
     /// here) or `draw distance` (#56). `None` for a draw drawn.
     pub culled: Option<String>,
+    /// Its GPU time in ms, when a replay timed it (#1203, `flint frame
+    /// replay --draw-times`): from the timestamp before it to the one after
+    /// it, inside the pass. `None` for a draw nobody timed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu_ms: Option<f32>,
 }
 
 /// A comic panel's frame (#880).
@@ -610,6 +700,9 @@ pub struct PanelDescription {
     pub name: String,
     /// Its picture's size in pixels.
     pub size: [u32; 2],
+    /// The camera it drew with (#1176).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraState>,
     pub passes: Vec<PassDescription>,
 }
 
@@ -639,6 +732,8 @@ pub(crate) struct LoggedPass {
 #[derive(Default)]
 pub(crate) struct LoggedView {
     pub size: [u32; 2],
+    /// The camera its `encode_to` drew with.
+    pub camera: Option<CameraState>,
     pub passes: Vec<LoggedPass>,
     /// The styles its post chain ran, in order.
     pub styles: Vec<StyleDescription>,
@@ -653,10 +748,16 @@ pub(crate) struct FrameLog {
     pub page: Vec<LoggedPass>,
     /// Whether the views are a comic page's panels, by name.
     pub panels: Vec<String>,
+    /// A comic page's own camera, the host's (#1176), which each panel's
+    /// is made from.
+    pub page_camera: Option<CameraState>,
     /// Whether the next pass goes to the page rather than a view.
     pub on_page: bool,
     /// What the description's `notes` say of the frame (a split view).
     pub notes: Vec<String>,
+    /// Targets a style holds itself (#1161), as a captured frame read
+    /// them: the description's `targets` lists them after the renderer's.
+    pub targets: Vec<TargetDescription>,
 }
 
 impl FrameLog {
@@ -670,11 +771,13 @@ impl FrameLog {
         &mut self.views.last_mut().expect("pushed above").passes
     }
 
-    /// A new view: the next `encode_to`'s passes go into it.
-    pub fn begin_view(&mut self, size: [u32; 2]) {
+    /// A new view, drawn from `camera`: the next `encode_to`'s passes go
+    /// into it.
+    pub fn begin_view(&mut self, size: [u32; 2], camera: CameraState) {
         self.on_page = false;
         self.views.push(LoggedView {
             size,
+            camera: Some(camera),
             ..Default::default()
         });
     }
@@ -760,7 +863,13 @@ pub(crate) struct FrameScopes {
     /// While the frame is captured (#1085): each pass's targets, copied as
     /// it ends (`SceneRenderer::tap_pass`).
     pub taps: Option<Box<crate::frame_taps::FrameTaps>>,
+    /// While a host skips or repeats parts by label (#1317): the knobs and
+    /// what they've said. `None` on every frame a game draws.
+    pub knobs: Option<Box<crate::pass_knobs::KnobRun>>,
 }
+
+/// Why a part a knob skipped didn't run, in a frame's description.
+pub(crate) const SKIPPED_BY_KNOB: &str = "skip_pass names it (#1317)";
 
 /// A part [`FrameScopes::begin`] opened.
 #[must_use = "a part of the frame is closed only by FrameScopes::end"]
@@ -781,19 +890,85 @@ impl FrameScopes {
         crate::gpu_labels::end(self.timer.as_mut(), encoder, scope.0);
     }
 
-    /// `run` inside the part named `label`.
+    /// `run` inside the part named `label`: once, or as the pass knobs
+    /// say (#1317).
     pub fn run(
         &mut self,
         label: &'static str,
         encoder: &mut wgpu::CommandEncoder,
         run: &mut dyn FnMut(&mut wgpu::CommandEncoder),
     ) {
+        self.run_refusing(label, encoder, run, None);
+    }
+
+    /// [`run`](Self::run), drawing once whatever a repeat asks when
+    /// `refuse` says why the part can't be repeated.
+    pub fn run_refusing(
+        &mut self,
+        label: &'static str,
+        encoder: &mut wgpu::CommandEncoder,
+        run: &mut dyn FnMut(&mut wgpu::CommandEncoder),
+        refuse: Option<&str>,
+    ) {
+        let n = self.times_refusing(label, refuse);
+        if n == 0 {
+            self.skip(label, || SKIPPED_BY_KNOB.to_string());
+            return;
+        }
         // The CPU's side of each post effect and style part, by its label:
         // a dozen a frame at most (#1096)
         flint_core::scope!("encode_part", label);
         let scope = self.begin(encoder, label);
-        run(encoder);
+        for _ in 0..n {
+            run(encoder);
+        }
         self.end(encoder, scope);
+    }
+
+    /// How many times the part named `label` records its work this frame
+    /// (#1317): 1 unless a pass knob skips (0) or repeats (N) it.
+    pub fn times(&mut self, label: &'static str) -> u32 {
+        self.times_refusing(label, None)
+    }
+
+    /// [`times`](Self::times), at most 1 when `refuse` says why the part
+    /// can't be repeated (said once).
+    pub fn times_refusing(&mut self, label: &'static str, refuse: Option<&str>) -> u32 {
+        match self.knobs.as_deref_mut() {
+            None => 1,
+            Some(knobs) => knobs.times(label, refuse),
+        }
+    }
+
+    /// Open the part named `label` for `n` recordings ([`times`](Self::times)):
+    /// `None`, logged as skipped, when a knob skips it.
+    pub fn begin_times(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        label: &'static str,
+        n: u32,
+    ) -> Option<ScopeGuard> {
+        if n == 0 {
+            self.skip(label, || SKIPPED_BY_KNOB.to_string());
+            return None;
+        }
+        Some(self.begin(encoder, label))
+    }
+
+    /// `work` `n` times, the log and taps set aside after the first, so a
+    /// repeated part is described and read once (#1317).
+    pub fn repeat(&mut self, n: u32, mut work: impl FnMut(&mut Self)) {
+        let mut held = None;
+        for i in 0..n {
+            if i == 1 {
+                held = Some((self.log.take(), self.taps.take()));
+            }
+            work(self);
+        }
+        if let Some((log, taps)) = held {
+            self.log = log;
+            self.taps = taps;
+        }
     }
 
     /// Log the part named `label` as skipped this frame, and why. `why`
@@ -899,9 +1074,9 @@ mod tests {
     #[test]
     fn a_log_keeps_each_view_apart() {
         let mut log = FrameLog::default();
-        log.begin_view([4, 4]);
+        log.begin_view([4, 4], CameraState::default());
         log.ran("Scene", false);
-        log.begin_view([8, 8]);
+        log.begin_view([8, 8], CameraState::default());
         log.skipped("Bloom", "off");
         assert_eq!(log.views.len(), 2);
         assert_eq!(log.views[1].passes[0].pass.skipped.as_deref(), Some("off"));

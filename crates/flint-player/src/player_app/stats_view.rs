@@ -1,6 +1,7 @@
 //! What F2 shows (#1078), and the frame-time graph's share of it: the
 //! frame history (`frame_history.rs`) and the hitch detector (`hitch.rs`)
-//! turned into what `flint_debug_ui::FrameGraph` draws.
+//! turned into the kernel's `flint_package::hud::GraphFrame`s, which the
+//! run's debug HUD draws (`DebugHud::graph`, #1559).
 //!
 //! F2 steps through [`StatsView`]: off, the full overlay (the graph, its
 //! counters and the rendering stats), the graph alone in a corner, small
@@ -31,35 +32,28 @@ impl StatsView {
         self != StatsView::Off
     }
 
-    /// The next view, for an F2 press. A build without the debug HUD has
-    /// no graph, so F2 there opens and closes the full overlay.
-    pub fn next(self) -> StatsView {
+    /// The next view, for an F2 press. `graph`: the run has a debug HUD to
+    /// draw the graph; without one F2 opens and closes the full overlay.
+    pub fn next(self, graph: bool) -> StatsView {
         match self {
             StatsView::Off => StatsView::Full,
-            StatsView::Full if cfg!(feature = "debug-hud") => StatsView::Graph,
+            StatsView::Full if graph => StatsView::Graph,
             StatsView::Full | StatsView::Graph => StatsView::Off,
         }
     }
 }
 
-#[cfg(feature = "debug-hud")]
 pub(crate) use graph::{StatsGraph, COMPACT_SECS, GRAPH_SECS};
 
 /// The frame-time graph's part of the F2 overlay, lent to the HUD pass
 /// for one frame. Without the debug HUD there is none.
 pub(crate) struct OverlayGraph<'a> {
-    #[cfg(feature = "debug-hud")]
     pub(crate) graph: &'a mut StatsGraph,
-    #[cfg(feature = "debug-hud")]
     pub(crate) hitches: &'a super::hitch::HitchDetector,
     /// The display's refresh period, ms: the graph's budget line.
-    #[cfg(feature = "debug-hud")]
     pub(crate) budget_ms: f32,
-    #[cfg(not(feature = "debug-hud"))]
-    _none: std::marker::PhantomData<&'a ()>,
 }
 
-#[cfg(feature = "debug-hud")]
 impl super::state::Stats {
     /// This frame's graph, while F2 shows anything: its frames filled in
     /// from the history, and the budget from `refresh` (the display's
@@ -86,24 +80,23 @@ impl super::PlayerApp {
     /// so a hitch in them names the callback (as under `--perf`).
     pub(super) fn set_stats_view(&mut self, view: StatsView) {
         self.stats.view = view;
+        let graph = self.hud.debug.is_some();
         let perf = &mut self.stats.perf;
         self.core.script.set_timing(view.is_open() || perf.readout);
         // The graph spans seconds, not frames: at a high refresh rate the
         // history's 600 frames are less, so it keeps the seconds too (it
         // grows once; the perf readout's ten seconds are more already)
-        #[cfg(feature = "debug-hud")]
-        if view.is_open() && !perf.readout {
+        if graph && view.is_open() && !perf.readout {
             perf.keep_secs(Some(graph::KEEP_SECS));
         }
     }
 }
 
-#[cfg(feature = "debug-hud")]
 mod graph {
     use super::super::frame_history::{Frame, FrameHistory};
     use super::super::hitch::{Hitch, HitchDetector};
     use super::super::perf::Phase;
-    use flint_debug_ui::widgets::{Band, FrameGraph, GraphFrame, HitchCounters, BANDS};
+    use flint_package::hud::{Band, GraphFrame, HitchCounters, BANDS};
     use std::fmt::Write as _;
 
     /// The seconds the full graph spans, and the compact one.
@@ -150,10 +143,10 @@ mod graph {
         }
     }
 
-    /// The graph's state, kept across frames; see the module docs.
+    /// The graph's state, kept across frames; see the module docs. The
+    /// widget that draws it (its ceiling and mesh) is the debug HUD's.
     #[derive(Default)]
     pub(crate) struct StatsGraph {
-        pub(crate) widget: FrameGraph,
         /// The frames handed to the widget, oldest first: the last
         /// [`GRAPH_SECS`]. The buffer grows to hold them once, then keeps
         /// its room.
@@ -174,12 +167,13 @@ mod graph {
             let first = ring.partition_point(|f| f.end() < horizon);
             let oldest = ring.get(first).map_or(0, |f| f.index);
             // Both run oldest first, so one walk marks every hitch.
-            // The tools' own hitches (#1129) stand as tall bars with no mark:
-            // the counters leave them out, so the marks do too
+            // The tools' own hitches (#1129) and a covered load's (#1125)
+            // stand as tall bars with no mark: the counters leave them out,
+            // so the marks do too
             let mut hitches = detector
                 .hitches()
                 .iter()
-                .filter(|h| !h.cause.is_tooling())
+                .filter(|h| h.is_game())
                 .map(|h| h.index)
                 .skip_while(|&i| i < oldest)
                 .peekable();
@@ -208,6 +202,7 @@ mod graph {
                 worst_ms: s.worst_ms,
                 since_last_secs: s.since_last_secs,
                 last: self.last_of.map(|_| self.last.as_str()),
+                loading: s.loading,
             }
         }
     }
@@ -224,9 +219,291 @@ mod graph {
         // The tools' own cost (#1129): named, and said not to count
         if h.cause.is_tooling() {
             out.push_str(", not counted");
+        } else if h.loading {
+            // Under a script's fade (#1125): counted, as `loading`
+            out.push_str(", behind a cover");
         }
     }
 }
+
+/// The most style textures the overlay lists one a row; the rest share one.
+pub(crate) const STYLE_TARGET_ROWS: usize = 16;
+/// The widest name the overlay prints whole.
+const STYLE_TARGET_NAME_COLS: usize = 22;
+
+/// The F2 overlay's rows under `Style targets` (#561): each of the style
+/// chain's textures with its size and MB, as `flint render --gpu-time`
+/// lists them (`StyleTargets::entries`, in name order, so a user style's
+/// `<style>.<target>` and its history pair's `.a`/`.b` sit together).
+/// Past [`STYLE_TARGET_ROWS`], the rest are one row with their count and
+/// MB. Called only while the full overlay shows.
+pub(crate) fn style_target_rows(targets: &[flint_render::stylize::TargetEntry]) -> Vec<String> {
+    const MB: f64 = 1024.0 * 1024.0;
+    let w = targets
+        .iter()
+        .map(|t| t.name.chars().count())
+        .max()
+        .unwrap_or(0)
+        .min(STYLE_TARGET_NAME_COLS);
+    let listed = if targets.len() > STYLE_TARGET_ROWS {
+        STYLE_TARGET_ROWS - 1
+    } else {
+        targets.len()
+    };
+    let mut rows: Vec<String> = targets[..listed]
+        .iter()
+        .map(|t| {
+            let name = if t.name.chars().count() > w {
+                let kept: String = t.name.chars().take(w - 1).collect();
+                format!("{kept}~")
+            } else {
+                t.name.to_string()
+            };
+            let size = format!("{}x{}", t.width, t.height);
+            format!("  {name:<w$} {size:>9} {:>6.2} MB", t.bytes as f64 / MB)
+        })
+        .collect();
+    let rest = &targets[listed..];
+    if !rest.is_empty() {
+        let bytes: u64 = rest.iter().map(|t| t.bytes).sum();
+        let more = format!("+{} more", rest.len());
+        rows.push(format!(
+            "  {more:<w$} {:>9} {:>6.2} MB",
+            "",
+            bytes as f64 / MB
+        ));
+    }
+    rows
+}
+
+/// How an overlay row reads: plain, dim, or the alert colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tone {
+    Calm,
+    Quiet,
+    Alert,
+}
+
+/// One row of the overlay's GPU section.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Row {
+    pub(crate) text: String,
+    pub(crate) tone: Tone,
+}
+
+/// How long the last frame that created GPU objects stays named under
+/// `Alloc/frame`, seconds of game time.
+pub(crate) const LAST_ALLOC_SECS: f64 = 10.0;
+
+/// The F2 overlay's GPU section (#1091): `Alloc/frame` (the objects this
+/// frame created, `Alert` when any, so a renderer that allocates every
+/// frame is never quiet), the last frame that made any while it is recent,
+/// the frame's writes, then the memory the renderer knows it holds by
+/// class and the device's own totals. Called only while the full overlay
+/// shows.
+pub(crate) fn gpu_alloc_rows(
+    stats: &flint_render::RenderStats,
+    last: Option<(f64, flint_render::gpu_counts::GpuCalls)>,
+) -> Vec<Row> {
+    use flint_render::gpu_counts::format_bytes as b;
+    let row = |text: String, tone| Row { text, tone };
+    let g = &stats.gpu_calls;
+    let created = g.created();
+    let mut rows = vec![row(
+        if created == 0 {
+            "Alloc/frame: 0".to_string()
+        } else {
+            format!("Alloc/frame: {created} ({})", g.created_line())
+        },
+        if created == 0 {
+            Tone::Calm
+        } else {
+            Tone::Alert
+        },
+    )];
+    if let Some((ago, calls)) = last.filter(|(ago, _)| created == 0 && *ago < LAST_ALLOC_SECS) {
+        // Two rows: a startup frame's list is wider than the overlay
+        rows.push(row(format!("  last {ago:.1}s ago:"), Tone::Quiet));
+        rows.push(row(format!("    {}", calls.created_line()), Tone::Quiet));
+    }
+    rows.push(row(
+        format!(
+            "Writes: {} ({})",
+            g.writes + g.texture_writes,
+            b(g.write_bytes + g.texture_write_bytes)
+        ),
+        Tone::Calm,
+    ));
+    let m = &stats.gpu_memory;
+    rows.push(row(
+        format!("GPU memory: {} textures", b(m.textures())),
+        Tone::Calm,
+    ));
+    rows.push(row(
+        format!(
+            "  scene {}  style {}",
+            b(m.scene_targets),
+            b(m.style_targets)
+        ),
+        Tone::Quiet,
+    ));
+    rows.push(row(
+        format!(
+            "  shadow {}  model {}",
+            b(m.shadow_maps),
+            b(m.model_textures)
+        ),
+        Tone::Quiet,
+    ));
+    if m.glyph_atlases > 0 {
+        rows.push(row(format!("  glyphs {}", b(m.glyph_atlases)), Tone::Quiet));
+    }
+    rows.push(row(format!("  meshes {}", b(m.mesh_buffers)), Tone::Quiet));
+    if let Some((buffers, textures)) = stats.device_memory {
+        rows.push(row(
+            format!("Device: {} buffers, {} textures", b(buffers), b(textures)),
+            Tone::Quiet,
+        ));
+    }
+    rows
+}
+
+#[cfg(test)]
+mod gpu_alloc_tests {
+    use super::*;
+    use flint_render::gpu_counts::{GpuCalls, GpuMemory};
+
+    fn stats(calls: GpuCalls) -> flint_render::RenderStats {
+        flint_render::RenderStats {
+            gpu_calls: calls,
+            gpu_memory: GpuMemory {
+                scene_targets: 40 << 20,
+                style_targets: 8 << 20,
+                shadow_maps: 16 << 20,
+                model_textures: 20 << 20,
+                glyph_atlases: 0,
+                mesh_buffers: 3 << 20,
+            },
+            device_memory: Some((12 << 20, 96 << 20)),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_steady_frame_reads_zero_and_a_creating_one_is_the_alert() {
+        let steady = gpu_alloc_rows(
+            &stats(GpuCalls {
+                writes: 15,
+                ..Default::default()
+            }),
+            None,
+        );
+        assert_eq!(
+            steady[0],
+            Row {
+                text: "Alloc/frame: 0".into(),
+                tone: Tone::Calm
+            }
+        );
+        assert_eq!(steady[1].text, "Writes: 15 (0 KB)");
+        assert_eq!(steady[2].text, "GPU memory: 84.0 MB textures");
+        assert!(
+            steady.iter().all(|r| !r.text.contains("glyphs")),
+            "no atlas, no row"
+        );
+        assert_eq!(
+            steady.last().unwrap().text,
+            "Device: 12.0 MB buffers, 96.0 MB textures"
+        );
+
+        let spawned = GpuCalls {
+            buffers: 2,
+            bind_groups: 1,
+            ..Default::default()
+        };
+        let rows = gpu_alloc_rows(&stats(spawned), None);
+        assert_eq!(rows[0].text, "Alloc/frame: 3 (2 buffers, 1 bind group)");
+        assert_eq!(rows[0].tone, Tone::Alert);
+
+        // The frame after: zero, and the creation named while it is recent
+        let after = gpu_alloc_rows(&stats(GpuCalls::default()), Some((1.25, spawned)));
+        assert_eq!(after[0].tone, Tone::Calm);
+        assert_eq!(after[1].text, "  last 1.2s ago:");
+        assert_eq!(after[2].text, "    2 buffers, 1 bind group");
+        let later = gpu_alloc_rows(
+            &stats(GpuCalls::default()),
+            Some((LAST_ALLOC_SECS, spawned)),
+        );
+        assert!(
+            !later[1].text.contains("last"),
+            "forgotten after {LAST_ALLOC_SECS} s"
+        );
+    }
+}
+
+#[cfg(test)]
+mod style_target_tests {
+    use super::{style_target_rows, STYLE_TARGET_ROWS};
+    use flint_render::stylize::TargetEntry;
+
+    fn entry(name: &'static str, width: u32, height: u32, texel: u64) -> TargetEntry {
+        TargetEntry {
+            name,
+            format: wgpu::TextureFormat::Rgba16Float,
+            width,
+            height,
+            bytes: u64::from(width) * u64::from(height) * texel,
+        }
+    }
+
+    #[test]
+    fn each_target_is_a_row_with_its_name_size_and_mb() {
+        let rows = style_target_rows(&[
+            entry("orton.exposed", 640, 360, 8),
+            entry("orton.trail.a", 640, 360, 8),
+            entry("style display in", 1280, 720, 4),
+        ]);
+        assert_eq!(
+            rows,
+            [
+                "  orton.exposed      640x360   1.76 MB",
+                "  orton.trail.a      640x360   1.76 MB",
+                "  style display in  1280x720   3.52 MB",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_long_chain_ends_in_one_row_for_the_rest() {
+        let names: Vec<&'static str> = (0..20)
+            .map(|i| &*Box::leak(format!("display_bloom.mip{i:02}").into_boxed_str()))
+            .collect();
+        let targets: Vec<_> = names.iter().map(|n| entry(n, 64, 64, 4)).collect();
+        let rows = style_target_rows(&targets);
+        assert_eq!(rows.len(), STYLE_TARGET_ROWS);
+        assert_eq!(rows[0], "  display_bloom.mip00     64x64   0.02 MB");
+        // 20 - 15 listed = 5 left, 5 x 16 KB
+        assert_eq!(
+            rows.last().unwrap(),
+            "  +5 more                         0.08 MB"
+        );
+        // Its MB in the column the others' are in
+        assert!(rows.iter().all(|r| r.len() == rows[0].len()));
+    }
+
+    #[test]
+    fn a_name_past_the_column_is_cut_with_a_mark() {
+        let rows = style_target_rows(&[entry("a_very_long_user_style.its_target", 8, 8, 4)]);
+        // 22 columns: 21 of the name and the mark
+        assert_eq!(rows, ["  a_very_long_user_styl~       8x8   0.00 MB"]);
+    }
+
+    #[test]
+    fn no_targets_no_rows() {
+        assert!(style_target_rows(&[]).is_empty());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -236,40 +513,43 @@ mod tests {
         let mut v = StatsView::Off;
         let mut seen = vec![];
         for _ in 0..4 {
-            v = v.next();
+            v = v.next(true);
             seen.push(v);
         }
-        if cfg!(feature = "debug-hud") {
-            assert_eq!(
-                seen,
-                [
-                    StatsView::Full,
-                    StatsView::Graph,
-                    StatsView::Off,
-                    StatsView::Full
-                ]
-            );
-        } else {
-            assert_eq!(
-                seen,
-                [
-                    StatsView::Full,
-                    StatsView::Off,
-                    StatsView::Full,
-                    StatsView::Off
-                ]
-            );
+        assert_eq!(
+            seen,
+            [
+                StatsView::Full,
+                StatsView::Graph,
+                StatsView::Off,
+                StatsView::Full
+            ]
+        );
+        // With no debug HUD in the run there is no graph to step to
+        let mut v = StatsView::Off;
+        let mut seen = vec![];
+        for _ in 0..4 {
+            v = v.next(false);
+            seen.push(v);
         }
+        assert_eq!(
+            seen,
+            [
+                StatsView::Full,
+                StatsView::Off,
+                StatsView::Full,
+                StatsView::Off
+            ]
+        );
     }
 
-    #[cfg(feature = "debug-hud")]
     mod graph {
         use super::super::super::frame_history::{ClockSample, Frame, FrameHistory};
         use super::super::super::hitch::{Cause, Hitch, HitchDetector, HitchNote};
         use super::super::super::perf::Phase;
         use super::super::graph::*;
         use flint_core::frame_notes::{FrameNote, NoteKind};
-        use flint_debug_ui::widgets::Band;
+        use flint_package::hud::Band;
         use std::time::Duration;
 
         fn ms(n: f64) -> Duration {
@@ -390,6 +670,7 @@ mod tests {
                 gpu_ms: None,
                 refreshes: Some(3),
                 cause,
+                loading: false,
                 notes,
             }
         }
@@ -523,6 +804,7 @@ mod tests {
                 gpu_ms: None,
                 refreshes: None,
                 cause: Cause::Tooling { tool_ms: 104.0 },
+                loading: false,
                 notes: vec![HitchNote {
                     note: FrameNote::new(NoteKind::StatsOverlay, "opened", Some(104.0)),
                     frame_before: false,

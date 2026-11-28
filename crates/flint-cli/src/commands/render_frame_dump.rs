@@ -58,15 +58,21 @@ impl Origin<'_> {
             name,
             sha256: bytes.map(|b| flint_core::ContentHash::from_bytes(&b).to_hex()),
         });
-        // As the player writes it (#1086, #1208): the version, and the
-        // commit of the checkout the scene's project is in, so a replay of
-        // a render's capture can say which engine drew it
-        let (commit, dirty) = checkout_of(std::path::Path::new(self.scene));
+        // As the player writes it (#1086, #1208): the version and the commit
+        // this binary was built from, so a replay of a render's capture can
+        // say which engine drew it, and the checkout the scene's project is
+        // in beside it (#1290: that alone named a game's commit)
+        let built = flint_player::Provenance::built();
         description.engine = Some(flint_render::frame_capture::EngineDescription {
             version: env!("CARGO_PKG_VERSION").to_string(),
-            commit,
-            dirty,
+            commit: built.engine.commit,
+            dirty: built.engine.dirty,
+            subdir: built.engine_subdir,
         });
+        let (commit, dirty) = checkout_of(std::path::Path::new(self.scene));
+        description.project = commit
+            .is_some()
+            .then_some(flint_render::frame_capture::ProjectDescription { commit, dirty });
         description.frame.game_time = self.game_time;
         description.written_by = Some(self.written_by.into());
         description.notes.extend(self.notes.iter().cloned());
@@ -75,9 +81,10 @@ impl Origin<'_> {
 }
 
 /// The commit of the checkout `scene`'s project is in, and whether its
-/// tracked files changed, where git can say: what the player's writer asks
-/// at its project root (`flint_player::git_state`), asked the same way.
-pub(super) fn checkout_of(scene: &std::path::Path) -> (Option<String>, Option<bool>) {
+/// tracked files changed, where git can say: a capture's `project`, what
+/// the player's writer asks at its project root (`flint_player::git_state`),
+/// asked the same way.
+fn checkout_of(scene: &std::path::Path) -> (Option<String>, Option<bool>) {
     let scene_dir = scene
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -89,13 +96,13 @@ pub(super) fn checkout_of(scene: &std::path::Path) -> (Option<String>, Option<bo
 }
 
 /// What a capture needs to be drawn again (#1089, ADR 0126 decision 4):
-/// the frame's inputs as the renderer took them, its camera and particles.
-/// `replay/` is written from these and from the renderer's own state.
+/// the frame's inputs as the renderer took them, and its particles.
+/// `replay/` is written from these and from the renderer's own state; the
+/// camera is the manifest's, as the renderer logged it (#1176).
 pub(super) struct ReplayFacts<'a> {
     pub inputs: flint_render::frame_replay::FrameInputsState,
-    pub camera: &'a flint_render::Camera,
     /// The particles the frame drew, when it drew any.
-    pub particles: Option<&'a flint_particles::ParticleSync>,
+    pub particles: Option<&'a dyn flint_render::ParticleSource>,
 }
 
 /// What [`arm`] changed, for [`write`] to put back.
@@ -230,9 +237,13 @@ pub(super) fn write(
             .filter(|p| !p.images.is_empty())
             .count();
         let untapped = description.capture.as_ref().map_or(0, |c| c.untapped.len());
+        let copies = description
+            .capture
+            .as_ref()
+            .map_or(String::new(), |c| c.gpu_copy_words());
         said.push(format!(
             "Captured the frame to {dir}: {} images from {passes} passes, {:.1} MB on disk \
-             ({:.1} MB read back){timed}{}",
+             ({:.1} MB read back{copies}){timed}{}",
             written.images,
             written.file_bytes as f64 / 1e6,
             written.raw_bytes as f64 / 1e6,
@@ -288,31 +299,28 @@ fn write_replay(
     let particles = facts
         .particles
         .filter(|_| facts.inputs.particles)
-        .map(|p| replay::ParticlesState::of(p, world))
+        .map(|p| replay::ParticlesState::of(&p.draw_data(), world))
         .unwrap_or_default();
     let inputs = replay::ReplayInputs {
         version: 1,
         frame: facts.inputs,
-        camera: replay::CameraState::of(facts.camera),
+        // The manifest's `camera` is the frame's (#1176)
+        camera: None,
         renderer,
         particles: particles.emitters,
     };
-    flint_render::frame_capture::write_replay(
-        dir,
-        &flint_render::frame_capture::ReplayFiles {
-            world_toml: &world_toml,
-            inputs: &inputs,
-            skinning: &palettes.bytes,
-            particles: &particles.bytes,
-        },
-    )?;
+    let files = flint_render::frame_capture::ReplayFiles {
+        world_toml: &world_toml,
+        inputs: &inputs,
+        skinning: &palettes.bytes,
+        particles: &particles.bytes,
+        history: &palettes.history,
+    };
+    flint_render::frame_capture::write_replay(dir, &files)?;
     let config = flint_render::model_loader::ModelLoadConfig::from_scene_path(scene);
     description.replay = Some(flint_render::frame_capture::ReplayDescription {
         available: true,
-        files: flint_render::frame_capture::REPLAY_FILES
-            .iter()
-            .map(|f| f.to_string())
-            .collect(),
+        files: files.listed(),
         fresh_only,
         assets: replay::hash_assets(replay::assets_named(world), &config),
     });

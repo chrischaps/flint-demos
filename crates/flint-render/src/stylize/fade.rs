@@ -22,6 +22,7 @@
 
 use super::variant_table::{storage_entry, GrowingStorage};
 use super::{StyleDescriptor, StyleFrame, StyleInput};
+use crate::gpu_counts::CountedDevice;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -51,7 +52,11 @@ impl FadePass {
             entries: &[storage_entry(0)],
         });
         Self {
-            module: super::kit::shader(device, "Style Fade Shader", super::kit::wgsl!("fade.wgsl")),
+            module: super::kit::shader(
+                device,
+                "Style Fade Shader",
+                super::kit::wgsl!("mask_read.wgsl", "fade.wgsl"),
+            ),
             input_bgl: super::kit::texture_layout(device, "Style Fade Input BGL"),
             mask_bgl: super::kit::mask_layout(device, "Style Fade Mask BGL"),
             owners_bgl,
@@ -69,7 +74,7 @@ impl FadePass {
     /// Whether `descriptor`'s pass, just drawn, gets the cross-fade this
     /// frame: it reads the mask and doesn't blend itself, the mask is drawn
     /// and may hold a blend below 1, and some entity asks for the style.
-    pub fn applies(frame: &StyleFrame<'_>, descriptor: &'static StyleDescriptor) -> bool {
+    pub fn applies(frame: &StyleFrame<'_>, descriptor: &StyleDescriptor) -> bool {
         frame.mask_fades
             && frame.mask.is_some()
             && descriptor.framework_fades(frame.config, frame.style_ids)
@@ -81,7 +86,7 @@ impl FadePass {
     pub fn encode(
         &self,
         frame: &StyleFrame<'_>,
-        descriptor: &'static StyleDescriptor,
+        descriptor: &StyleDescriptor,
         encoder: &mut wgpu::CommandEncoder,
         input: &StyleInput<'_>,
         output: &wgpu::TextureView,
@@ -89,46 +94,51 @@ impl FadePass {
         let Some(mask) = frame.mask else {
             return;
         };
-        let registry = super::registry();
-        let Some(me) = registry.iter().position(|d| d.name == descriptor.name) else {
+        let Some(me) = frame.styles.index_of(descriptor.name) else {
             return;
         };
         let me = me as u32 + 1;
-        let table = owner_table(frame.config, frame.style_ids, registry);
+        let table = owner_table(frame.config, frame.style_ids, frame.styles);
         let owners_bind = {
             let mut owners = self.owners.lock().unwrap_or_else(|e| e.into_inner());
             owners.write_words(frame.device, frame.queue, &table, 0);
             let buffer = owners.buffer();
             frame.bind(OWNERS_BG, owners.generation(), || {
-                frame.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some(OWNERS_BG),
-                    layout: &self.owners_bgl,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: buffer.as_entire_binding(),
-                    }],
-                })
+                frame
+                    .device
+                    .create_bind_group_counted(&wgpu::BindGroupDescriptor {
+                        label: Some(OWNERS_BG),
+                        layout: &self.owners_bgl,
+                        entries: &[wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: buffer.as_entire_binding(),
+                        }],
+                    })
             })
         };
         let input_bind = frame.bind(INPUT_BG, input.id, || {
-            frame.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(INPUT_BG),
-                layout: &self.input_bgl,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(input.view),
-                }],
-            })
+            frame
+                .device
+                .create_bind_group_counted(&wgpu::BindGroupDescriptor {
+                    label: Some(INPUT_BG),
+                    layout: &self.input_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(input.view),
+                    }],
+                })
         });
         let mask_bind = frame.bind(MASK_BG, 0, || {
-            frame.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(MASK_BG),
-                layout: &self.mask_bgl,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(mask),
-                }],
-            })
+            frame
+                .device
+                .create_bind_group_counted(&wgpu::BindGroupDescriptor {
+                    label: Some(MASK_BG),
+                    layout: &self.mask_bgl,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(mask),
+                    }],
+                })
         });
         let pipeline = self.pipeline(frame.device, frame.format);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -201,7 +211,7 @@ impl FadePass {
 pub(crate) fn owner_table(
     config: &crate::postprocess::PostProcessConfig,
     ids: &crate::style_mask::StyleIds,
-    registry: &[&'static StyleDescriptor],
+    registry: &super::StyleRegistry,
 ) -> Vec<u32> {
     let mut table = vec![0u32; ids.len() + 1];
     for (id, slot) in table.iter_mut().enumerate().skip(1) {
@@ -211,8 +221,8 @@ pub(crate) fn owner_table(
         if v.off {
             continue;
         }
-        if let Some(i) = registry.iter().position(|d| d.name == v.style) {
-            if !registry[i].draws_own_blend(config, Some(v)) {
+        if let Some(i) = registry.index_of(&v.style) {
+            if !registry.styles()[i].draws_own_blend(config, Some(v)) {
                 *slot = i as u32 + 1;
             }
         }
@@ -238,10 +248,10 @@ mod tests {
             ("pencil{off}".into(), off),
             ("nonesuch".into(), StyleVariant::plain("nonesuch")),
         ]);
-        let registry = super::super::registry();
+        let registry = crate::stylize::StyleRegistry::new();
         let index = |name: &str| registry.iter().position(|d| d.name == name).unwrap() as u32 + 1;
         let config = crate::postprocess::PostProcessConfig::default();
-        let table = owner_table(&config, &ids, registry);
+        let table = owner_table(&config, &ids, &registry);
         assert_eq!(table.len(), 5);
         assert_eq!(table[0], 0, "id 0 is unstyled");
         assert_eq!(table[ids.id("pencil").unwrap() as usize], index("pencil"));

@@ -7,6 +7,7 @@
 //! view after each opaque phase, so every depth consumer (SSAO, DoF, fog,
 //! volumetric, the ocean's grab) stays single-sample and unchanged.
 
+use crate::gpu_counts::CountedDevice;
 use crate::postprocess::HDR_FORMAT;
 use crate::TrustedShader;
 
@@ -24,10 +25,9 @@ pub(crate) struct MsaaTargets {
 #[derive(Default)]
 pub(crate) struct MsaaView {
     color: Option<(wgpu::Texture, wgpu::TextureView, u32, u32)>,
+    /// The style mask keeps a bind group over its view, made again when
+    /// this is (#306; by the view's identity since #960).
     depth: Option<(wgpu::Texture, wgpu::TextureView)>,
-    /// A new id each time `depth` is made, so the style mask can keep a
-    /// bind group over it (#306).
-    depth_id: u64,
 }
 
 /// The sample-0 depth resolve's pipeline and its bind group layout.
@@ -37,6 +37,13 @@ struct DepthResolve {
 }
 
 impl MsaaTargets {
+    /// The multisampled colour and depth, bytes, every sample (#1091).
+    pub(crate) fn bytes(&self) -> u64 {
+        use crate::gpu_counts::bytes_of;
+        self.view.color.as_ref().map_or(0, |c| bytes_of(&c.0))
+            + self.view.depth.as_ref().map_or(0, |d| bytes_of(&d.0))
+    }
+
     /// Make what a 4x frame of `width` x `height` draws into, if it isn't
     /// made at that size yet: the targets at `samples`, and the resolve.
     pub(crate) fn prepare(&mut self, device: &wgpu::Device, samples: u32, width: u32, height: u32) {
@@ -75,14 +82,14 @@ impl MsaaTargets {
         self.view.depth.as_ref().map(|(_, view)| view)
     }
 
-    /// The multisampled depth and its id, when it was made at `width` x
-    /// `height`: what a pass drawing against the scene's own samples reads.
-    pub(crate) fn depth_at(&self, width: u32, height: u32) -> Option<(&wgpu::TextureView, u64)> {
+    /// The multisampled depth, when it was made at `width` x `height`: what
+    /// a pass drawing against the scene's own samples reads.
+    pub(crate) fn depth_at(&self, width: u32, height: u32) -> Option<&wgpu::TextureView> {
         match &self.view.depth {
             Some((texture, view))
                 if texture.size().width == width && texture.size().height == height =>
             {
-                Some((view, self.view.depth_id))
+                Some(view)
             }
             _ => None,
         }
@@ -95,7 +102,7 @@ impl MsaaTargets {
                 return;
             }
         }
-        let color = device.create_texture(&wgpu::TextureDescriptor {
+        let color = device.create_texture_counted(&wgpu::TextureDescriptor {
             label: Some("MSAA Scene Color"),
             size: wgpu::Extent3d {
                 width,
@@ -110,7 +117,7 @@ impl MsaaTargets {
             view_formats: &[],
         });
         let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth = device.create_texture(&wgpu::TextureDescriptor {
+        let depth = device.create_texture_counted(&wgpu::TextureDescriptor {
             label: Some("MSAA Scene Depth"),
             size: wgpu::Extent3d {
                 width,
@@ -127,7 +134,6 @@ impl MsaaTargets {
         let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         self.view.color = Some((color, color_view, width, height));
         self.view.depth = Some((depth, depth_view));
-        self.view.depth_id = crate::bind_cache::gpu_id();
     }
 
     /// Lazily create the sample-0 depth-resolve pipeline (ADR 0058).
@@ -157,7 +163,7 @@ impl MsaaTargets {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = device.create_render_pipeline_counted(&wgpu::RenderPipelineDescriptor {
             label: Some("Depth Resolve Pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -203,7 +209,7 @@ impl MsaaTargets {
             Some((_, v)) => v,
             None => return,
         };
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let bind_group = device.create_bind_group_counted(&wgpu::BindGroupDescriptor {
             label: Some("Depth Resolve Bind Group"),
             layout,
             entries: &[wgpu::BindGroupEntry {

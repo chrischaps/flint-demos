@@ -45,6 +45,8 @@ use flint_render::frame_replay::{FrameInputsState, ReplayStateCapture};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::background_thread;
 use super::frame_history::{Frame, FrameHistory};
 use super::hitch::{Cause, Hitch};
 use super::perf::Phase;
@@ -121,7 +123,6 @@ struct Job {
     replay: ReplayStateCapture,
     description: FrameDescription,
     inputs: FrameInputsState,
-    camera: flint_render::frame_replay::CameraState,
     particles: flint_render::frame_replay::ParticlesState,
     world_toml: String,
     /// The scene's path, to hash.
@@ -132,6 +133,13 @@ struct Job {
     project_root: PathBuf,
     /// What a replay draws fresh, found on the frame thread.
     fresh_only: Vec<String>,
+}
+
+/// A writer thread, and the folder it writes.
+#[cfg(not(target_arch = "wasm32"))]
+struct Writer {
+    folder: String,
+    thread: std::thread::JoinHandle<Result<Written, String>>,
 }
 
 /// What a writer thread wrote.
@@ -156,6 +164,9 @@ pub(crate) struct FrameCaptures {
     pub on_hitch_startup: bool,
     /// Startup hitches passed over, so the first is said once.
     passed_startup: u32,
+    /// Hitches passed over while a capture was being written (#1178), so
+    /// the first is said once.
+    passed_writing: u32,
     /// `--capture-dir`; `None` is `captures/` at the project's root.
     pub dir: Option<PathBuf>,
     queue: VecDeque<Trigger>,
@@ -163,7 +174,7 @@ pub(crate) struct FrameCaptures {
     #[cfg(not(target_arch = "wasm32"))]
     in_flight: Option<InFlight>,
     #[cfg(not(target_arch = "wasm32"))]
-    writers: Vec<std::thread::JoinHandle<Result<Written, String>>>,
+    writers: Vec<Writer>,
     /// Folder names taken this run, so two captures at one game time don't
     /// share one.
     names: Vec<String>,
@@ -319,8 +330,8 @@ impl<'a> Targets<'a> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct FrameFacts<'a> {
     pub world: &'a flint_ecs::FlintWorld,
-    pub camera: &'a flint_render::Camera,
-    pub particles: Option<&'a flint_particles::ParticleSync>,
+    /// The frame's particle draws, as `FrameInputs::particles` had them.
+    pub particles: Option<&'a [flint_render::ParticleDraw<'a>]>,
     pub scene_path: &'a str,
     pub project: &'a flint_core::project::Project,
     /// The history's number for the frame under way, when it records.
@@ -412,6 +423,7 @@ impl FrameCaptures {
             version: env!("CARGO_PKG_VERSION").to_string(),
             commit: None,
             dirty: None,
+            subdir: None,
         });
         description.scene = Some(flint_render::frame_capture::SceneDescription {
             path: facts.scene_path.to_string(),
@@ -449,7 +461,7 @@ impl FrameCaptures {
             replay,
             description,
             inputs: armed.inputs.unwrap_or_default(),
-            camera: flint_render::frame_replay::CameraState::of(facts.camera),
+
             particles,
             world_toml,
             scene_path: PathBuf::from(facts.scene_path),
@@ -488,6 +500,7 @@ impl FrameCaptures {
         scripts_timed: bool,
     ) -> bool {
         self.collect_writers(false);
+        self.note_writing();
         let Some(flight) = &mut self.in_flight else {
             return false;
         };
@@ -533,9 +546,47 @@ impl FrameCaptures {
             self.handed.push(job.dir.clone());
         }
         let job = flight.job;
-        self.writers.push(std::thread::spawn(move || write(job)));
+        let folder = job
+            .dir
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        // Behind the game, as each of its encoders will be (#1178)
+        let thread = std::thread::Builder::new()
+            .name("capture writer".into())
+            .spawn(move || {
+                background_thread::enter();
+                write(job)
+            });
+        match thread {
+            Ok(thread) => self.writers.push(Writer { folder, thread }),
+            Err(e) => {
+                let e = format!("the capture's writer thread didn't start: {e}");
+                self.said.push(format!("failed: {e}"));
+                self.failures.push(e);
+            }
+        }
         // The hand-off is this frame's work too
         true
+    }
+
+    /// A frame while a capture's writer runs says so (#1178): the writer
+    /// shares the machine with it, and a hitch then names the write as its
+    /// likely cause rather than reading as the game's own.
+    fn note_writing(&self) {
+        if self.writers.is_empty() {
+            return;
+        }
+        flint_core::frame_notes::note(
+            flint_core::frame_notes::NoteKind::CaptureWrite,
+            || {
+                self.writers
+                    .iter()
+                    .map(|w| w.folder.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            },
+            None,
+        );
     }
 
     /// Wait for the capture in flight and every writer: the run is ending.
@@ -564,12 +615,12 @@ impl FrameCaptures {
     fn collect_writers(&mut self, wait: bool) {
         let mut i = 0;
         while i < self.writers.len() {
-            if !wait && !self.writers[i].is_finished() {
+            if !wait && !self.writers[i].thread.is_finished() {
                 i += 1;
                 continue;
             }
             let writer = self.writers.remove(i);
-            match writer.join() {
+            match writer.thread.join() {
                 Ok(Ok(written)) => {
                     self.said.push(written.line);
                     self.written.push(written.dir);
@@ -760,8 +811,24 @@ impl super::PlayerApp {
                     break;
                 }
                 // A screenshot's or the F2 overlay's own cost (#1129) is
-                // not the game's hitch: a capture of it shows nothing
-                if h.cause.is_tooling() {
+                // not the game's hitch: a capture of it shows nothing. Nor
+                // is a load behind a script's fade (#1125): it shows the fade
+                if !h.is_game() {
+                    continue;
+                }
+                // Nor one while the last capture was still being written
+                // (#1178): it may be that capture's own cost, and capturing
+                // it would make the next
+                if h.during_capture_write() {
+                    if captures.passed_writing == 0 {
+                        tracing::info!(
+                            target: "player",
+                            "[capture] passed over a hitch at t={:.2} s while a capture was being written \
+                             (it may be the capture's own)",
+                            h.game_time
+                        );
+                    }
+                    captures.passed_writing += 1;
                     continue;
                 }
                 if !captures.on_hitch_startup && h.game_time < STARTUP_SECS {
@@ -825,10 +892,7 @@ impl super::PlayerApp {
         }
         let device_queue = match &self.render_context {
             Some(c) => Some((&c.device, &c.queue)),
-            #[cfg(test)]
-            None => self.test_gpu.map(|g| (&g.device, &g.queue)),
-            #[cfg(not(test))]
-            None => None,
+            None => self.windowless_gpu().map(|g| (&g.device, &g.queue)),
         };
         if let (Some((device, queue)), Some(renderer)) = (device_queue, &mut self.scene_renderer) {
             let timed = self.core.script.timing();
@@ -863,7 +927,6 @@ fn write(job: Job) -> Result<Written, String> {
         replay,
         mut description,
         inputs,
-        camera,
         particles,
         world_toml,
         scene_path,
@@ -883,20 +946,21 @@ fn write(job: Job) -> Result<Written, String> {
     let inputs = flint_render::frame_replay::ReplayInputs {
         version: 1,
         frame: inputs,
-        camera,
+        // The manifest's `camera` is the frame's (#1176)
+        camera: None,
         renderer,
         particles: particles.emitters,
     };
-    flint_render::frame_capture::write_replay(
-        &dir,
-        &flint_render::frame_capture::ReplayFiles {
-            world_toml: &world_toml,
-            inputs: &inputs,
-            skinning: &palettes.bytes,
-            particles: &particles.bytes,
-        },
-    )
-    .map_err(|e| fail("writing replay/", &e))?;
+    let files = flint_render::frame_capture::ReplayFiles {
+        world_toml: &world_toml,
+        inputs: &inputs,
+        skinning: &palettes.bytes,
+        particles: &particles.bytes,
+        history: &palettes.history,
+    };
+    flint_render::frame_capture::write_replay(&dir, &files)
+        .map_err(|e| fail("writing replay/", &e))?;
+    let listed = files.listed();
     let found = flint_render::frame_replay::hash_assets(assets, &config);
     if let Some(scene) = &mut description.scene {
         scene.sha256 = flint_render::frame_replay::hash_file(&scene_path).map(|(h, _)| h);
@@ -907,32 +971,57 @@ fn write(job: Job) -> Result<Written, String> {
             .and_then(|t| t.get("scene")?.get("name")?.as_str().map(str::to_string))
             .unwrap_or_default();
     }
+    // The engine the binary was built from, and the project's checkout
+    // beside it (#1290: the project's HEAD alone named a game's commit)
+    let origin = crate::provenance::Provenance::of(&project_root);
     if let Some(engine) = &mut description.engine {
-        (engine.commit, engine.dirty) = git_state(&project_root);
+        engine.commit = origin.engine.commit;
+        engine.dirty = origin.engine.dirty;
+        engine.subdir = origin.engine_subdir;
     }
+    let project = origin.project;
+    description.project =
+        project
+            .commit
+            .is_some()
+            .then_some(flint_render::frame_capture::ProjectDescription {
+                commit: project.commit,
+                dirty: project.dirty,
+            });
     description.captured_at = Some(utc_now());
     description.replay = Some(ReplayDescription {
         available: true,
-        files: flint_render::frame_capture::REPLAY_FILES
-            .iter()
-            .map(|f| f.to_string())
-            .collect(),
+        files: listed,
         fresh_only,
         assets: found,
     });
-    // A quarter of the cores: the game plays on while it encodes
+    // A quarter of the cores, each in the background (#1178): the game
+    // plays on while it encodes
     let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).max(1));
-    let written =
-        flint_render::frame_capture::write_capture_on(&dir, &mut description, captured, threads)
-            .map_err(|e| fail("writing", &e))?;
+    let each_thread = || {
+        background_thread::enter();
+    };
+    let written = flint_render::frame_capture::write_capture_with(
+        &dir,
+        &mut description,
+        captured,
+        threads,
+        &each_thread,
+    )
+    .map_err(|e| fail("writing", &e))?;
     let passes = description
         .all_passes()
         .iter()
         .filter(|p| !p.images.is_empty())
         .count();
+    // What the copies took on the GPU (#1160), when the adapter could time
+    let copies = description
+        .capture
+        .as_ref()
+        .map_or(String::new(), |c| c.gpu_copy_words());
     Ok(Written {
         line: format!(
-            "wrote {shown}: {} images from {passes} passes, {:.1} MB",
+            "wrote {shown}: {} images from {passes} passes, {:.1} MB{copies}",
             written.images,
             written.file_bytes as f64 / 1e6
         ),
@@ -940,41 +1029,17 @@ fn write(job: Job) -> Result<Written, String> {
     })
 }
 
-/// The checkout's commit at `root` and whether its tracked files changed,
-/// where git can say: a capture's `engine.commit` and `engine.dirty`. The
-/// player's writer and `flint render --frame-capture` both ask it (#1208).
-#[cfg(not(target_arch = "wasm32"))]
-pub fn git_state(root: &Path) -> (Option<String>, Option<bool>) {
-    let git = |args: &[&str]| {
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-    };
-    let commit = git(&["rev-parse", "HEAD"]).filter(|c| !c.is_empty());
-    let dirty = commit
-        .as_ref()
-        .and_then(|_| git(&["status", "--porcelain", "--untracked-files=no"]))
-        .map(|s| !s.is_empty());
-    (commit, dirty)
-}
-
-/// Now, UTC, as RFC 3339 to the second.
-#[cfg(not(target_arch = "wasm32"))]
+/// Now, UTC, as RFC 3339 to the second. `web_time`'s clock, so the web's
+/// trace header says when it was saved too (#1266; std's panics in wasm).
 pub(crate) fn utc_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let secs = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     rfc3339(secs)
 }
 
 /// `secs` since the epoch as `YYYY-MM-DDTHH:MM:SSZ` (Howard Hinnant's
 /// days-to-civil).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn rfc3339(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
@@ -1042,5 +1107,81 @@ mod tests {
             ..Default::default()
         };
         assert!(c.failure().unwrap().contains("--capture-frame-at 9"));
+    }
+
+    /// #1178: each frame a writer runs is noted with the folder it writes,
+    /// and none once it is done.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_frame_while_a_writer_runs_is_noted_with_its_folder() {
+        use flint_core::frame_notes::{self, NoteKind};
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let mut c = FrameCaptures::default();
+        c.writers.push(Writer {
+            folder: "bench-t0.500.flintframe".into(),
+            thread: std::thread::spawn(move || {
+                wait.recv().ok();
+                Err("stopped".into())
+            }),
+        });
+        frame_notes::listen(true);
+        let mut notes = Vec::new();
+        frame_notes::take(&mut notes);
+        notes.clear();
+        c.note_writing();
+        frame_notes::take(&mut notes);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(notes[0].kind, NoteKind::CaptureWrite);
+        assert_eq!(notes[0].ms, None, "the frame never waits on it");
+        assert_eq!(
+            notes[0].to_string(),
+            "capture write bench-t0.500.flintframe"
+        );
+
+        go.send(()).unwrap();
+        c.collect_writers(true);
+        notes.clear();
+        c.note_writing();
+        frame_notes::take(&mut notes);
+        assert!(notes.is_empty(), "{notes:?}");
+        frame_notes::listen(false);
+    }
+
+    /// The writer's threads run behind the game's (#1178): the encoders
+    /// `write_capture_with` starts call the hook first.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn the_writer_puts_each_encoder_in_the_background() {
+        let entered = std::sync::atomic::AtomicUsize::new(0);
+        let hook = || {
+            if background_thread::enter() {
+                entered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        };
+        let dir = std::env::temp_dir().join(format!("flint-1178-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut description = FrameDescription::default();
+        flint_render::frame_capture::write_capture_with(
+            &dir,
+            &mut description,
+            flint_render::frame_capture::CapturedFrame {
+                images: Vec::new(),
+                untapped: Vec::new(),
+                gpu_copy_ms: None,
+                gpu_copies_timed: 0,
+                record_ms: 0.0,
+                wait_ms: None,
+                copy_out_ms: 0.0,
+            },
+            2,
+            &hook,
+        )
+        .expect("an empty capture writes");
+        assert_eq!(
+            entered.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "one encoder for no images, lowered"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

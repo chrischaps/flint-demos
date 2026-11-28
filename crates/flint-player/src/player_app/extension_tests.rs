@@ -478,13 +478,11 @@ fn scripted_keys_reach_on_key_and_one_taken_stays_out_of_the_game() {
 }
 
 /// Names two debug panels and logs each draw (ADR 0107).
-#[cfg(feature = "debug-hud")]
 struct PanelGame {
     log: Log,
     frame: u32,
 }
 
-#[cfg(feature = "debug-hud")]
 impl PlayerExtension for PanelGame {
     fn ui(&mut self, _ui: &mut egui::Ui) {
         self.frame += 1;
@@ -501,22 +499,26 @@ impl PlayerExtension for PanelGame {
     }
 }
 
-#[cfg(feature = "debug-hud")]
+/// It runs where the launcher lists the debug HUD: without it the run has
+/// no panels for a game's to join (#1559).
 #[test]
 fn a_game_names_debug_panels_that_f3_opens_and_it_draws() {
+    if crate::packages::lacks("debug-hud") {
+        return;
+    }
     let log = Log::default();
     let mut app = headless_app();
     app.add_extension(Box::new(PanelGame {
         log: log.clone(),
         frame: 0,
     }));
-    let names: Vec<&str> = app.debug_panels.iter().map(|p| p.name()).collect();
+    let names: Vec<&str> = app.debug_panels().iter().map(|p| p.name()).collect();
     assert_eq!(names, ["Net", "Town"], "added with the extension");
-    assert!(app.debug_panels.iter().all(|p| !p.is_open()), "closed");
+    assert!(app.debug_panels().iter().all(|p| !p.is_open()), "closed");
 
     app.handle_debug_key(winit::keyboard::KeyCode::F3);
     assert!(
-        app.debug_panels.iter().all(|p| p.is_open()),
+        app.debug_panels().iter().all(|p| p.is_open()),
         "F3 opens them"
     );
 
@@ -533,7 +535,7 @@ fn a_game_names_debug_panels_that_f3_opens_and_it_draws() {
     let _ = run_headless_frame(&ctx, input, |ui| {
         let ctx = &ui.ctx().clone();
         crate::extension::draw_ui(&mut extensions, ui);
-        super::debug_panels::show_debug_panels(ctx, &mut app.debug_panels, &mut |panel, ui| {
+        flint_debug_ui::player::show_debug_panels(ctx, app.debug_panels_mut(), &mut |panel, ui| {
             super::debug_panels::draw_panel(panel, &mut extensions, ui)
         });
     });
@@ -545,10 +547,10 @@ fn a_game_names_debug_panels_that_f3_opens_and_it_draws() {
     );
 
     // Building the panels again (a scene load) keeps them, still open.
-    app.debug_panels[1].toggle();
+    app.debug_panels_mut()[1].toggle();
     app.create_extension_debug_panels();
     let open: Vec<(&str, bool)> = app
-        .debug_panels
+        .debug_panels_mut()
         .iter()
         .map(|p| (p.name(), p.is_open()))
         .collect();
@@ -749,9 +751,7 @@ position = [0, 0, 0]
 /// the passes; `create` is never called.
 mod game_styles {
     use super::*;
-    use flint_render::stylize::{
-        self, StyleDescriptor, StyleDevice, StyleParam, StylePass, StyleStage,
-    };
+    use flint_render::stylize::{StyleDescriptor, StyleDevice, StyleParam, StylePass, StyleStage};
 
     fn never_built(_: &StyleDevice) -> Box<dyn StylePass> {
         unreachable!("a headless test builds no style")
@@ -792,12 +792,15 @@ mod game_styles {
         app.apply_scene_settings(&scene);
         app.add_extension(Box::new(Sepia));
 
-        let sepia = stylize::find("utest_ext_sepia").expect("registered by add_extension");
+        let styles = &app.core.styles;
+        let sepia = styles
+            .find("utest_ext_sepia")
+            .expect("registered by add_extension");
         assert!(std::ptr::eq(sepia, &SEPIA));
-        assert!(stylize::is_game_style("utest_ext_sepia"));
+        assert!(styles.is_game_style("utest_ext_sepia"));
         // The built-in kept its place
-        assert_eq!(stylize::find("invert").unwrap().label, "Invert");
-        assert!(!stylize::is_game_style("invert"));
+        assert_eq!(styles.find("invert").unwrap().label, "Invert");
+        assert!(!styles.is_game_style("invert"));
 
         let config = app.scene_post_config();
         assert!(config.styles.is_enabled("utest_ext_sepia"));
@@ -808,15 +811,21 @@ mod game_styles {
         let config = app.scene_post_config();
         assert_eq!(config.styles.param("utest_ext_sepia", "warmth"), Some(0.25));
 
-        // A second player in the process, the same extension: no error, one
-        // entry
+        // A second player in the process has a registry of its own (#742):
+        // without the extension it doesn't know the style, and with it
+        // added twice it holds one entry, no error
         let mut again = headless_app();
+        assert!(again.core.styles.find("utest_ext_sepia").is_none());
         again.add_extension(Box::new(Sepia));
-        let entries = stylize::registry()
+        again.add_extension(Box::new(Sepia));
+        let entries = again
+            .core
+            .styles
             .iter()
             .filter(|d| d.name == "utest_ext_sepia")
             .count();
         assert_eq!(entries, 1);
+        assert!(app.core.styles.find("utest_ext_sepia").is_some());
     }
 }
 

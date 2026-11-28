@@ -14,9 +14,7 @@ const KEYS: &str = "keys";
 /// The action that shows the list, which the controls line names (#716)
 pub(super) const SHOW_KEYS_ACTION: &str = KEYS;
 const STATS: &str = "stats";
-#[cfg(feature = "debug-hud")]
 const PANELS: &str = "panels";
-#[cfg(feature = "debug-hud")]
 const RENDER_PANEL: &str = "render_panel";
 const FULLSCREEN: &str = "fullscreen";
 /// Capture the next frame for the frame debugger (#1086).
@@ -46,8 +44,9 @@ const SHOW_FULLSCREEN: DebugKey = DebugKey {
     does: "Fullscreen, or back to the window",
 };
 
-#[cfg(feature = "debug-hud")]
-const PLAYER_KEYS: &[DebugKey] = &[
+/// The player's keys with a debug HUD in the run (#1559): F2's graph, F3's
+/// and F4's panels.
+const HUD_KEYS: &[DebugKey] = &[
     SHOW_KEYS,
     DebugKey {
         action: STATS,
@@ -68,8 +67,8 @@ const PLAYER_KEYS: &[DebugKey] = &[
     },
     SHOW_FULLSCREEN,
 ];
-#[cfg(not(feature = "debug-hud"))]
-const PLAYER_KEYS: &[DebugKey] = &[
+/// The player's keys in a run without one.
+const PLAIN_KEYS: &[DebugKey] = &[
     SHOW_KEYS,
     DebugKey {
         action: STATS,
@@ -81,12 +80,22 @@ const PLAYER_KEYS: &[DebugKey] = &[
     SHOW_FULLSCREEN,
 ];
 
-/// The player's own debug keys: live in every scene.
-pub(crate) const PLAYER: DebugKeyGroup = DebugKeyGroup {
-    owner: "player",
-    when: "always",
-    keys: PLAYER_KEYS,
-};
+/// The player's own debug keys: live in every scene. F3 and F4 (and F2's
+/// graph) are offered only where the run's launcher lists a debug HUD.
+pub(crate) fn player_keys() -> DebugKeyGroup {
+    DebugKeyGroup {
+        owner: PLAYER_OWNER,
+        when: "always",
+        keys: if crate::packages::registry().hud().is_some() {
+            HUD_KEYS
+        } else {
+            PLAIN_KEYS
+        },
+    }
+}
+
+/// The owner the player's own keys are under.
+const PLAYER_OWNER: &str = "player";
 
 impl PlayerApp {
     /// The run's debug keys now: the player's, each subsystem file's (live
@@ -97,7 +106,7 @@ impl PlayerApp {
         let subsystems = &self.core.subsystems;
         let always: &dyn Fn(&str) -> bool = &|_| true;
         let present: &dyn Fn(&str) -> bool = &|action| subsystems.declares(action);
-        let files = super::subsystem::subsystem_debug_keys();
+        let files: Vec<DebugKeyGroup> = crate::packages::registry().debug_key_groups().collect();
         let filed = |action: &str| {
             files
                 .iter()
@@ -115,7 +124,7 @@ impl PlayerApp {
                 )
             })
             .collect();
-        let groups = std::iter::once((PLAYER, always))
+        let groups = std::iter::once((player_keys(), always))
             .chain(files.iter().map(|g| (*g, present)))
             .chain(unfiled.into_iter().map(|g| (g, always)));
         DebugKeyTable::build(groups, self.input.config())
@@ -131,21 +140,16 @@ impl PlayerApp {
             return false;
         };
         let (action, owner, key) = (entry.action, entry.owner, entry.key_label());
-        if owner == PLAYER.owner {
+        if owner == PLAYER_OWNER {
             self.player_debug_key(action, &key);
             return true;
         }
-        #[cfg(feature = "debug-hud")]
-        let open_before = self.debug_panels.iter().filter(|p| p.is_open()).count();
+        let open_before = self.panels_open();
         self.subsystems_debug_key(action, &key);
         // A subsystem's panel opened or closed: the cursor follows the
         // panels, as F3's do
-        #[cfg(feature = "debug-hud")]
-        {
-            let open = self.debug_panels.iter().filter(|p| p.is_open()).count();
-            if open != open_before {
-                self.cursor_follows_panels();
-            }
+        if self.panels_open() != open_before {
+            self.cursor_follows_panels();
         }
         true
     }
@@ -155,32 +159,20 @@ impl PlayerApp {
         match action {
             KEYS => self.hud.key_table_open = !self.hud.key_table_open,
             // Off, the full overlay, the graph alone, off (#1078)
-            STATS => self.set_stats_view(self.stats.view.next()),
+            STATS => self.set_stats_view(self.stats.view.next(self.hud.debug.is_some())),
             CAPTURE_FRAME => self.ask_frame_capture(super::frame_capture::Trigger::Key, key),
             SAVE_TRACE => self.ask_trace(key),
-            #[cfg(feature = "debug-hud")]
-            PANELS => {
-                // The scene-component panels (grass, ocean, ...), not the
-                // Rendering & Effects panel, which has its own key and
-                // would otherwise flip out of phase with it.
-                let mut any = false;
-                for panel in &mut self.debug_panels {
-                    if panel.name() != flint_debug_ui::RENDER_DEBUG_PANEL {
-                        panel.toggle();
-                        any = true;
-                    }
-                }
-                if any {
-                    self.cursor_follows_panels();
-                } else {
-                    self.hud.key_note.say(key, "no debug panels in this scene");
-                }
-            }
+            // The scene's panels (grass, ocean, ...), not Rendering &
+            // Effects, which has its own key: the debug HUD's (#1559)
+            PANELS => self.toggle_panels(
+                flint_package::hud::Toggle::Scene,
+                key,
+                "no debug panels in this scene",
+            ),
             // Rendering & Effects (ADR 0053): the one home for every
             // render/post debug control and their non-binary params.
-            #[cfg(feature = "debug-hud")]
-            RENDER_PANEL => self.toggle_named_panel(
-                flint_debug_ui::RENDER_DEBUG_PANEL,
+            RENDER_PANEL => self.toggle_panels(
+                flint_package::hud::Toggle::Render,
                 key,
                 "no renderer active — nothing to tune",
             ),
@@ -194,17 +186,6 @@ impl PlayerApp {
                 }
             }
             _ => {}
-        }
-    }
-
-    /// The cursor follows the panels: let go while any is open (the render
-    /// panel too), captured again once none is, in a first-person scene.
-    #[cfg(feature = "debug-hud")]
-    fn cursor_follows_panels(&mut self) {
-        if self.debug_panels.iter().any(|p| p.is_open()) {
-            self.release_cursor();
-        } else if self.core.physics.has_player_entity() {
-            self.capture_cursor();
         }
     }
 
@@ -238,143 +219,13 @@ impl PlayerApp {
     }
 }
 
-/// A key's cap as the card shows it: the punctuation keys as their glyph.
-fn cap(label: &str) -> String {
-    let glyph = |name: &str| match name {
-        "Backquote" => "`".to_string(),
-        "Backslash" => "\\".to_string(),
-        "BracketLeft" => "[".to_string(),
-        "BracketRight" => "]".to_string(),
-        "Semicolon" => ";".to_string(),
-        "Quote" => "'".to_string(),
-        "Comma" => ",".to_string(),
-        "Period" => ".".to_string(),
-        "Slash" => "/".to_string(),
-        "Minus" => "-".to_string(),
-        "Equal" => "=".to_string(),
-        other => other
-            .strip_prefix("Key")
-            .or_else(|| other.strip_prefix("Digit"))
-            .unwrap_or(other)
-            .to_string(),
-    };
-    match label.strip_prefix("Shift+") {
-        Some(rest) => format!("⇧ {}", glyph(rest)),
-        None => glyph(label),
-    }
-}
-
-/// The F1 card: every debug key of the run, by owner, the live ones bright,
-/// the rest dim with the scene that would bring them, a key the game took
-/// struck through. Centred, over everything, taking no input.
+/// The F1 card, with the player's word on where its keys are rebound.
 pub(super) fn paint_key_table(ctx: &egui::Context, table: &DebugKeyTable) {
-    use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke};
-    // The key note's palette (key_note.rs): slate card, amber keycaps
-    let ink = Color32::from_rgb(226, 230, 238);
-    let dim = Color32::from_rgb(132, 138, 152);
-    let amber = Color32::from_rgb(255, 214, 140);
-    let keycap = |ui: &mut egui::Ui, label: &str, live: bool, struck: bool| {
-        let (fill, edge, text) = if live && !struck {
-            (
-                Color32::from_rgba_premultiplied(36, 28, 13, 36),
-                Color32::from_rgba_premultiplied(150, 115, 54, 150),
-                amber,
-            )
-        } else {
-            (
-                Color32::from_rgba_premultiplied(10, 10, 12, 24),
-                Color32::from_rgba_premultiplied(48, 50, 56, 60),
-                dim,
-            )
-        };
-        Frame::NONE
-            .fill(fill)
-            .stroke(Stroke::new(1.0, edge))
-            .corner_radius(CornerRadius::same(4))
-            .inner_margin(Margin::symmetric(6, 1))
-            .show(ui, |ui| {
-                let mut t = RichText::new(cap(label)).monospace().size(12.0).color(text);
-                if struck {
-                    t = t.strikethrough();
-                }
-                ui.label(t);
-            });
-    };
-    egui::Area::new(egui::Id::new("debug_key_table"))
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .order(egui::Order::Foreground)
-        .interactable(false)
-        .show(ctx, |ui| {
-            Frame::NONE
-                .fill(Color32::from_rgba_premultiplied(12, 14, 19, 235))
-                .stroke(Stroke::new(
-                    1.0,
-                    Color32::from_rgba_premultiplied(40, 40, 40, 40),
-                ))
-                .corner_radius(CornerRadius::same(10))
-                .inner_margin(Margin::symmetric(18, 14))
-                .show(ui, |ui| {
-                    ui.set_max_width(520.0);
-                    ui.label(RichText::new("Debug keys").size(17.0).color(ink).strong());
-                    ui.add_space(6.0);
-                    let mut owner = "";
-                    egui::Grid::new("debug_key_rows")
-                        .num_columns(2)
-                        .spacing([12.0, 5.0])
-                        .show(ui, |ui| {
-                            for e in &table.entries {
-                                if e.owner != owner {
-                                    owner = e.owner;
-                                    let live_group =
-                                        table.entries.iter().any(|o| o.owner == owner && o.live);
-                                    ui.label("");
-                                    let head = if live_group {
-                                        RichText::new(owner).size(11.0).color(dim)
-                                    } else {
-                                        RichText::new(format!("{owner} · in {}", e.when))
-                                            .size(11.0)
-                                            .color(dim)
-                                            .italics()
-                                    };
-                                    ui.label(head);
-                                    ui.end_row();
-                                }
-                                let struck = matches!(e.standing, Standing::TakenByGame(_));
-                                let bright = e.live && e.standing == Standing::Active;
-                                keycap(ui, &e.key_label(), bright, struck);
-                                let mut line = e.does.to_string();
-                                if e.rebound() && e.key.is_some() {
-                                    line.push_str(&format!(" — moved from {}", cap(e.default_key)));
-                                }
-                                match &e.standing {
-                                    Standing::TakenByGame(a) => {
-                                        line.push_str(&format!(" — the game's `{a}` has the key"))
-                                    }
-                                    Standing::Clash(a) => {
-                                        line.push_str(&format!(" — `{a}` has the key first"))
-                                    }
-                                    Standing::Unbound => line.push_str(" — unbound"),
-                                    Standing::Active => {}
-                                }
-                                ui.label(RichText::new(line).size(13.0).color(if bright {
-                                    ink
-                                } else {
-                                    dim
-                                }));
-                                ui.end_row();
-                            }
-                        });
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(
-                            "Rebind or turn off in an input config's [debug_keys] · \
-                             flint-player --list-keys",
-                        )
-                        .size(11.0)
-                        .color(dim),
-                    );
-                });
-        });
+    flint_runtime::debug_key_card::paint(
+        ctx,
+        table,
+        "Rebind or turn off in an input config's [debug_keys] · flint-player --list-keys",
+    );
 }
 
 #[cfg(test)]
@@ -383,8 +234,8 @@ mod tests {
 
     #[test]
     fn every_declared_default_is_a_key() {
-        let mut groups = vec![PLAYER];
-        groups.extend(super::super::subsystem::subsystem_debug_keys());
+        let mut groups = vec![player_keys()];
+        groups.extend(crate::packages::registry().debug_key_groups());
         for g in groups {
             for k in g.keys {
                 assert!(
@@ -396,13 +247,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn caps_show_glyphs() {
-        assert_eq!(cap("Backquote"), "`");
-        assert_eq!(cap("Shift+F8"), "⇧ F8");
-        assert_eq!(cap("KeyK"), "K");
-        assert_eq!(cap("none"), "none");
     }
 }

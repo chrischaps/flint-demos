@@ -305,10 +305,7 @@ impl SceneDocument {
                 continue;
             }
             if !self.has_entity(&info.name) {
-                problems.push(format!(
-                    "'{}' changed, but the file doesn't write it (a prefab's?): not saved",
-                    info.name
-                ));
+                self.write_prefab_changes(&info.name, changes, &mut problems);
                 continue;
             }
             for change in changes {
@@ -358,6 +355,71 @@ impl SceneDocument {
             }
         }
         problems
+    }
+
+    /// [`apply_world_diff`](Self::apply_world_diff)'s changes to an entity the
+    /// file doesn't write (#1046): a field set goes into the overrides of the
+    /// prefab instance that makes it, through
+    /// [`write_entity_field`](Self::write_entity_field), as the viewer's save
+    /// writes it. Overrides merge over the template field by field, so a
+    /// field taken away can be written only when the overrides are what set
+    /// it, and an archetype, parent or whole component can't be at all:
+    /// each of those is a problem, and so is an entity no instance makes.
+    fn write_prefab_changes(
+        &mut self,
+        name: &str,
+        changes: Vec<FieldChange<'_>>,
+        problems: &mut Vec<String>,
+    ) {
+        let origin = match self.prefab_origin(name) {
+            Ok(origin) => origin,
+            Err(why) => {
+                problems.push(format!("'{name}' changed, but not saved: {why}"));
+                return;
+            }
+        };
+        let (instance, entity) = &origin;
+        let overrides = format!("[prefabs.{instance}.overrides.{entity}]");
+        for change in changes {
+            let result = match change {
+                FieldChange::Set(component, field, value) => self
+                    .write_entity_field(name, component, field, Some(value))
+                    .map(|_| ()),
+                FieldChange::Remove(component, field) => {
+                    let path = ["prefabs", instance, "overrides", entity, component];
+                    let overridden = self.has_table(&path) && self.field_at(&path, field).is_some();
+                    if overridden {
+                        self.write_entity_field(name, component, field, None)
+                            .map(|_| ())
+                    } else {
+                        Err(format!(
+                            "'{name}' lost {component}.{field}, but its template sets it and \
+                             {overrides} can't take a field away: not saved"
+                        ))
+                    }
+                }
+                FieldChange::Entity(key) => Err(format!(
+                    "'{name}' changed its {key}, which a prefab's template sets and \
+                     {overrides} can't: not saved"
+                )),
+                FieldChange::Component(component, _) => Err(format!(
+                    "'{name}' changed its whole {component} component, which \
+                     {overrides} can't write (it sets fields): not saved"
+                )),
+            };
+            if let Err(e) = result {
+                problems.push(e);
+            }
+        }
+    }
+
+    /// The value at `field` in the table at `path`, if the file writes one.
+    fn field_at(&self, path: &[&str], field: &str) -> Option<&toml_edit::Item> {
+        let mut at: &dyn toml_edit::TableLike = self.doc.as_table();
+        for segment in path {
+            at = at.get(segment)?.as_table_like()?;
+        }
+        at.get(field)
     }
 
     /// Patch multiple dirty fields at once
@@ -617,7 +679,9 @@ impl SceneDocument {
     /// `edit.key` the path inside it, through inline tables, as
     /// `echoes.count`. Only that value's text changes: a value that already says
     /// the same is left as written, and one that's replaced keeps its comment.
-    /// A species table left with nothing in it goes.
+    /// A new top-level table goes where `edit.after` says, and a table left with
+    /// nothing in it goes when `edit.drops_empty` says so: the table's package
+    /// knows its tables, the kernel none of them (#1591).
     pub fn apply_edit(&mut self, edit: &crate::edit::SceneEdit) -> Result<(), String> {
         let (leaf, inside) = edit
             .key
@@ -628,7 +692,7 @@ impl SceneDocument {
         {
             return Ok(());
         }
-        let anchor = self.new_table_position(&edit.table[0]);
+        let anchor = self.new_table_position(&edit.table[0], &edit.after);
         let table = header_table(self.doc.as_table_mut(), &edit.table, anchor)?;
 
         // The inline tables on the way, made only to set something.
@@ -666,14 +730,15 @@ impl SceneDocument {
             }
         }
         if edit.value.is_none() {
-            self.drop_empty(&edit.table, inside);
+            self.drop_empty(edit, inside);
         }
         Ok(())
     }
 
     /// After taking a value out: an inline table it leaves empty goes, and so does
-    /// a species table.
-    fn drop_empty(&mut self, table: &[String], inside: &[String]) {
+    /// the edit's table when it `drops_empty`.
+    fn drop_empty(&mut self, edit: &crate::edit::SceneEdit, inside: &[String]) {
+        let table = &edit.table;
         let Ok(header) = header_table(self.doc.as_table_mut(), table, None) else {
             return;
         };
@@ -686,27 +751,33 @@ impl SceneDocument {
                 header.remove(container);
             }
         }
-        let is_species = table.len() == 3 && table[0] == "living" && table[1] == "species";
-        if is_species && header.is_empty() {
-            let species = (self.doc.get_mut("living"))
-                .and_then(|item| item.as_table_like_mut())
-                .and_then(|living| living.get_mut("species"))
-                .and_then(|item| item.as_table_like_mut());
-            if let Some(species) = species {
-                species.remove(&table[2]);
+        let Some((name, above)) = table.split_last() else {
+            return;
+        };
+        if edit.drops_empty && header.is_empty() {
+            let root: &mut dyn toml_edit::TableLike = self.doc.as_table_mut();
+            let mut parent = Some(root);
+            for segment in above {
+                parent = parent
+                    .and_then(|at| at.get_mut(segment))
+                    .and_then(|item| item.as_table_like_mut());
+            }
+            if let Some(parent) = parent {
+                parent.remove(name);
             }
         }
     }
 
-    /// Where a new top-level table goes: after the tables of `[wooze]`, its zones
-    /// included, or after `[scene]`'s, so that `[living]` sits with the scene's
-    /// other settings rather than after its last entity. `None` if `name` is
-    /// already there.
-    fn new_table_position(&self, name: &str) -> Option<usize> {
+    /// Where a new top-level table goes: after the tables of the first of
+    /// `after` the file has (a `[wooze]` with its zones, say), else after
+    /// `[scene]`'s, so that a new table sits with the scene's other settings
+    /// rather than after its last entity. `None` if `name` is already there.
+    fn new_table_position(&self, name: &str, after: &[String]) -> Option<usize> {
         if self.doc.get(name).is_some() {
             return None;
         }
-        ["wooze", "scene"].iter().find_map(|anchor| {
+        let mut anchors = after.iter().map(String::as_str).chain(["scene"]);
+        anchors.find_map(|anchor| {
             let item = self.doc.get(anchor)?;
             let mut last = None;
             last_position(item, &mut last);
@@ -1396,9 +1467,11 @@ intensity = 2.0
         assert!(file.tables.contains_key("wooze") && file.tables.contains_key("living"));
     }
 
+    /// A fix to an entity a prefab instance expands into, which is in the
+    /// world only, goes into the instance's overrides (#1046), as the
+    /// viewer's save writes it (#679)
     #[test]
-    fn a_change_to_an_entity_the_file_does_not_write_is_reported() {
-        // An entity a prefab instance expands into is in the world only
+    fn a_fix_to_a_prefab_entity_goes_into_its_instance_overrides() {
         let mut before = every_table_world();
         before.spawn("porch_bulb").unwrap();
         let mut after = every_table_world();
@@ -1410,9 +1483,88 @@ intensity = 2.0
         );
         let mut doc = SceneDocument::from_str(EVERY_TABLE).unwrap();
         let problems = doc.apply_world_diff(&before, &after);
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("porch_bulb"), "{problems:?}");
+        assert!(problems.is_empty(), "{problems:?}");
+        let out = doc.to_string();
+        let file: crate::SceneFile = toml::from_str(&out).unwrap();
+        assert_eq!(
+            file.prefabs["porch"].overrides["bulb"]["light"]["intensity"],
+            toml::Value::Float(9.0)
+        );
+        // Nothing else moved
+        kept_lines(EVERY_TABLE, &out, &[]);
+    }
+
+    /// What overrides can't say is still refused, by name: an archetype, a
+    /// parent, a whole component, a field the template sets taken away, and
+    /// a change to an entity no instance makes
+    #[test]
+    fn what_prefab_overrides_cannot_say_is_reported() {
+        let mut before = every_table_world();
+        let bulb = before.spawn("porch_bulb").unwrap();
+        {
+            let mut c = before.get_components_mut(bulb).unwrap();
+            c.set_field("light", "range", toml::Value::Float(4.0));
+            c.set_field("light", "intensity", toml::Value::Float(1.0));
+        }
+        before.spawn("ghost").unwrap();
+        let mut after = every_table_world();
+        let bulb = after.spawn("porch_bulb").unwrap();
+        {
+            let mut c = after.get_components_mut(bulb).unwrap();
+            c.set_archetype(Some("street_lamp".into()));
+            c.set_field("light", "intensity", toml::Value::Float(1.0));
+            c.set("tag", toml::Value::String("lit".into()));
+        }
+        let ghost = after.spawn("ghost").unwrap();
+        after.get_components_mut(ghost).unwrap().set_field(
+            "transform",
+            "scale",
+            toml::Value::Float(2.0),
+        );
+        let mut doc = SceneDocument::from_str(EVERY_TABLE).unwrap();
+        let problems = doc.apply_world_diff(&before, &after);
+        let has = |what: &str| problems.iter().any(|p| p.contains(what));
+        assert!(has("'porch_bulb' changed its archetype"), "{problems:?}");
+        assert!(has("whole tag component"), "{problems:?}");
+        assert!(has("lost light.range"), "{problems:?}");
+        assert!(
+            has("'ghost' changed") && has("no [prefabs]"),
+            "{problems:?}"
+        );
+        assert_eq!(problems.len(), 4, "{problems:?}");
         assert_eq!(doc.to_string(), EVERY_TABLE);
+    }
+
+    /// A field the overrides set, taken away by a fix, comes out of them:
+    /// the entity falls back to its template's value
+    #[test]
+    fn a_prefab_field_the_overrides_set_is_taken_out_of_them() {
+        let registry = flint_schema::SchemaRegistry::new();
+        let mut doc = SceneDocument::from_str(PROPS).unwrap();
+        let mut before = crate::loader::load_scene_string(PROPS, &registry)
+            .unwrap()
+            .0;
+        let barrel = before.spawn("props_barrel").unwrap();
+        before.get_components_mut(barrel).unwrap().set_field(
+            "style_mask",
+            "style",
+            toml::Value::String("ascii".into()),
+        );
+        let mut after = crate::loader::load_scene_string(PROPS, &registry)
+            .unwrap()
+            .0;
+        let barrel = after.spawn("props_barrel").unwrap();
+        after.get_components_mut(barrel).unwrap().set_field(
+            "style_mask",
+            "other",
+            toml::Value::Integer(1),
+        );
+        let problems = doc.apply_world_diff(&before, &after);
+        assert!(problems.is_empty(), "{problems:?}");
+        let file: crate::SceneFile = toml::from_str(&doc.to_string()).unwrap();
+        let mask = &file.prefabs["props"].overrides["barrel"]["style_mask"];
+        assert!(mask.get("style").is_none(), "{mask:?}");
+        assert_eq!(mask["other"], toml::Value::Integer(1));
     }
 
     const PROPS: &str = r#"[scene]
@@ -1528,5 +1680,49 @@ archetype = "floor"
             "{both}"
         );
         assert_eq!(doc.to_string(), PROPS);
+    }
+
+    fn set(table: &[&str], key: &str, value: Option<i64>) -> crate::edit::SceneEdit {
+        crate::edit::SceneEdit {
+            table: table.iter().map(|s| s.to_string()).collect(),
+            key: vec![key.to_string()],
+            value: value.map(crate::edit::SceneScalar::Int),
+            ..Default::default()
+        }
+    }
+
+    /// The kernel knows no package's tables (#1591): where a new one goes and
+    /// whether an emptied one goes are the edit's to say, here for tables no
+    /// package has.
+    #[test]
+    fn an_edits_own_rules_place_its_table_and_drop_it_empty() {
+        let text = "[scene]\nname = \"s\"\n\n[weather]\nrain = 1\n\n[[weather.front]]\nat = 2\n\n[entities.a]\narchetype = \"x\"\n";
+
+        // Saying nothing: a new table after [scene]'s, an emptied one kept
+        let mut doc = SceneDocument::from_str(text).unwrap();
+        doc.apply_edit(&set(&["flock", "kind", "crow"], "count", Some(3)))
+            .unwrap();
+        let after = doc.to_string();
+        let flock = after.find("[flock.kind.crow]").expect(&after);
+        assert!(flock < after.find("[weather]").unwrap(), "{after}");
+        assert!(!after.contains("[flock]\n"), "{after}");
+        doc.apply_edit(&set(&["flock", "kind", "crow"], "count", None))
+            .unwrap();
+        assert!(doc.to_string().contains("[flock.kind.crow]"), "kept");
+
+        // Saying both: after [weather] and its fronts, and gone once empty
+        let mut doc = SceneDocument::from_str(text).unwrap();
+        let mut edit = set(&["flock", "kind", "crow"], "count", Some(3));
+        edit.after = vec!["nowhere".into(), "weather".into()];
+        edit.drops_empty = true;
+        doc.apply_edit(&edit).unwrap();
+        let after = doc.to_string();
+        let flock = after.find("[flock.kind.crow]").expect(&after);
+        assert!(flock > after.find("[[weather.front]]").unwrap(), "{after}");
+        assert!(flock < after.find("[entities.a]").unwrap(), "{after}");
+        edit.value = None;
+        doc.apply_edit(&edit).unwrap();
+        assert!(!doc.to_string().contains("crow"), "{}", doc.to_string());
+        kept_lines(text, &doc.to_string(), &[]);
     }
 }

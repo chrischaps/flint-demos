@@ -1,5 +1,7 @@
 # Post-Processing
 
+> **Package:** `engine`, the kernel: every game has it ([Packages](packages.md)).
+
 Flint includes an HDR post-processing pipeline that transforms the raw scene render into polished final output: bloom, SSAO, fog, volumetric lighting, depth of field, a painterly Kuwahara filter, color grading, film grain, tonemapping, vignette, FXAA, and the frame's tear, which the reality styles and styled props show through.
 
 ## How It Works
@@ -123,7 +125,7 @@ A texel's value is at the middle of its cell, and the fog blends the four round 
 
 Fog reaches **everything drawn, at any distance** ([ADR 0078](https://github.com/chrischaps/Flint/blob/main/docs/adr/0078-fog-reaches-everything-drawn.md)). The sky and skybox never write depth and the scene clears it to exactly 1.0, so the composite treats a pixel as sky only when its depth is 1.0; any geometry inside the camera's far plane is fogged. Set `far` to what the scene draws, not larger. SSAO, volumetric lighting and depth of field use the same sky test. Before [ADR 0078](https://github.com/chrischaps/Flint/blob/main/docs/adr/0078-fog-reaches-everything-drawn.md) the cut was depth ≥ 0.9999, which with a 1 m near plane is about 2.9 km at `far` = 4 km and never more than 10 km, so a ground running to the horizon ended in an unfogged band.
 
-**Translucent draws are fogged at their own depth** ([ADR 0125](https://github.com/chrischaps/Flint/blob/main/docs/adr/0125-translucent-draws-fogged-at-their-own-depth.md)). Blended meshes, living props' echoes and particles write no depth, so the depth buffer holds what lies behind them. Fogging their pixels by that depth fogged a near echo as the far floor behind it (gone into the fog) below the floor's edge and as unfogged sky above it, with a hard line across the echo at the horizon. While the fog or the ground fog is on and a translucent draw is in view, the frame keeps a copy of the picture as it stood before the first translucent draw, and draws every translucent draw once more into a *fog veil*: its weight, its depth and how much of what's behind it hides. The composite then fogs each pixel the veil reaches as two layers: what still shows of the picture behind, at the scene's depth as before, and the translucent draws' own light, at theirs, each taking the fog's colour by its share of the pixel. A draw that only adds light (additive, an echo's `lighten`) is fogged at its depth and hides nothing. Several translucent layers in one pixel are fogged as one, at their weighted depth, the nearest counting most. A frame with no fog or no translucent draw in view is drawn as it was, with nothing extra. Bench: `examples/fog_veil.scene.toml` (`flint render examples/fog_veil.scene.toml --time 2`).
+**Translucent draws are fogged at their own depth** ([ADR 0125](https://github.com/chrischaps/Flint/blob/main/docs/adr/0125-translucent-draws-fogged-at-their-own-depth.md)). Blended meshes, living props' echoes and particles write no depth, so the depth buffer holds what lies behind them. Fogging their pixels by that depth fogged a near echo as the far floor behind it (gone into the fog) below the floor's edge and as unfogged sky above it, with a hard line across the echo at the horizon. While the fog or the ground fog is on and a translucent draw is in view, the frame keeps a copy of the picture as it stood before the first translucent draw, and draws every translucent draw once more into a *fog veil*: its weight, its depth and how much of what's behind it hides. The composite then fogs each pixel the veil reaches as two layers: what still shows of the picture behind, at the scene's depth as before, and the translucent draws' own light, at theirs, each taking the fog's colour by its share of the pixel. A draw that only adds light (additive, an echo's `lighten`) is fogged at its depth and hides nothing. Several translucent layers in one pixel are fogged as one, at their weighted depth, the nearest counting most. A frame with no fog or no translucent draw in view is drawn as it was, with nothing extra. Bench: [`flint-examples/fog_veil.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/fog_veil.scene.toml) (`flint render flint-examples/fog_veil.scene.toml --time 2`).
 
 ## Volumetric Lighting (God Rays)
 
@@ -251,17 +253,19 @@ fade = 26.0
 
 Being a style, it also takes `blend` and `order` and turns up in F4's Styles editor, `--style contour:width=2` and `flint render --list-styles`. `--set contour.<key>=<value>` sets a key without turning the ink on.
 
-Scenes written before #599 used `contour_enabled`, `contour_width`, `contour_threshold`, `contour_strength`, `contour_luma`, `contour_color`, `contour_fade` and `contour_boil` in `[post_process]`. They still load, each moving into the table as Kuwahara's old keys do, and without `contour_enabled = true` they leave the ink off, as they always did. `examples/shading_boil.scene.toml` renders the same bytes in either spelling.
+Scenes written before #599 used `contour_enabled`, `contour_width`, `contour_threshold`, `contour_strength`, `contour_luma`, `contour_color`, `contour_fade` and `contour_boil` in `[post_process]`. They still load, each moving into the table as Kuwahara's old keys do, and without `contour_enabled = true` they leave the ink off, as they always did. [`flint-examples/shading_boil.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/shading_boil.scene.toml) renders the same bytes in either spelling.
 
 Its pipeline is built the first time it is enabled, so scenes that never use it pay nothing. It costs about 0.07 ms at 1080p on an RTX 5070 Laptop GPU, or 0.14 ms boiling.
 
 ## Shading Boil
 
+> **Package:** `living`, a feature package: the boil keeps time with the wooze field, and a game has the `[wooze]` table only when its `[packages]` lists `living = "*"` ([Packages](packages.md)).
+
 In a scene with a [`[wooze]` table](procgen.md#the-wooze-field), paint and ink can re-decide themselves on the field's beat, the way every frame of a rotoscoped film was redrawn. Each *drawing* moves the Kuwahara filter's kernel and turns its strokes, and moves the contour's lines, changes their width and lifts the pen in places. The scene under them stays where it is.
 
 ![One drawing](../images/shading-boil-a.png)
 
-*`examples/shading_boil.scene.toml`, in which nothing moves.*
+*[`flint-examples/shading_boil.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/shading_boil.scene.toml), in which nothing moves.*
 
 ![The next drawing](../images/shading-boil-b.png)
 
@@ -289,7 +293,7 @@ Each style's `boil` is its own amount; how long each drawing is held is one `[po
 
 The shading boil's drawings are held on the wooze field's beat. To hold the motion under the lines too, so poses and positions change on the same ticks as a style's `boil`, see [Motion on twos](stylize-passes.md#motion-on-twos) and `[post_process] motion_hold`.
 
-A beat of the field's `step` is six film frames, which ones, twos and threes all divide, so a drawing always lands on the beat. The `linklater` preset's half second is therefore 12 frames a second, and on ones a drawing lasts 1/12 s. Leave `boil_on` at its default with that preset and a drawing lasts 1/6 s, which reads as a throb. `examples/shading_boil.scene.toml` gets the same 1/12 s from a quarter-second step on twos. The clock runs on game time, not frames, so a drawing lasts as long at 30 fps as at 144, and it stops when animation does. A change of `step` bends it from where it stands.
+A beat of the field's `step` is six film frames, which ones, twos and threes all divide, so a drawing always lands on the beat. The `linklater` preset's half second is therefore 12 frames a second, and on ones a drawing lasts 1/12 s. Leave `boil_on` at its default with that preset and a drawing lasts 1/6 s, which reads as a throb. [`flint-examples/shading_boil.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/shading_boil.scene.toml) gets the same 1/12 s from a quarter-second step on twos. The clock runs on game time, not frames, so a drawing lasts as long at 30 fps as at 144, and it stops when animation does. A change of `step` bends it from where it stands.
 
 The field's `jitter` sets how hard it boils: both styles' `boil` values are multiplied by it, so a preset or zone with `jitter = 0` holds still, and `amplitude` has no say, so a zone can hold its trees still and go on boiling their lines. The field is sampled once a frame where the camera is, since the passes are full-screen. A zone boils when you're in it, and not when you're looking at it from outside.
 
@@ -298,7 +302,7 @@ With either `boil` at 0, or no `[wooze]` table, that pass renders byte for byte 
 To check the cadence, capture one film frame per frame. In a scene where nothing else moves, consecutive pairs are byte for byte the same on twos, and each pair differs from the next:
 
 ```bash
-flint-player examples/shading_boil.scene.toml \
+flint-player flint-examples/shading_boil.scene.toml \
   --frame-step 0.0416666666666667 --screenshot out/f.png --screenshot-every 0.0416666666666667 --exit-after 2
 ```
 
@@ -359,7 +363,7 @@ dither_style = 2
 dither_intensity = 0.004
 ```
 
-`examples/dark_stage.scene.toml` is the bench: a near-black stage under one soft pool of light. `flint render examples/dark_stage.scene.toml --sweep post.dither_style=0,1,2` draws the three side by side (raise the intensity to see each pattern; at one step, styles 1 and 2 show none).
+[`flint-examples/dark_stage.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/dark_stage.scene.toml) is the bench: a near-black stage under one soft pool of light. `flint render flint-examples/dark_stage.scene.toml --sweep post.dither_style=0,1,2` draws the three side by side (raise the intensity to see each pattern; at one step, styles 1 and 2 show none).
 
 ## MSAA
 
@@ -403,7 +407,7 @@ exposure = 1.0
 
 All fields are optional --- omitted values use their defaults. The full key list with defaults is in [File Formats](../formats/overview.md), and `flint render --list-effects` prints it from the engine itself (below).
 
-A key that is no field is ignored, so its field keeps its default, and the load warns with the file and the closest known name (#354). The scene still loads, and `flint validate` shows the same line:
+A key that is no field is ignored, so its field keeps its default, and the load warns with the file and the closest known name (#354). It stays ignored under a look: the scene's `look = "..."`, a script's `set_look`, F4's Look and a comic panel lay the scene's keys over the look without it, so that warning is the only message about it (#896). The scene still loads, and `flint validate` shows the same line:
 
 ```text
 WARN levels/demo.scene.toml: [post_process] has no field 'bloom_intensty', did you mean 'bloom_intensity'? (ignored)
@@ -426,7 +430,7 @@ bloom  (Bloom): Bright areas bleed light
   bloom_soft_threshold     f32  0.5                0..1           How softly blooming starts below the threshold: 0 is a hard cut
 ```
 
-A value outside its key's range still draws, as a style value past its range does (#355), and says so: the load, `flint validate` and `flint check` warn with `post-range` and name the range. A look's value, or a `--sweep post.<key>` value, past its range is refused instead, as a style value there is:
+A value outside its key's range still draws, as a style value past its range does (#355), and says so: the load, `flint validate` and `flint check` warn with `post-range` and name the range. A look's value, or a `--sweep post.<key>` value, past its range is refused instead, as a style value there is (a scene's value laid over a look is still the scene's: it draws, and only the load warns):
 
 ```text
 warning[post-range] [post_process] bloom_intensity: bloom_intensity=3 is outside its range 0..1
@@ -550,7 +554,7 @@ They run first of the display chain, where the composite drew them, so a prop's 
 
 ![Tron render mode](../images/render-mode-tron.png)
 
-*`tron`: depth and luminance edges glowing over a dimmed scene, and a world-space grid rebuilt from depth that rides the swells.*
+*`tron` on [`reality_tears`](https://github.com/chrischaps/flint-examples/blob/main/reality_tears.scene.toml): depth and luminance edges glowing over a dimmed scene, and a world-space grid rebuilt from depth that rides the swells. The swells' crests draw as lines all the way out to the horizon.*
 
 ![Matrix render mode](../images/render-mode-matrix.png)
 
@@ -576,9 +580,11 @@ They run first of the display chain, where the composite drew them, so a prop's 
 | `tron` | Glowing edges and a world grid over a ghost of the scene | `glow`, `edges`, `dim`, `sky_dim`, `grid`, `spacing` (m), `pulse`, `reach` (m) |
 | `underwater` | The eye under the sea, below a waterline `depth` metres over it; its `blend` is how far under | `depth` (m, + = under), `churn`, `daylight`, `glow`, `sway` |
 
+`tron`'s silhouettes are where the depth bends, not where it changes (#1181): it takes the second difference of 1 / distance, which is zero across any plane however steeply its depth climbs, so a road or a floor seen at a grazing angle stays wire to the horizon and keeps its grid. Until then it read that climb as a silhouette at every pixel, and a flat ground filled with solid glow from a few tens of metres out. A step of 5% of the distance still reads as a full edge, as it always did. Its grid's lines are as wide as a pixel's footprint allows: they thin as they recede and fade to their average once a pixel spans most of a cell, rather than breaking into dashes.
+
 `drunk` and `underwater` draw their own `blend`, since their sway grows with it; the other three mix by the framework's. The sea's half of the old blood and underwater modes is the `ocean` component's [`tint`](#the-oceans-tint).
 
-Demo: `examples/reality_tears.scene.toml`, a sea at dusk its script walks through all five.
+Demo: [`flint-examples/reality_tears.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/reality_tears.scene.toml), a sea at dusk its script walks through all five.
 
 ### The tear
 
@@ -600,15 +606,40 @@ flint render scene.toml --style tron:blend_source=tear --set post.tear=0.45 --se
 
 ### The ocean's tint
 
-The `ocean` component's `tint` (0--1) moves its whole palette toward another before any use, so bands, subsurface, foam and reflections agree, and after a script's palette lands, so it can't race one: `tint_deep_color`, `tint_shallow_color`, `tint_sss_color`, `tint_foam_color`, `tint_sky` (what the sky's reflection is multiplied by), `tint_ramp_steps`, `tint_band_wobble`, `tint_pools` (world-anchored pools that spread with the tint; 0 tints evenly), `tint_keep_light` (scaled by the palette's own brightness, so a night sea stays dark) and `tint_below` (only the surface seen from below). The defaults are the crimson tide, off at 0. `flint schema ocean` lists them.
+The `ocean` component's `tint` (0--1) moves its whole palette toward another before any use, so bands, subsurface, foam and reflections agree, and after a script's palette lands, so it can't race one: `tint_deep_color`, `tint_shallow_color`, `tint_sss_color`, `tint_foam_color`, `tint_sky` (what the sky's reflection is multiplied by), `tint_ramp_steps`, `tint_band_wobble`, `tint_pools` (world-anchored pools that spread with the tint; 0 tints evenly), `tint_keep_light` (scaled by the palette's own brightness, so a night sea stays dark) and `tint_below` (only the surface seen from below). `flint schema ocean` lists them.
+
+A tint names the colours it moves toward. With no preset, a colour it leaves out is the sea's own (`deep_color`, `shallow_color`, `sss_color`, `foam_color`), and every other setting changes nothing (`tint_sky` white, no bands of its own, no wobble, no pools, light not kept), so `tint = 0.5` alone draws the sea it was (#1041):
+
+```toml
+[entities.sea.ocean]
+tint = 0.6                                   # a storm greying the sea, in pools
+tint_deep_color = [0.05, 0.07, 0.09, 1.0]
+tint_shallow_color = [0.22, 0.27, 0.30, 1.0]
+tint_sky = [0.6, 0.65, 0.7, 1.0]
+tint_pools = 0.05
+tint_keep_light = true
+```
+
+`tint_preset` names a tint the fields fall back on instead: `blood` (the crimson tide: night-dark pools that spread with the tint) or `underside` (the surface seen from under it: murk blues and flat foam panes, below only). A written field still wins over its preset. So a game that shows both looks switches between them with one field and drives `tint` alone, and its scripts need no colours (#1035):
+
+```rhai
+let sea = get_entity("ocean");
+set_field(sea, "ocean", "tint_preset", "underside");   // the eye went under
+set_field(sea, "ocean", "tint", 1.0);
+```
+
+The `tint_*` fields and `tint_preset` carry no schema default for this reason: a scene load writes a field's default into the component, where it would beat the preset (or, for `tint_preset`, name one the scene never asked for). Give the fields one writer: a second script writing `tint` races the first, since scripts run in no set order. Float's `seat_camera.rhai` owns them, drawing the underside while the eye is under and the blood tear's tint (which `reality.rhai` publishes) otherwise.
+
+Before #1041 an unwritten preset was `blood`, so a scene that set `tint` alone drew a sea of blood; it now draws its own sea, and names the palette or preset it wants.
 
 ### From scripts
 
 ```rhai
 set_post_style("matrix", true);
 set_post_style_param("matrix", "blend_source", "tear");
-set_tear(0.6);                              // held until set again
-set_tear_shape(3.0, false);                 // scale, iris
+set_post("tear", 0.6);                      // held until set again
+set_post("tear_scale", 3.0);
+set_post("tear_iris", false);
 set_post_style_param("drunk", "blend", 0.4);
 set_field(get_entity("ocean"), "ocean", "tint", 0.7);
 ```
@@ -622,10 +653,10 @@ Unlike the old render mode, these hold until changed, as every other post overri
 | Mode | Is now |
 |------|--------|
 | 1 Matrix | `matrix` with `blend_source = "tear"`, `tear` = mix, `tear_scale` = x, `tear_iris` = y >= 0.5, `rate` = z (0 reads as 6) |
-| 2 Blood | `blood` following the tear, and the ocean's tint at the mix (`OceanTint::blood`) |
+| 2 Blood | `blood` following the tear, and the ocean's tint at the mix (`tint_preset = "blood"`, `OceanTint::blood`) |
 | 3 Drunk | `drunk` at `blend` = mix |
 | 4 Tron | `tron` following the tear |
-| 5 Underwater | `underwater` at `blend` = mix, `depth`, `churn`, `daylight`, `glow` = x, y, z, w, and the ocean's tint on its underside (`OceanTint::underside`) |
+| 5 Underwater | `underwater` at `blend` = mix, `depth`, `churn`, `daylight`, `glow` = x, y, z, w, and the ocean's tint on its underside (`tint_preset = "underside"`, `OceanTint::underside`) |
 | 6 Tear | the tear alone |
 
 The golden `render-mode-shim-matrix` holds `--render-mode 1` to the style and the tear pixel for pixel.
