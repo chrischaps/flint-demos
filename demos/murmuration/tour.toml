@@ -1,0 +1,312 @@
+# Murmuration's tour: the stations, in order. The director
+# (scripts/murmuration.rhai) reads this once with load_data, so a station's
+# words, its camera and how long autoplay holds it are all here; edit it and
+# press F5 (reload the scene) to try another framing.
+#
+# Cameras:
+#   orbit    round `center` at `radius`, `height` over it, from `start_deg`,
+#            turning `deg_per_s`; `follow` turns the aim that far from
+#            `center` toward the murmuration
+#   exhibit  from the pool side of the exhibit in ring slot `slot`: `dist`
+#            metres in from it, the eye at `eye`, looking at `look` metres
+#            over its plinth, swaying `sway` degrees either way every
+#            `sway_s` seconds; with `look_in`, looking at a point that far
+#            in from the plinth instead (a negative `dist` stands behind it)
+#
+# `entities` are the exhibit's own: B bursts them, O plays them alone.
+
+[tour]
+hold = 16.0          # seconds autoplay stays at a station
+flight = 3.5         # seconds of each of those spent flying in
+ring = 15.0          # tools/build_scene.py's RING and SLOTS
+slots = 11
+top = 0.6            # the plinths' height
+
+[[station]]
+id = "murmuration"
+title = "Murmuration"
+lines = [
+    "A garden at night kept by particles: eleven exhibits round a pool,",
+    "each one thing Flint's particles package does. Overhead, four thousand",
+    "motes from one emitter, pulled, swung and pushed as the emitter flies.",
+]
+readout = "one emitter  ·  280 a second, 12 to 16 s  ·  an attractor, a vortex, a noise field, all from the emitter"
+camera = "orbit"
+center = [0.0, 7.0, 0.0]
+radius = 13.0
+height = -4.0
+follow = 0.7
+start_deg = 200.0
+deg_per_s = 4.0
+entities = ["murmuration"]
+
+[[station]]
+id = "shapes"
+title = "Four shapes"
+lines = [
+    "Where a particle is born: a point, a sphere, a cone, a box. Slow motes,",
+    "so each stays near its birthplace and draws the shape it came from.",
+    "These four are inline particle_emitter components, no effect file.",
+]
+readout = "shape = \"point\"  ·  \"sphere\", shape_radius 0.4  ·  \"cone\", shape_angle 22  ·  \"box\", shape_extents 0.4"
+camera = "exhibit"
+slot = 0
+dist = 4.6
+eye = 1.5
+look = 0.75
+sway = 9.0
+sway_s = 14.0
+entities = ["shape_point", "shape_sphere", "shape_cone", "shape_box"]
+
+[[station]]
+id = "curves"
+title = "Over a life"
+lines = [
+    "One column three times, the same five colour keys read three ways:",
+    "linear slides between them, smooth eases into each, step holds each",
+    "until the next. Size swells on its own curve; speed_curve brakes the top.",
+]
+readout = "color = { keys = [5 keys], interp = \"linear\" | \"smooth\" | \"step\" }  ·  size, alpha, speed_curve over life"
+camera = "exhibit"
+slot = 1
+dist = 6.5
+eye = 2.6
+look = 2.7
+sway = 7.0
+sway_s = 16.0
+entities = ["curves"]
+
+[[station]]
+id = "forces"
+title = "Forces"
+lines = [
+    "The same fountain five times, one force each: wind, drag, noise, a vortex,",
+    "an attractor. One effect: each force is placed in its emitter's axes, so",
+    "the plinth can face anywhere and each swirl stays on its own fountain.",
+]
+readout = "wind 0.7 m/s  ·  drag 0.9  ·  noise 3.5 at 1.2 /m  ·  vortex 5, falloff 0.4  ·  attractor 4, 2.4 m up  ·  one effect"
+camera = "exhibit"
+slot = 2
+dist = 7.5
+eye = 2.2
+look = 2.2
+sway = 6.0
+sway_s = 18.0
+entities = ["forces"]
+
+[[station]]
+id = "bursts"
+title = "Timelines"
+lines = [
+    "No rate, only bursts on a timeline. A metronome: one burst a 1.2 s loop.",
+    "A heartbeat: two, 0.22 s apart. A coin: a burst every 0.6 s that fires",
+    "half the time. The skips are seeded: the same skips every run.",
+]
+readout = "bursts = [{ time, count, cycles, interval, probability }]  ·  duration + looping restart the timeline"
+camera = "exhibit"
+slot = 3
+dist = 5.0
+eye = 1.7
+look = 1.6
+sway = 8.0
+sway_s = 14.0
+entities = ["bursts"]
+
+[[station]]
+id = "fireworks"
+title = "Sub-emitters"
+lines = [
+    "A rocket is one particle. While it climbs, on_life drops sparks by the",
+    "metre; when it dies, on_death gives its place to two hundred bloom motes.",
+    "The gold ones trail glitter and, dying, crackle. One hop a frame, budgeted.",
+]
+readout = "rocket: on_life per_meter 12, on_death 180 to 220 bloom  →  bloom: on_life glitter, on_death crackle"
+camera = "exhibit"
+slot = 4
+dist = 11.0
+eye = 1.2
+look = 10.0
+sway = 5.0
+sway_s = 20.0
+entities = ["fireworks"]
+
+[[station]]
+id = "blends"
+title = "Four blends"
+lines = [
+    "One puff of warm smoke four times, rising from dark into pale.",
+    "Alpha covers; premultiplied covers too, its light fading with its colour;",
+    "additive adds light and vanishes on the pale; multiply only darkens, so it",
+    "stains the pale and vanishes on the dark. Only blend_mode differs.",
+]
+readout = "blend_mode = \"alpha\"  ·  \"premultiplied\"  ·  \"additive\"  ·  \"multiply\""
+camera = "exhibit"
+slot = 5
+dist = 7.0
+eye = 2.0
+look = 2.2
+sway = 6.0
+sway_s = 16.0
+entities = ["blends"]
+
+[[station]]
+id = "speed"
+title = "Speed"
+lines = [
+    "Sparks off a wheel, twice. On the left each spark faces the camera:",
+    "confetti. On the right it is drawn along its motion, as long as its",
+    "speed times stretch, and the eye reads speed. Rain falls behind, stretched.",
+]
+readout = "stretch = 0  ·  stretch = 0.035 s  ·  rain: 900 a second, stretch 0.03"
+camera = "exhibit"
+slot = 6
+dist = 5.5
+eye = 1.6
+look = 1.6
+sway = 8.0
+sway_s = 15.0
+entities = ["speed"]
+
+[[station]]
+id = "pictures"
+title = "Pictures"
+lines = [
+    "Particles drawn from images. A sheet of four leaves, a random one each,",
+    "turning as they fall through wind and noise. Beside them a flipbook of",
+    "sixteen frames, a flower of light opening over each particle's life.",
+]
+readout = "leaves.png: frames_x = 4, random_start_frame  ·  bloom.png: 4 x 4, animate_frames  ·  glint.png"
+camera = "exhibit"
+slot = 7
+dist = 6.0
+eye = 2.2
+look = 2.1
+sway = 7.0
+sway_s = 16.0
+entities = ["leaves", "blooms"]
+
+[[station]]
+id = "comet"
+title = "In motion"
+lines = [
+    "The comet's trail is world space: born where the comet was, left there.",
+    "It emits by the metre, not the second, so the trail is even at any speed.",
+    "Its halo is local: born round the comet, it rides along and never trails.",
+]
+readout = "trail: world_space, emission_per_meter 60, inherit_velocity 0.2  ·  halo, head: world_space = false"
+camera = "exhibit"
+slot = 8
+dist = 5.5
+eye = 2.2
+look = 1.9
+sway = 10.0
+sway_s = 14.0
+entities = ["comet"]
+
+[[station]]
+id = "lanterns"
+title = "From a script"
+lines = [
+    "Each lantern is an effect a script plays with no entity: play_effect at",
+    "a point on the water, set_effect_param to lift it and dim it as it",
+    "climbs, stop_effect to let it go. Its last embers burn out on their own.",
+]
+readout = "lanterns"
+camera = "exhibit"
+slot = 9
+dist = -2.5
+eye = 1.6
+look = 4.0
+look_in = 9.0
+sway = 6.0
+sway_s = 20.0
+entities = []
+
+[[station]]
+id = "bench"
+title = "The bench"
+lines = [
+    "One inline emitter to retune live: Up and Down pick a key, - and =",
+    "change it, R puts it back. Every change is a set_field on the component,",
+    "and the particle system takes it the next frame, the pool kept.",
+]
+readout = "bench"
+camera = "exhibit"
+slot = 10
+dist = 4.5
+eye = 1.7
+look = 1.6
+sway = 6.0
+sway_s = 16.0
+entities = ["bench"]
+
+# The bench's keys and the values each steps through; `at` is where it
+# starts. A colour is named, and given in [colours].
+[[bench]]
+key = "emission_rate"
+values = [10.0, 30.0, 60.0, 120.0, 250.0, 500.0]
+at = 2
+
+[[bench]]
+key = "lifetime"
+values = [0.5, 1.0, 2.0, 3.0, 5.0]
+at = 2
+
+[[bench]]
+key = "speed"
+values = [0.5, 1.0, 2.0, 4.0, 7.0]
+at = 2
+
+[[bench]]
+key = "spread"
+values = [0.0, 10.0, 20.0, 45.0, 90.0, 180.0]
+at = 2
+
+[[bench]]
+key = "gravity"
+values = [-9.81, -4.0, -2.0, 0.0, 1.0]
+at = 2
+
+[[bench]]
+key = "damping"
+values = [0.0, 0.5, 1.0, 2.0, 4.0]
+at = 0
+
+[[bench]]
+key = "size_start"
+values = [0.03, 0.05, 0.08, 0.15, 0.3]
+at = 2
+
+[[bench]]
+key = "shape"
+values = ["point", "sphere", "cone", "box"]
+at = 0
+
+[[bench]]
+key = "blend_mode"
+values = ["additive", "alpha", "premultiplied", "multiply"]
+at = 0
+
+[[bench]]
+key = "stretch"
+values = [0.0, 0.01, 0.03, 0.06]
+at = 0
+
+[[bench]]
+key = "color_start"
+values = ["ember", "ice", "moss", "rose", "white"]
+at = 0
+
+[colours]
+ember = [1.0, 0.8, 0.45, 1.0]
+ice = [0.55, 0.82, 1.0, 1.0]
+moss = [0.6, 1.0, 0.45, 1.0]
+rose = [1.0, 0.45, 0.62, 1.0]
+white = [1.0, 1.0, 1.0, 1.0]
+
+# What autoplay does at the bench, one step every `every` seconds: a key and
+# the place in its values to set
+[bench_demo]
+every = 1.6
+steps = [["shape", 2], ["spread", 1], ["speed", 3], ["gravity", 0], ["stretch", 2],
+         ["color_start", 1], ["shape", 1], ["speed", 0], ["gravity", 3], ["damping", 2]]

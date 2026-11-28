@@ -1,0 +1,47 @@
+# Speed: sparks thrown off a grinding wheel, twice. On the left each spark
+# is a camera-facing quad (`stretch = 0`): confetti. On the right the quad
+# is drawn along its on-screen motion, as long as its speed times `stretch`
+# (0.035 s): the eye reads streaks as speed. A rain curtain falls behind
+# both, stretched the same way. The stretched sparks `extends` the flat
+# ones and write only `stretch` and where they stand.
+
+name = "speed"
+seed = 2024
+prewarm = true
+
+[[emitters]]
+name = "sparks_flat"
+emission_rate = 140.0
+max_particles = 600
+lifetime = [0.5, 1.1]
+speed = [5.0, 8.0]
+direction = [0.55, 0.75, 0.0]
+spread = 14.0
+gravity = [0.0, -9.81, 0.0]
+damping = 0.4
+blend_mode = "additive"
+shape_offset = [-1.4, 0.0, 0.0]
+size = { start = 0.05, end = 0.02 }
+color = { keys = [ { t = 0.0, v = [1.0, 0.95, 0.75, 1.0] }, { t = 0.4, v = [1.0, 0.65, 0.2, 1.0] }, { t = 1.0, v = [0.85, 0.2, 0.05, 0.0] } ] }
+brightness = [1.0, 2.0]
+
+[[emitters]]
+name = "sparks_stretched"
+extends = "sparks_flat"
+stretch = 0.035
+shape_offset = [1.4, 0.0, 0.0]
+
+[[emitters]]
+name = "rain"
+emission_rate = 900.0
+max_particles = 1400
+lifetime = 1.2
+speed = [0.0, 0.4]
+direction = [0.0, -1.0, 0.0]
+gravity = [0.4, -14.0, 0.0]
+blend_mode = "additive"
+stretch = 0.03
+shape = { kind = "box", extents = [3.4, 0.2, 0.6] }
+shape_offset = [0.0, 6.5, -1.6]
+size = 0.012
+color = [0.62, 0.72, 0.9, 0.5]

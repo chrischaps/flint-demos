@@ -1,0 +1,44 @@
+# Pictures: particles drawn from images. `leaves.png` is a sheet of four
+# leaves side by side (frames_x = 4); `random_start_frame` gives each a leaf
+# and keeps it. Each turns as it falls (rotation, angular_velocity), the
+# wind carries them and a noise field makes them flutter. Alpha blending,
+# sorted far to near so the near leaf covers the far one.
+
+name = "leaves"
+seed = 1010
+prewarm = true
+
+[[emitters]]
+name = "leaves"
+emission_rate = 7.0
+max_particles = 120
+lifetime = [6.0, 8.0]
+speed = [0.0, 0.2]
+gravity = [0.0, -0.45, 0.0]
+damping = 0.8
+blend_mode = "alpha"
+sort = "back_to_front"
+texture = "leaves.png"
+frames_x = 4
+frames_y = 1
+random_start_frame = true
+size = { keys = [ { t = 0.0, v = 0.0 }, { t = 0.05, v = 0.2 }, { t = 1.0, v = 0.2 } ] }
+size_scale = [0.75, 1.25]
+color = { keys = [ { t = 0.0, v = [1.0, 1.0, 1.0, 1.0] }, { t = 0.85, v = [0.9, 0.85, 0.8, 1.0] }, { t = 1.0, v = [0.9, 0.85, 0.8, 0.0] } ] }
+brightness = [0.6, 1.0]
+rotation = [0, 360]
+angular_velocity = [-110, 110]
+shape = { kind = "box", extents = [1.8, 0.3, 0.9] }
+shape_offset = [-1.0, 3.6, 0.0]
+
+[[emitters.forces]]
+kind = "wind"
+velocity = [0.5, 0.0, 0.0]
+strength = 0.5
+
+[[emitters.forces]]
+kind = "noise"
+strength = 1.6
+frequency = 1.1
+speed = 0.5
+octaves = 2

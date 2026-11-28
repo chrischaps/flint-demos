@@ -1,0 +1,1005 @@
+# Murmuration: the particle package's garden. Written by
+# tools/build_scene.py, which places the eleven exhibits on their ring; edit
+# that and run it again. The effects are in particles/, the tour in
+# tour.toml, the director in scripts/murmuration.rhai.
+
+[scene]
+name = "Murmuration"
+version = "1.0"
+description = "A garden at night kept by particles: eleven exhibits round a pool, each one thing the particles package does, and a murmuration of four thousand lights over the water"
+input_config = "murmuration.input.toml"
+
+[camera]
+position = [0.0, 9.0, -34.0]
+target = [0.0, 4.0, 0.0]
+fov = 50.0
+
+[environment]
+ambient_sky = [0.10, 0.12, 0.20]
+ambient_ground = [0.03, 0.03, 0.04]
+
+[post_process]
+exposure = 1.0
+bloom_enabled = true
+bloom_threshold = 0.9
+bloom_intensity = 0.11
+ssao_enabled = true
+vignette_enabled = true
+vignette_intensity = 0.35
+fog_enabled = true
+fog_color = [0.03, 0.04, 0.07]
+fog_density = 0.004
+fog_start = 25.0
+fog_end = 160.0
+
+# The night: a moon low in the south-west (the sky draws its disc where the
+# first directional light comes from), and stars
+[entities.sky.sky]
+zenith_color = [0.010, 0.014, 0.035, 1.0]
+horizon_color = [0.040, 0.050, 0.085, 1.0]
+haze_color = [0.10, 0.10, 0.16, 0.25]
+cloud_tint = [0.20, 0.22, 0.32, 0.45]
+cloud_coverage = 0.22
+star_opacity = 1.0
+sun_disc_size = 0.018
+sun_glow = 0.35
+
+[entities.moon.light]
+type = "directional"
+direction = [-0.45, 0.42, -0.79]
+color = [0.62, 0.70, 0.95]
+intensity = 0.55
+
+# The paving: one slab of dark stone
+[entities.paving]
+archetype = "furniture"
+[entities.paving.transform]
+position = [0.0, -0.2, 0.0]
+[entities.paving.bounds]
+min = [-60.0, -0.2, -60.0]
+max = [60.0, 0.2, 60.0]
+[entities.paving.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.7
+metallic = 0.0
+
+# The pool: still black water, a mirror for the moon
+[entities.pool]
+archetype = "furniture"
+[entities.pool.transform]
+position = [0.0, 0.01, 0.0]
+[entities.pool.bounds]
+min = [-8.5, -0.01, -8.5]
+max = [8.5, 0.01, 8.5]
+[entities.pool.material]
+color = [0.006, 0.01, 0.018, 1.0]
+roughness = 0.04
+metallic = 0.2
+
+[entities.kerb_0]
+archetype = "furniture"
+[entities.kerb_0.transform]
+position = [0.0, 0.09, -8.75]
+[entities.kerb_0.bounds]
+min = [-9.0, -0.09, -0.25]
+max = [9.0, 0.09, 0.25]
+[entities.kerb_0.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.kerb_1]
+archetype = "furniture"
+[entities.kerb_1.transform]
+position = [0.0, 0.09, 8.75]
+[entities.kerb_1.bounds]
+min = [-9.0, -0.09, -0.25]
+max = [9.0, 0.09, 0.25]
+[entities.kerb_1.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.kerb_2]
+archetype = "furniture"
+[entities.kerb_2.transform]
+position = [-8.75, 0.09, 0.0]
+[entities.kerb_2.bounds]
+min = [-0.25, -0.09, -8.5]
+max = [0.25, 0.09, 8.5]
+[entities.kerb_2.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.kerb_3]
+archetype = "furniture"
+[entities.kerb_3.transform]
+position = [8.75, 0.09, 0.0]
+[entities.kerb_3.bounds]
+min = [-0.25, -0.09, -8.5]
+max = [0.25, 0.09, 8.5]
+[entities.kerb_3.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+# The hedge: twenty-two dark panels round the garden, so every exhibit
+# stands against something darker than itself
+
+[entities.hedge_00]
+archetype = "furniture"
+[entities.hedge_00.transform]
+position = [3.2021, 3.0, 22.271]
+rotation = [0.0, 188.1818, 0.0]
+[entities.hedge_00.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_00.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_01]
+archetype = "furniture"
+[entities.hedge_01.transform]
+position = [9.3468, 3.0, 20.4667]
+rotation = [0.0, 204.5455, 0.0]
+[entities.hedge_01.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_01.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_02]
+archetype = "furniture"
+[entities.hedge_02.transform]
+position = [14.7344, 3.0, 17.0044]
+rotation = [0.0, 220.9091, 0.0]
+[entities.hedge_02.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_02.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_03]
+archetype = "furniture"
+[entities.hedge_03.transform]
+position = [18.9282, 3.0, 12.1644]
+rotation = [0.0, 237.2727, 0.0]
+[entities.hedge_03.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_03.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_04]
+archetype = "furniture"
+[entities.hedge_04.transform]
+position = [21.5886, 3.0, 6.339]
+rotation = [0.0, 253.6364, 0.0]
+[entities.hedge_04.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_04.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_05]
+archetype = "furniture"
+[entities.hedge_05.transform]
+position = [22.5, 3.0, 0.0]
+rotation = [0.0, 270.0, 0.0]
+[entities.hedge_05.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_05.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_06]
+archetype = "furniture"
+[entities.hedge_06.transform]
+position = [21.5886, 3.0, -6.339]
+rotation = [0.0, 286.3636, 0.0]
+[entities.hedge_06.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_06.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_07]
+archetype = "furniture"
+[entities.hedge_07.transform]
+position = [18.9282, 3.0, -12.1644]
+rotation = [0.0, 302.7273, 0.0]
+[entities.hedge_07.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_07.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_08]
+archetype = "furniture"
+[entities.hedge_08.transform]
+position = [14.7344, 3.0, -17.0044]
+rotation = [0.0, 319.0909, 0.0]
+[entities.hedge_08.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_08.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_09]
+archetype = "furniture"
+[entities.hedge_09.transform]
+position = [9.3468, 3.0, -20.4667]
+rotation = [0.0, 335.4545, 0.0]
+[entities.hedge_09.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_09.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_10]
+archetype = "furniture"
+[entities.hedge_10.transform]
+position = [3.2021, 3.0, -22.271]
+rotation = [0.0, 351.8182, 0.0]
+[entities.hedge_10.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_10.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_11]
+archetype = "furniture"
+[entities.hedge_11.transform]
+position = [-3.2021, 3.0, -22.271]
+rotation = [0.0, 368.1818, 0.0]
+[entities.hedge_11.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_11.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_12]
+archetype = "furniture"
+[entities.hedge_12.transform]
+position = [-9.3468, 3.0, -20.4667]
+rotation = [0.0, 384.5455, 0.0]
+[entities.hedge_12.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_12.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_13]
+archetype = "furniture"
+[entities.hedge_13.transform]
+position = [-14.7344, 3.0, -17.0044]
+rotation = [0.0, 400.9091, 0.0]
+[entities.hedge_13.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_13.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_14]
+archetype = "furniture"
+[entities.hedge_14.transform]
+position = [-18.9282, 3.0, -12.1644]
+rotation = [0.0, 417.2727, 0.0]
+[entities.hedge_14.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_14.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_15]
+archetype = "furniture"
+[entities.hedge_15.transform]
+position = [-21.5886, 3.0, -6.339]
+rotation = [0.0, 433.6364, 0.0]
+[entities.hedge_15.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_15.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_16]
+archetype = "furniture"
+[entities.hedge_16.transform]
+position = [-22.5, 3.0, -0.0]
+rotation = [0.0, 450.0, 0.0]
+[entities.hedge_16.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_16.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_17]
+archetype = "furniture"
+[entities.hedge_17.transform]
+position = [-21.5886, 3.0, 6.339]
+rotation = [0.0, 466.3636, 0.0]
+[entities.hedge_17.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_17.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_18]
+archetype = "furniture"
+[entities.hedge_18.transform]
+position = [-18.9282, 3.0, 12.1644]
+rotation = [0.0, 482.7273, 0.0]
+[entities.hedge_18.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_18.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_19]
+archetype = "furniture"
+[entities.hedge_19.transform]
+position = [-14.7344, 3.0, 17.0044]
+rotation = [0.0, 499.0909, 0.0]
+[entities.hedge_19.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_19.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_20]
+archetype = "furniture"
+[entities.hedge_20.transform]
+position = [-9.3468, 3.0, 20.4667]
+rotation = [0.0, 515.4545, 0.0]
+[entities.hedge_20.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_20.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+[entities.hedge_21]
+archetype = "furniture"
+[entities.hedge_21.transform]
+position = [-3.2021, 3.0, 22.271]
+rotation = [0.0, 531.8182, 0.0]
+[entities.hedge_21.bounds]
+min = [-3.385, -3.0, -0.6]
+max = [3.385, 3.0, 0.6]
+[entities.hedge_21.material]
+color = [0.018, 0.032, 0.026, 1.0]
+roughness = 0.95
+metallic = 0.0
+
+# The plinths, each with a dark screen behind it (the blends' is half pale)
+
+[entities.plinth_shapes]
+archetype = "furniture"
+[entities.plinth_shapes.transform]
+position = [0.0, 0.3, 15.0]
+rotation = [0.0, 180.0, 0.0]
+[entities.plinth_shapes.bounds]
+min = [-3.2, -0.3, -0.8]
+max = [3.2, 0.3, 0.8]
+[entities.plinth_shapes.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.screen_shapes]
+archetype = "furniture"
+[entities.screen_shapes.transform]
+position = [0.0, 2.8, 16.3]
+rotation = [0.0, 180.0, 0.0]
+[entities.screen_shapes.bounds]
+min = [-3.6, -2.2, -0.1]
+max = [3.6, 2.2, 0.1]
+[entities.screen_shapes.material]
+color = [0.055, 0.06, 0.075, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+[entities.plinth_curves]
+archetype = "furniture"
+[entities.plinth_curves.transform]
+position = [8.1096, 0.3, 12.6188]
+rotation = [0.0, 212.7273, 0.0]
+[entities.plinth_curves.bounds]
+min = [-2.3, -0.3, -0.8]
+max = [2.3, 0.3, 0.8]
+[entities.plinth_curves.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.screen_curves]
+archetype = "furniture"
+[entities.screen_curves.transform]
+position = [8.8124, 2.8, 13.7124]
+rotation = [0.0, 212.7273, 0.0]
+[entities.screen_curves.bounds]
+min = [-2.7, -2.2, -0.1]
+max = [2.7, 2.2, 0.1]
+[entities.screen_curves.material]
+color = [0.055, 0.06, 0.075, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+[entities.plinth_forces]
+archetype = "furniture"
+[entities.plinth_forces.transform]
+position = [13.6445, 0.3, 6.2312]
+rotation = [0.0, 245.4545, 0.0]
+[entities.plinth_forces.bounds]
+min = [-3.7, -0.3, -0.8]
+max = [3.7, 0.3, 0.8]
+[entities.plinth_forces.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.screen_forces]
+archetype = "furniture"
+[entities.screen_forces.transform]
+position = [14.827, 2.8, 6.7713]
+rotation = [0.0, 245.4545, 0.0]
+[entities.screen_forces.bounds]
+min = [-4.1, -2.2, -0.1]
+max = [4.1, 2.2, 0.1]
+[entities.screen_forces.material]
+color = [0.055, 0.06, 0.075, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+[entities.plinth_bursts]
+archetype = "furniture"
+[entities.plinth_bursts.transform]
+position = [14.8473, 0.3, -2.1347]
+rotation = [0.0, 278.1818, 0.0]
+[entities.plinth_bursts.bounds]
+min = [-2.6, -0.3, -0.8]
+max = [2.6, 0.3, 0.8]
+[entities.plinth_bursts.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.screen_bursts]
+archetype = "furniture"
+[entities.screen_bursts.transform]
+position = [16.1341, 2.8, -2.3197]
+rotation = [0.0, 278.1818, 0.0]
+[entities.screen_bursts.bounds]
+min = [-3.0, -2.2, -0.1]
+max = [3.0, 2.2, 0.1]
+[entities.screen_bursts.material]
+color = [0.055, 0.06, 0.075, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+[entities.plinth_fireworks]
+archetype = "furniture"
+[entities.plinth_fireworks.transform]
+position = [11.3362, 0.3, -9.8229]
+rotation = [0.0, 310.9091, 0.0]
+[entities.plinth_fireworks.bounds]
+min = [-1.5, -0.3, -0.8]
+max = [1.5, 0.3, 0.8]
+[entities.plinth_fireworks.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.plinth_blends]
+archetype = "furniture"
+[entities.plinth_blends.transform]
+position = [4.226, 0.3, -14.3924]
+rotation = [0.0, 343.6364, 0.0]
+[entities.plinth_blends.bounds]
+min = [-3.0, -0.3, -0.8]
+max = [3.0, 0.3, 0.8]
+[entities.plinth_blends.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.screen_blends_dark]
+archetype = "furniture"
+[entities.screen_blends_dark.transform]
+position = [4.5922, 1.4, -15.6397]
+rotation = [0.0, 343.6364, 0.0]
+[entities.screen_blends_dark.bounds]
+min = [-3.4, -0.8, -0.1]
+max = [3.4, 0.8, 0.1]
+[entities.screen_blends_dark.material]
+color = [0.055, 0.06, 0.075, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+[entities.screen_blends_pale]
+archetype = "furniture"
+[entities.screen_blends_pale.transform]
+position = [4.5922, 3.7, -15.6397]
+rotation = [0.0, 343.6364, 0.0]
+[entities.screen_blends_pale.bounds]
+min = [-3.4, -1.5, -0.1]
+max = [3.4, 1.5, 0.1]
+[entities.screen_blends_pale.material]
+color = [0.8, 0.77, 0.7, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+[entities.plinth_speed]
+archetype = "furniture"
+[entities.plinth_speed.transform]
+position = [-4.226, 0.3, -14.3924]
+rotation = [0.0, 376.3636, 0.0]
+[entities.plinth_speed.bounds]
+min = [-2.5, -0.3, -0.8]
+max = [2.5, 0.3, 0.8]
+[entities.plinth_speed.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.screen_speed]
+archetype = "furniture"
+[entities.screen_speed.transform]
+position = [-4.5922, 2.8, -15.6397]
+rotation = [0.0, 376.3636, 0.0]
+[entities.screen_speed.bounds]
+min = [-2.9, -2.2, -0.1]
+max = [2.9, 2.2, 0.1]
+[entities.screen_speed.material]
+color = [0.055, 0.06, 0.075, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+[entities.plinth_pictures]
+archetype = "furniture"
+[entities.plinth_pictures.transform]
+position = [-11.3362, 0.3, -9.8229]
+rotation = [0.0, 409.0909, 0.0]
+[entities.plinth_pictures.bounds]
+min = [-2.8, -0.3, -0.8]
+max = [2.8, 0.3, 0.8]
+[entities.plinth_pictures.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.screen_pictures]
+archetype = "furniture"
+[entities.screen_pictures.transform]
+position = [-12.3187, 2.8, -10.6742]
+rotation = [0.0, 409.0909, 0.0]
+[entities.screen_pictures.bounds]
+min = [-3.2, -2.2, -0.1]
+max = [3.2, 2.2, 0.1]
+[entities.screen_pictures.material]
+color = [0.055, 0.06, 0.075, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+[entities.plinth_comet]
+archetype = "furniture"
+[entities.plinth_comet.transform]
+position = [-14.8473, 0.3, -2.1347]
+rotation = [0.0, 441.8182, 0.0]
+[entities.plinth_comet.bounds]
+min = [-1.7, -0.3, -0.8]
+max = [1.7, 0.3, 0.8]
+[entities.plinth_comet.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.screen_comet]
+archetype = "furniture"
+[entities.screen_comet.transform]
+position = [-16.1341, 2.8, -2.3197]
+rotation = [0.0, 441.8182, 0.0]
+[entities.screen_comet.bounds]
+min = [-2.1, -2.2, -0.1]
+max = [2.1, 2.2, 0.1]
+[entities.screen_comet.material]
+color = [0.055, 0.06, 0.075, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+[entities.plinth_lanterns]
+archetype = "furniture"
+[entities.plinth_lanterns.transform]
+position = [-13.6445, 0.3, 6.2312]
+rotation = [0.0, 474.5455, 0.0]
+[entities.plinth_lanterns.bounds]
+min = [-2.0, -0.3, -0.8]
+max = [2.0, 0.3, 0.8]
+[entities.plinth_lanterns.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.plinth_bench]
+archetype = "furniture"
+[entities.plinth_bench.transform]
+position = [-8.1096, 0.3, 12.6188]
+rotation = [0.0, 507.2727, 0.0]
+[entities.plinth_bench.bounds]
+min = [-1.2, -0.3, -0.8]
+max = [1.2, 0.3, 0.8]
+[entities.plinth_bench.material]
+color = [0.3, 0.31, 0.34, 1.0]
+roughness = 0.75
+metallic = 0.0
+
+[entities.screen_bench]
+archetype = "furniture"
+[entities.screen_bench.transform]
+position = [-8.8124, 2.8, 13.7124]
+rotation = [0.0, 507.2727, 0.0]
+[entities.screen_bench.bounds]
+min = [-1.6, -2.2, -0.1]
+max = [1.6, 2.2, 0.1]
+[entities.screen_bench.material]
+color = [0.055, 0.06, 0.075, 1.0]
+roughness = 0.9
+metallic = 0.0
+
+# ---------------------------------------------------------------------
+#  2  Four shapes: inline particle_emitter components, no effect file.
+#     The same slow blue motes from a point, a sphere, a cone and a box.
+# ---------------------------------------------------------------------
+
+[entities.shape_point]
+[entities.shape_point.transform]
+position = [2.4, 0.75, 15.0]
+[entities.shape_point.particle_emitter]
+name = "point"
+emission_rate = 90.0
+max_particles = 500
+lifetime = [1.1, 1.5]
+gravity = [0.0, 0.1, 0.0]
+blend_mode = "additive"
+size = { start = [0.08, 0.08], end = [0.0, 0.0] }
+color = { start = [0.6, 0.82, 1.0, 1.0], end = [0.35, 0.4, 1.0, 0.0] }
+brightness = [1.2, 2.2]
+prewarm = true
+shape = "point"
+speed = [0.7, 0.9]
+spread = 35.0
+
+[entities.shape_sphere]
+[entities.shape_sphere.transform]
+position = [0.8, 1.15, 15.0]
+[entities.shape_sphere.particle_emitter]
+name = "sphere"
+emission_rate = 130.0
+max_particles = 500
+lifetime = [1.1, 1.5]
+gravity = [0.0, 0.1, 0.0]
+blend_mode = "additive"
+size = { start = [0.08, 0.08], end = [0.0, 0.0] }
+color = { start = [0.6, 0.82, 1.0, 1.0], end = [0.35, 0.4, 1.0, 0.0] }
+brightness = [1.2, 2.2]
+prewarm = true
+shape = "sphere"
+shape_radius = 0.4
+speed = 0.0
+
+[entities.shape_cone]
+[entities.shape_cone.transform]
+position = [-0.8, 0.75, 15.0]
+[entities.shape_cone.particle_emitter]
+name = "cone"
+emission_rate = 90.0
+max_particles = 500
+lifetime = [1.1, 1.5]
+gravity = [0.0, 0.1, 0.0]
+blend_mode = "additive"
+size = { start = [0.08, 0.08], end = [0.0, 0.0] }
+color = { start = [0.6, 0.82, 1.0, 1.0], end = [0.35, 0.4, 1.0, 0.0] }
+brightness = [1.2, 2.2]
+prewarm = true
+shape = "cone"
+shape_radius = 0.1
+shape_angle = 22.0
+speed = [0.9, 1.0]
+spread = 0.0
+
+[entities.shape_box]
+[entities.shape_box.transform]
+position = [-2.4, 1.15, 15.0]
+[entities.shape_box.particle_emitter]
+name = "box"
+emission_rate = 130.0
+max_particles = 500
+lifetime = [1.1, 1.5]
+gravity = [0.0, 0.1, 0.0]
+blend_mode = "additive"
+size = { start = [0.08, 0.08], end = [0.0, 0.0] }
+color = { start = [0.6, 0.82, 1.0, 1.0], end = [0.35, 0.4, 1.0, 0.0] }
+brightness = [1.2, 2.2]
+prewarm = true
+shape = "box"
+shape_extents = [0.4, 0.4, 0.4]
+speed = 0.0
+
+[entities.lamp_shapes]
+[entities.lamp_shapes.transform]
+position = [0.0, 1.8, 14.4]
+[entities.lamp_shapes.light]
+type = "point"
+color = [0.45, 0.6, 1.0]
+intensity = 1.2
+range = 6.0
+
+#  3  Over a life: curves, read linear, smooth and step
+
+[entities.curves]
+[entities.curves.transform]
+position = [8.1096, 0.65, 12.6188]
+rotation = [0.0, 212.7273, 0.0]
+[entities.curves.particle_effect]
+effect = "curves"
+
+[entities.lamp_curves]
+[entities.lamp_curves.transform]
+position = [7.6771, 2.8, 11.9458]
+[entities.lamp_curves.light]
+type = "point"
+color = [1.0, 0.5, 0.6]
+intensity = 2.0
+range = 6.0
+
+#  4  Forces: one fountain five times, one force each, in one effect whose
+#     forces turn with the plinth (local_axes)
+
+[entities.forces]
+[entities.forces.transform]
+position = [13.6445, 0.65, 6.2312]
+rotation = [0.0, 245.4545, 0.0]
+[entities.forces.particle_effect]
+effect = "forces"
+
+[entities.lamp_forces]
+[entities.lamp_forces.transform]
+position = [12.9168, 2.2, 5.8989]
+[entities.lamp_forces.light]
+type = "point"
+color = [0.6, 0.85, 1.0]
+intensity = 2.5
+range = 6.0
+
+#  5  Timelines: three lamps keeping time with bursts
+
+[entities.bursts]
+[entities.bursts.transform]
+position = [14.8473, 1.6, -2.1347]
+rotation = [0.0, 278.1818, 0.0]
+[entities.bursts.particle_effect]
+effect = "bursts"
+
+[entities.lamp_bursts]
+[entities.lamp_bursts.transform]
+position = [14.0555, 1.6, -2.0209]
+[entities.lamp_bursts.light]
+type = "point"
+color = [1.0, 0.6, 0.5]
+intensity = 1.5
+range = 6.0
+
+#  6  Sub-emitters: fireworks, launched from the plinth into the sky
+
+[entities.fireworks]
+[entities.fireworks.transform]
+position = [11.3362, 0.65, -9.8229]
+rotation = [0.0, 310.9091, 0.0]
+[entities.fireworks.particle_effect]
+effect = "fireworks"
+
+#  7  Four blends, in front of the half-pale screen
+
+[entities.blends]
+[entities.blends.transform]
+position = [4.226, 0.9, -14.3924]
+rotation = [0.0, 343.6364, 0.0]
+[entities.blends.particle_effect]
+effect = "blends"
+
+[entities.lamp_blends]
+[entities.lamp_blends.transform]
+position = [3.7752, 4.0, -12.8572]
+[entities.lamp_blends.light]
+type = "point"
+color = [1.0, 0.85, 0.7]
+intensity = 3.0
+range = 8.0
+
+#  8  Speed: stretched and unstretched sparks off a wheel, rain behind
+
+[entities.wheel_flat]
+archetype = "furniture"
+[entities.wheel_flat.transform]
+position = [-5.8092, 0.95, -13.9275]
+rotation = [0.0, 376.3636, 0.0]
+[entities.wheel_flat.bounds]
+min = [-0.06, -0.35, -0.35]
+max = [0.06, 0.35, 0.35]
+[entities.wheel_flat.material]
+color = [0.42, 0.42, 0.45, 1.0]
+roughness = 0.35
+metallic = 0.8
+
+[entities.wheel_stretched]
+archetype = "furniture"
+[entities.wheel_stretched.transform]
+position = [-3.1226, 0.95, -14.7164]
+rotation = [0.0, 376.3636, 0.0]
+[entities.wheel_stretched.bounds]
+min = [-0.06, -0.35, -0.35]
+max = [0.06, 0.35, 0.35]
+[entities.wheel_stretched.material]
+color = [0.42, 0.42, 0.45, 1.0]
+roughness = 0.35
+metallic = 0.8
+
+[entities.speed]
+[entities.speed.transform]
+position = [-4.226, 1.0, -14.3924]
+rotation = [0.0, 376.3636, 0.0]
+[entities.speed.particle_effect]
+effect = "speed"
+
+[entities.lamp_speed]
+[entities.lamp_speed.transform]
+position = [-4.0569, 1.5, -13.8167]
+[entities.lamp_speed.light]
+type = "point"
+color = [1.0, 0.6, 0.25]
+intensity = 3.0
+range = 6.0
+
+#  9  Pictures: a sheet of four leaves, and a sixteen-frame flipbook
+
+[entities.leaves]
+[entities.leaves.transform]
+position = [-11.3362, 0.6, -9.8229]
+rotation = [0.0, 409.0909, 0.0]
+[entities.leaves.particle_effect]
+effect = "leaves"
+
+[entities.blooms]
+[entities.blooms.transform]
+position = [-11.3362, 0.6, -9.8229]
+rotation = [0.0, 409.0909, 0.0]
+[entities.blooms.particle_effect]
+effect = "blooms"
+
+[entities.lamp_pictures]
+[entities.lamp_pictures.transform]
+position = [-10.6561, 2.8, -9.2335]
+[entities.lamp_pictures.light]
+type = "point"
+color = [1.0, 0.78, 0.6]
+intensity = 2.0
+range = 6.0
+
+# 10  In motion: the comet (the director flies it round its plinth)
+
+[entities.comet]
+[entities.comet.transform]
+position = [-14.8473, 1.9, -2.1347]
+rotation = [0.0, 441.8182, 0.0]
+[entities.comet.particle_effect]
+effect = "comet"
+
+[entities.lamp_comet]
+[entities.lamp_comet.transform]
+position = [-14.2534, 1.9, -2.0493]
+[entities.lamp_comet.light]
+type = "point"
+color = [0.5, 0.65, 1.0]
+intensity = 1.5
+range = 6.0
+
+# 11  From a script: lanterns launched off the water by the director
+#     (play_effect needs no entity: this one only marks where)
+
+[entities.lantern_jetty]
+[entities.lantern_jetty.transform]
+position = [-13.6445, 0.6, 6.2312]
+
+# 12  The bench: one inline emitter the director lets you retune live
+
+[entities.bench]
+[entities.bench.transform]
+position = [-8.1096, 0.9, 12.6188]
+[entities.bench.particle_emitter]
+name = "bench"
+emission_rate = 60.0
+max_particles = 2000
+lifetime = 2.0
+speed = 2.0
+spread = 20.0
+direction = [0.0, 1.0, 0.0]
+gravity = [0.0, -2.0, 0.0]
+damping = 0.0
+size_start = 0.08
+size_end = 0.0
+color_start = [1.0, 0.8, 0.45, 1.0]
+color_end = [1.0, 0.35, 0.2, 0.0]
+blend_mode = "additive"
+shape = "point"
+shape_radius = 0.3
+shape_angle = 25.0
+shape_extents = [0.3, 0.05, 0.3]
+stretch = 0.0
+sort = "none"
+prewarm = true
+
+[entities.lamp_bench]
+[entities.lamp_bench.transform]
+position = [-7.7312, 2.0, 12.0299]
+[entities.lamp_bench.light]
+type = "point"
+color = [1.0, 0.75, 0.5]
+intensity = 1.5
+range = 6.0
+
+# ---------------------------------------------------------------------
+#  1  The murmuration, over the pool (the director flies it)
+# ---------------------------------------------------------------------
+
+[entities.murmuration]
+[entities.murmuration.transform]
+position = [0.0, 11.0, 0.0]
+[entities.murmuration.particle_effect]
+effect = "murmuration"
+
+# The director: the tour, the comet, the lanterns, the bench
+[entities.director]
+[entities.director.script]
+source = "murmuration.rhai"
