@@ -29,10 +29,10 @@ pub enum Stage {
     FixedStep,
     /// After the fixed steps, before the camera follows the player: where
     /// a controller places the eye in the kernel's `PlayerView` (ADR 0138
-    /// decision 2; physics' character controller until the first-person
-    /// package takes it, #1618, and the vehicle package's chase camera,
-    /// #1631). The kernel clears the view's last eye just before, and
-    /// moves the camera and the listener to the eye straight after.
+    /// decision 2; the first-person package's controller, #1618, and the
+    /// vehicle package's chase camera, #1631). The kernel clears the view's
+    /// last eye just before, and moves the camera and the listener to the
+    /// eye straight after.
     View,
     /// After the camera followed the frame's eye.
     Physics,
@@ -45,6 +45,12 @@ pub enum Stage {
     PostPhysics,
     /// After `on_draw_ui` and the draw commands.
     ScriptUi,
+    /// After the late models, before the animation clock (ADR 0138's
+    /// `Sound`, #1619): where the audio package reloads changed sounds,
+    /// plays the frame's triggers ([`StageCtx::events`](crate::StageCtx::events))
+    /// and updates the scene's sources. A capture runs it too, with no
+    /// sound to play.
+    Sound,
     /// After the frame's sound, before the bones go to the GPU: the clock
     /// clips run on (the animation package's clips, layers, sequences and
     /// the kinds other packages register, flipbooks among them), and one-shot
@@ -86,6 +92,7 @@ impl Stage {
             Stage::Tweens => "tweens",
             Stage::PostPhysics => "post_physics",
             Stage::ScriptUi => "script_ui",
+            Stage::Sound => "sound",
             Stage::Animate => "animate",
             Stage::Pose => "pose",
             Stage::Animation => "animation",
@@ -97,7 +104,7 @@ impl Stage {
 
     /// Every stage `update` hears in the player's frame, in order: the
     /// host's [`Stage::Clock`], then the core's.
-    pub const UPDATES: [Stage; 14] = [
+    pub const UPDATES: [Stage; 15] = [
         Stage::Clock,
         Stage::Input,
         Stage::PreScripts,
@@ -107,6 +114,7 @@ impl Stage {
         Stage::Tweens,
         Stage::PostPhysics,
         Stage::ScriptUi,
+        Stage::Sound,
         Stage::Animate,
         Stage::Pose,
         Stage::Animation,
@@ -121,7 +129,7 @@ impl Stage {
 ///
 /// | Step stage | Who |
 /// |---|---|
-/// | `Control` | a controller's walk (physics' character controller, until the first-person package, #1618) |
+/// | `Control` | a controller's walk (the first-person package's, #1618) |
 /// | `SyncIn` | physics: new bodies and joints, kinematic poses, colliders, joint targets |
 /// | `Forces` | every `fixed_update` (vehicle, a game's own) |
 /// | `Integrate` | physics: Rapier's step, then the step's contacts onto the bus |

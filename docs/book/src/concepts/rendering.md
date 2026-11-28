@@ -119,7 +119,7 @@ For skeletal animation, the renderer provides a separate GPU pipeline that appli
 **How it works:**
 
 1. `flint-import` extracts joint indices and weights from glTF skins alongside the mesh data
-2. `flint-animation` evaluates keyframes and computes bone matrices each frame (local pose -> global hierarchy -> inverse bind matrix)
+2. `flint-rig` (the `rig` package's, on the `animation` package's clock) evaluates keyframes and computes bone matrices each frame (local pose -> global hierarchy -> inverse bind matrix)
 3. The renderer uploads bone matrices to a **per-entity** storage buffer and applies them in the vertex shader
 
 **Key types:**
@@ -367,6 +367,8 @@ The renderer provides eight shading modes, selected from the **Shading** combo i
 | **Style Edges** | `edges` | The ASCII style's edges: each edge pixel by its source (depth, crease, styled outline) and each glyph cell's decision with its edge length (needs post-processing; see [Stylize Passes](stylize-passes.md#edges)) |
 
 Both wireframe modes draw skinned meshes in their animated pose; rigged models used to get no lines at all in the overlay and vanished in wireframe-only.
+
+A terrain takes every shading mode too. In the two wireframe modes its triangles are dark lines and each chunk's border is amber, so the chunk grid can be seen, along with which chunks the camera culled. In wireframe-only the hills still hide the lines and meshes behind them. Normals, depth, UV, unlit and metal/rough show what the meshes' modes show: the UV is the terrain-wide one the splat map reads, and unlit is the splat's blend of the four layers. Until #1692 the terrain ignored all of these: wireframe-only dropped it, and the others drew it lit. See [Terrain](terrain.md#rendering).
 
 Additional overlays:
 

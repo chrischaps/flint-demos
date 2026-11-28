@@ -17,8 +17,6 @@ members = [
     "crates/flint-runtime",
     "crates/flint-package",
     "crates/flint-player",
-    "crates/flint-audio",
-    "crates/flint-audio-worklet",
     "crates/flint-script",
     "crates/flint-cli",
     "packages/*/crates/*",
@@ -51,8 +49,6 @@ default-members = [
     "crates/flint-runtime",
     "crates/flint-package",
     "crates/flint-player",
-    "crates/flint-audio",
-    "crates/flint-audio-worklet",
     "crates/flint-script",
     "crates/flint-cli",
     "packages/*/crates/*",
@@ -215,14 +211,16 @@ flint-widgets = { path = "crates/flint-widgets" }
 flint-runtime = { path = "crates/flint-runtime" }
 # The physics package (#1617): its crate in its folder
 flint-physics = { path = "packages/physics/crates/flint-physics" }
+# The first-person package (#1618): the character controller, on physics
+flint-first-person = { path = "packages/first-person/crates/flint-first-person" }
 flint-package = { path = "crates/flint-package" }
 # The crates that open devices take default-features = false here, so a
 # dependent says which devices it wants (#221): `device` (sound) on
 # flint-audio, flint-music, flint-rhythm and flint-rhythm-game, `gamepad` on
 # flint-input-capture and flint-rhythm-game, and
 # `audio` / `gamepad` / `debug-hud` on flint-player.
-flint-audio = { path = "crates/flint-audio", default-features = false }
-flint-audio-worklet = { path = "crates/flint-audio-worklet" }
+flint-audio = { path = "packages/audio/crates/flint-audio", default-features = false }
+flint-audio-worklet = { path = "packages/audio/crates/flint-audio-worklet" }
 flint-music = { path = "packages/music/crates/flint-music", default-features = false }
 flint-rhythm = { path = "packages/rhythm/crates/flint-rhythm", default-features = false }
 flint-input-capture = { path = "packages/rhythm/crates/flint-input-capture", default-features = false }
@@ -234,6 +232,9 @@ flint-rhythm-game = { path = "packages/rhythm/crates/flint-rhythm-game", default
 flint-animation = { path = "packages/animation/crates/flint-animation", default-features = false }
 # The flipbook package (ADR 0139 section 6): sprite-sheet clips on its clock
 flint-flipbook = { path = "packages/flipbook/crates/flint-flipbook", default-features = false }
+# The rig package (ADR 0139, #1621): skeletons, node clips, blending and IK
+# as clip kinds; `player` registers them, `cli` is the model previewer
+flint-rig = { path = "packages/rig/crates/flint-rig", default-features = false }
 flint-script = { path = "crates/flint-script" }
 flint-asset-gen = { path = "packages/ai/crates/flint-asset-gen" }
 flint-particles = { path = "packages/particles/crates/flint-particles" }
@@ -361,7 +362,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 
-# The AudioWorklet's mixer (#136, crates/flint-audio-worklet): its own small
+# The AudioWorklet's mixer (#136, packages/audio/crates/flint-audio-worklet): its own small
 # wasm, run on the audio thread against a deadline, so it is built for speed,
 # not bytes, in every build of the page (Trunk.toml's pre_build hook).
 [profile.worklet]

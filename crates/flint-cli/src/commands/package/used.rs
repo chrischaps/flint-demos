@@ -509,7 +509,8 @@ mod tests {
         let found = scan(&root, &files, &engine_packages());
         assert_eq!(
             found.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["living", "physics", "procgen"]
+            // Its walker is the first-person package's (#1618)
+            ["first-person", "living", "physics", "procgen"]
         );
         let living = &found["living"];
         assert!(living
@@ -523,14 +524,27 @@ mod tests {
         assert!(found["procgen"].required_by.contains("living"));
         assert_eq!(
             lines(&engine_packages(), &found),
-            ["physics = \"*\"", "procgen = \"*\"", "living = \"*\""]
+            [
+                "first-person = \"*\"",
+                "physics = \"*\"",
+                "procgen = \"*\"",
+                "living = \"*\""
+            ]
         );
         // Procgen is used, so it isn't named to leave out; nothing scanned
-        // animates (#1620) or emits (#1622), so animation, flipbook and
-        // particles are, and the grove has no terrain (#1623)
+        // animates (#1620), emits (#1622) or poses (#1621), so animation,
+        // flipbook, particles and rig are, the grove has no terrain (#1623)
+        // and makes no sound (#1619)
         assert_eq!(
             left_out_lines(&engine_packages(), &found, None),
-            ["animation", "flipbook", "particles", "terrain"]
+            [
+                "animation",
+                "audio",
+                "flipbook",
+                "particles",
+                "rig",
+                "terrain"
+            ]
         );
     }
 
@@ -547,10 +561,13 @@ mod tests {
             left_out_lines(&packages, &found, None),
             [
                 "animation",
+                "audio",
+                "first-person",
                 "flipbook",
                 "particles",
                 "physics",
                 "procgen",
+                "rig",
                 "terrain"
             ]
         );
@@ -595,10 +612,12 @@ mod tests {
             left_out_lines(&packages, &found, Some(&list(&[("music", any())]))),
             [
                 "animation",
+                "first-person",
                 "flipbook",
                 "particles",
                 "physics",
                 "procgen",
+                "rig",
                 "terrain"
             ]
         );
