@@ -1,0 +1,184 @@
+# Relief's keys. The tour reads the station and toggle actions; the
+# character controller reads its six fixed names (ADR 0134).
+
+version = 1
+game_id = "flint_demos_relief"
+
+[actions.move_forward]
+kind = "button"
+[[actions.move_forward.bindings]]
+type = "key"
+code = "KeyW"
+[[actions.move_forward.bindings]]
+type = "key"
+code = "ArrowUp"
+
+[actions.move_backward]
+kind = "button"
+[[actions.move_backward.bindings]]
+type = "key"
+code = "KeyS"
+[[actions.move_backward.bindings]]
+type = "key"
+code = "ArrowDown"
+
+[actions.move_left]
+kind = "button"
+[[actions.move_left.bindings]]
+type = "key"
+code = "KeyA"
+
+[actions.move_right]
+kind = "button"
+[[actions.move_right.bindings]]
+type = "key"
+code = "KeyD"
+
+[actions.sprint]
+kind = "button"
+[[actions.sprint.bindings]]
+type = "key"
+code = "ShiftLeft"
+
+[actions.jump]
+kind = "button"
+[[actions.jump.bindings]]
+type = "key"
+code = "Space"
+
+[actions.next_station]
+kind = "button"
+[[actions.next_station.bindings]]
+type = "key"
+code = "ArrowRight"
+[[actions.next_station.bindings]]
+type = "key"
+code = "KeyE"
+
+[actions.prev_station]
+kind = "button"
+[[actions.prev_station.bindings]]
+type = "key"
+code = "ArrowLeft"
+[[actions.prev_station.bindings]]
+type = "key"
+code = "KeyQ"
+
+[actions.pause]
+kind = "button"
+[[actions.pause.bindings]]
+type = "key"
+code = "KeyP"
+
+[actions.walk]
+kind = "button"
+[[actions.walk.bindings]]
+type = "key"
+code = "Tab"
+
+[actions.captions]
+kind = "button"
+[[actions.captions.bindings]]
+type = "key"
+code = "KeyH"
+
+[actions.look]
+kind = "button"
+[[actions.look.bindings]]
+type = "key"
+code = "KeyL"
+
+[actions.sun]
+kind = "button"
+[[actions.sun.bindings]]
+type = "key"
+code = "KeyT"
+
+[actions.boulders]
+kind = "button"
+[[actions.boulders.bindings]]
+type = "key"
+code = "KeyB"
+
+[actions.recipe]
+kind = "button"
+[[actions.recipe.bindings]]
+type = "key"
+code = "KeyR"
+
+[actions.back]
+kind = "button"
+[[actions.back.bindings]]
+type = "key"
+code = "Escape"
+[[actions.back.bindings]]
+type = "key"
+code = "Backspace"
+
+[actions.station_1]
+kind = "button"
+[[actions.station_1.bindings]]
+type = "key"
+code = "Digit1"
+
+[actions.station_2]
+kind = "button"
+[[actions.station_2.bindings]]
+type = "key"
+code = "Digit2"
+
+[actions.station_3]
+kind = "button"
+[[actions.station_3.bindings]]
+type = "key"
+code = "Digit3"
+
+[actions.station_4]
+kind = "button"
+[[actions.station_4.bindings]]
+type = "key"
+code = "Digit4"
+
+[actions.station_5]
+kind = "button"
+[[actions.station_5.bindings]]
+type = "key"
+code = "Digit5"
+
+[actions.station_6]
+kind = "button"
+[[actions.station_6.bindings]]
+type = "key"
+code = "Digit6"
+
+[actions.station_7]
+kind = "button"
+[[actions.station_7.bindings]]
+type = "key"
+code = "Digit7"
+
+[actions.station_8]
+kind = "button"
+[[actions.station_8.bindings]]
+type = "key"
+code = "Digit8"
+
+[actions.station_9]
+kind = "button"
+[[actions.station_9.bindings]]
+type = "key"
+code = "Digit9"
+
+[actions.look_x]
+kind = "axis1d"
+[[actions.look_x.bindings]]
+type = "mouse_delta"
+axis = "x"
+scale = 2.0
+
+[actions.look_y]
+kind = "axis1d"
+[[actions.look_y.bindings]]
+type = "mouse_delta"
+axis = "y"
+scale = 2.0

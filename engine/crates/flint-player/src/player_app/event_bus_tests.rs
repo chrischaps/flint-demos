@@ -91,6 +91,7 @@ fn started_in(path: &str, test: &str) -> PlayerApp {
             dirs: Vec::new(),
             source: SchemaSource::Flags,
             dropped: Vec::new(),
+            packages: None,
         },
     );
     app.core.clock.frame_step = Some(1.0 / 30.0);
@@ -130,7 +131,9 @@ fn physics_clear_leaves_a_scripts_event_on_the_bus() {
         app.tick();
         app.fire_event("kept".into(), toml::Value::Integer(7));
         // What a transition does to physics; it used to drop the event
-        app.core.physics.clear();
+        flint_physics::of_mut(&mut app.core.resources)
+            .unwrap()
+            .clear();
         app.tick();
         assert_eq!(stored(&app, "kept"), Some(7));
     });

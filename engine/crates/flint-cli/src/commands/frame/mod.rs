@@ -82,8 +82,8 @@ pub struct ShowArgs {
     /// letters: `tree_*`)
     #[arg(long, value_name = "NAME")]
     pub entity: Option<String>,
-    /// The draws' order: as the frame drew them (by pass), or most
-    /// triangles first
+    /// The draws' order: as the frame drew them (by pass), most triangles
+    /// first, or most GPU time first (a replay's `--draw-times`)
     #[arg(long, value_enum)]
     pub sort: Option<DrawSort>,
     /// With the draws, the ones a cull set aside, and why
@@ -108,6 +108,9 @@ pub enum DrawSort {
     Pass,
     /// Most triangles first
     Tris,
+    /// Most GPU time first, untimed draws last (#1203: `flint frame replay
+    /// --draw-times` times them)
+    Gpu,
 }
 
 #[derive(Args)]
@@ -266,33 +269,34 @@ pub(crate) fn bytes_delta(d: i64) -> String {
 }
 
 /// Now, as RFC 3339 UTC to the second (`2026-11-16T22:30:00Z`).
-pub(crate) fn utc_now() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    rfc3339(secs)
+/// The engine's commit as the views say it (#1290): ` at <10 chars>`, with
+/// ` (in engine/)` when the commit is a game's carrying the engine as a
+/// subtree and ` (uncommitted changes)` when the build's tree had them, or
+/// ` at an unknown commit` when the writer didn't know which.
+pub(crate) fn commit_words(
+    commit: Option<&str>,
+    subdir: Option<&str>,
+    dirty: Option<bool>,
+) -> String {
+    let Some(c) = commit.filter(|c| !c.is_empty()) else {
+        return " at an unknown commit".into();
+    };
+    let short: String = c.chars().take(10).collect();
+    let mut s = format!(" at {short}");
+    if let Some(dir) = subdir.filter(|d| !d.is_empty()) {
+        s.push_str(&format!(" (in {dir})"));
+    }
+    if dirty == Some(true) {
+        s.push_str(" (uncommitted changes)");
+    }
+    s
 }
 
-fn rfc3339(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    // Howard Hinnant's civil_from_days
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    )
-}
+#[cfg(test)]
+use flint_package::cli::rfc3339;
+/// Now, UTC, as RFC 3339 to the second: the Package API's clock (#1557),
+/// which procgen's `gen --register` writes its provenance with too.
+pub(crate) use flint_package::cli::utc_now;
 
 #[cfg(test)]
 mod tests {

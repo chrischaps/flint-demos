@@ -1,0 +1,20 @@
+# Relief walk check: go to the grass station and press Tab there. The player
+# sprints forward and back across the slope, and the ground holds them up
+# the whole way.
+#   flint playtest demos/relief/relief.scene.toml --input-script demos/relief/tests/walk.input.txt --test-script demos/relief/tests/walk.rhai --exit-after 16.5
+0.5  tap    Digit4
+5.0  tap    Tab
+# Once a script can move a character (Flint#1733), Tab puts the player under
+# the camera, and this holds:
+#   5.2  expect player transform.position.z > -60
+5.5  down   KeyW
+5.5  down   ShiftLeft
+10.5 up     KeyW
+10.6 down   KeyS
+15.6 up     KeyS
+15.6 up     ShiftLeft
+16.0 expect log moved > 10
+16.0 expect log height_range > 2                 # up and down the slope
+16.0 expect log min_gap > 0.5                    # never inside the hill
+16.4 expect log gap < 1.5                        # standing on the ground at the end
+16.4 expect player transform.position.y > 0

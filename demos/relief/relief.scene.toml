@@ -1,0 +1,86 @@
+[scene]
+name = "Relief"
+version = "1.0"
+description = "An island grown from one terrain recipe, to walk round and be shown round: heightmap chunks, four splat layers, grass, a heightfield underfoot and terrain_height for scripts"
+input_config = "relief.input.toml"
+
+[camera]
+position = [-150.0, 70.0, 210.0]
+target = [0.0, 10.0, 0.0]
+fov = 50.0
+
+[environment]
+ambient_sky = [0.42, 0.48, 0.58]
+ambient_ground = [0.16, 0.14, 0.11]
+
+[entities.sky.sky]
+zenith_color = [0.20, 0.36, 0.66, 1.0]
+horizon_color = [0.74, 0.70, 0.64, 1.0]
+haze_color = [0.96, 0.78, 0.58, 0.3]
+cloud_coverage = 0.35
+
+[entities.sun.light]
+type = "directional"
+direction = [0.55, 0.45, 0.35]
+color = [1.0, 0.90, 0.74]
+intensity = 2.6
+
+[post_process]
+exposure = 1.05
+bloom_enabled = true
+bloom_threshold = 1.6
+bloom_intensity = 0.06
+ssao_enabled = true
+fog_enabled = true
+fog_color = [0.72, 0.74, 0.76]
+fog_density = 0.0006
+fog_start = 180.0
+fog_end = 1400.0
+
+[entities.sea.ocean]
+amplitude = 0.35
+wavelength_min = 1.0
+wavelength_max = 18.0
+choppiness = 0.5
+wind_speed = 5.0
+fetch_km = 8.0
+deep_color = [0.02, 0.10, 0.20, 1.0]
+shallow_color = [0.06, 0.30, 0.38, 1.0]
+turbidity = 0.35
+sky_reflection_strength = 0.45
+shore_foam_width = 0.5
+shore_foam_reach = 1.5
+shore_foam_strength = 0.8
+
+# The island: everything about it, its size, its textures and its grass, is
+# in its recipe, which the engine bakes when the scene loads. Its corner is
+# at (-256, -51, -256), so the sea stands at 0.51 of the recipe's 100 m.
+[entities.island]
+archetype = "terrain"
+[entities.island.transform]
+position = [-256.0, -51.0, -256.0]
+[entities.island.terrain]
+spec = "land/relief.terrain.toml"
+
+# The tour: scripts/relief.rhai flies the camera between the stations in
+# tour.toml, and hands it to the player when you walk (Tab).
+[entities.director]
+[entities.director.script]
+source = "relief.rhai"
+
+# You, when you walk: first person, on the terrain's heightfield.
+[entities.player]
+archetype = "player"
+[entities.player.transform]
+position = [18.0, 30.0, -116.0]
+[entities.player.collider]
+shape = "capsule"
+size = [0.6, 1.8, 0.6]
+[entities.player.rigidbody]
+body_type = "kinematic"
+mass = 80.0
+gravity_scale = 0.0
+[entities.player.character_controller]
+move_speed = 6.0
+jump_force = 6.0
+height = 1.8

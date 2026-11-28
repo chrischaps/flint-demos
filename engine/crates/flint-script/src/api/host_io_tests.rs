@@ -1,7 +1,8 @@
 //! The modules that read from the host or ask it for something: input
-//! (keys, the wheel, touch and the safe area), audio commands, animation,
-//! the camera's requests, and persistence, states and physics with
-//! nothing lent.
+//! (keys, the wheel, touch and the safe area), animation,
+//! the camera's requests, and persistence and states with nothing lent.
+//! Physics' modules are the physics package's, and so are their tests
+//! (`flint_physics::player`, #1617).
 
 use crate::context::{InputSnapshot, ScriptCommand};
 use crate::engine::test_support::*;
@@ -156,37 +157,6 @@ fn test_input_api() {
     assert!(jumped);
 }
 
-#[test]
-fn test_play_sound_command() {
-    let mut engine = ScriptEngine::new();
-    let mut world = FlintWorld::new();
-    let id = world.spawn("snd_test").unwrap();
-
-    let ast = engine
-        .compile(
-            r#"
-        fn on_init() {
-            play_sound("bang.ogg");
-        }
-    "#,
-        )
-        .unwrap();
-
-    engine.add_script(id, ast, "test.rhai".into());
-    engine.call_inits(&mut world);
-
-    let commands = engine.drain_commands();
-    assert_eq!(commands.len(), 1);
-    match &commands[0] {
-        ScriptCommand::PlaySound { name, play, .. } => {
-            assert_eq!(name, "bang.ogg");
-            assert!((play.volume - 1.0).abs() < 1e-10);
-            assert!((play.pitch - 1.0).abs() < 1e-10);
-        }
-        _ => panic!("Expected PlaySound command"),
-    }
-}
-
 /// `rumble()` asks the host for a buzz, with no music session anywhere
 /// (#748): ints or floats, every pad or one, and a zero that stops.
 #[test]
@@ -221,122 +191,6 @@ fn rumble_queues_a_command_for_the_host() {
         })
         .collect();
     assert_eq!(rumbles, [(-1, 0.6, 0.25), (0, 1.0, 2.0), (-1, 0.0, 0.0)]);
-}
-
-#[test]
-fn test_play_sound_pitch_and_falloff() {
-    let mut engine = ScriptEngine::new();
-    let mut world = FlintWorld::new();
-    let id = world.spawn("snd_opts").unwrap();
-
-    let ast = engine
-        .compile(
-            r#"
-        fn on_init() {
-            play_sound("click", 0.5, 1.2);
-            play_sound_at("bell", 1.0, 2.0, 3.0, #{ volume: 0.8, max_distance: 400, rolloff: 0.7 });
-            play_sound_at("tap", 0.0, 0.0, 0.0, #{});
-        }
-    "#,
-        )
-        .unwrap();
-
-    engine.add_script(id, ast, "test.rhai".into());
-    engine.call_inits(&mut world);
-
-    let commands = engine.drain_commands();
-    assert_eq!(commands.len(), 3);
-    match &commands[0] {
-        ScriptCommand::PlaySound { play, .. } => {
-            assert!((play.volume - 0.5).abs() < 1e-10);
-            assert!((play.pitch - 1.2).abs() < 1e-6);
-        }
-        other => panic!("Expected PlaySound, got {other:?}"),
-    }
-    match &commands[1] {
-        ScriptCommand::PlaySoundAt {
-            name,
-            position,
-            play,
-            distances,
-            rolloff,
-            ..
-        } => {
-            assert_eq!(name, "bell");
-            assert_eq!(*position, (1.0, 2.0, 3.0));
-            assert!((play.volume - 0.8).abs() < 1e-6);
-            assert!((play.pitch - 1.0).abs() < 1e-10);
-            assert_eq!(*distances, Some((1.0, 400.0)));
-            assert_eq!(*rolloff, Some(0.7));
-        }
-        other => panic!("Expected PlaySoundAt, got {other:?}"),
-    }
-    match &commands[2] {
-        ScriptCommand::PlaySoundAt {
-            play,
-            distances,
-            rolloff,
-            ..
-        } => {
-            assert!((play.volume - 1.0).abs() < 1e-10);
-            assert_eq!(*distances, None);
-            assert_eq!(*rolloff, None);
-        }
-        other => panic!("Expected PlaySoundAt, got {other:?}"),
-    }
-}
-
-#[test]
-fn test_animation_api_play_clip() {
-    let mut engine = ScriptEngine::new();
-    let mut world = FlintWorld::new();
-    let id = world.spawn("anim_test").unwrap();
-
-    // Set up an animator component
-    world
-        .set_component(
-            id,
-            "animator",
-            toml::Value::Table({
-                let mut m = toml::map::Map::new();
-                m.insert("clip".into(), toml::Value::String("idle".into()));
-                m.insert("playing".into(), toml::Value::Boolean(false));
-                m
-            }),
-        )
-        .unwrap();
-
-    let ast = engine
-        .compile(
-            r#"
-        fn on_init() {
-            let me = self_entity();
-            play_clip(me, "run");
-        }
-    "#,
-        )
-        .unwrap();
-
-    engine.add_script(id, ast, "test.rhai".into());
-    engine.call_inits(&mut world);
-
-    let clip = world
-        .get_components(id)
-        .unwrap()
-        .get_field("animator", "clip")
-        .unwrap()
-        .as_str()
-        .unwrap()
-        .to_string();
-    let playing = world
-        .get_components(id)
-        .unwrap()
-        .get_field("animator", "playing")
-        .unwrap()
-        .as_bool()
-        .unwrap();
-    assert_eq!(clip, "run");
-    assert!(playing);
 }
 
 #[test]
@@ -421,91 +275,4 @@ fn test_state_api_without_state_machine() {
         .unwrap()
         .to_string();
     assert_eq!(state, "playing", "fallback state should be 'playing'");
-}
-
-#[test]
-fn test_physics_api_without_physics() {
-    // raycast with null physics should return unit, not crash
-    let mut engine = ScriptEngine::new();
-    let mut world = FlintWorld::new();
-    let id = world.spawn("physics_test").unwrap();
-
-    let ast = engine
-        .compile(
-            r#"
-        fn on_init() {
-            // physics pointer is null — should return () without crashing
-            let hit = raycast(0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 100.0);
-            if type_of(hit) != "()" { throw "a hit with no physics"; }
-            set_field(self_entity(), "probe", "age", 1.0);
-        }
-    "#,
-        )
-        .unwrap();
-
-    probe_component(&mut world, id);
-    engine.add_script(id, ast, "test.rhai".into());
-    // Should not panic, and the call is found and answers ()
-    engine.call_inits(&mut world);
-    assert_eq!(probe_float(&world, id, "age"), 1.0, "on_init ran through");
-}
-
-/// A wall behind a pane of glass, each on its own layer (#729): a script's
-/// `raycast` meets the glass, or with a mask the wall, and an unknown
-/// layer is a script error naming the nearest.
-#[test]
-fn a_script_raycast_takes_a_layer_mask() {
-    let engine = ScriptEngine::new();
-    let mut world = FlintWorld::new();
-    let mut physics = flint_physics::PhysicsSystem::new();
-    physics.set_layers(flint_physics::CollisionLayers::new(&["glass", "wall"]).unwrap());
-    for (name, x, w, layer) in [("glass", 5.0, 0.1, "glass"), ("wall", 10.0, 1.0, "wall")] {
-        let id = world.spawn(name).unwrap();
-        let text = format!(
-            "[transform]\nposition = [{x}, 0, 0]\n[rigidbody]\nbody_type = \"static\"\n\
-             [collider]\nshape = \"box\"\nsize = [{w}, 4, 4]\nlayer = \"{layer}\"\n"
-        );
-        for (component, data) in text.parse::<toml::Table>().unwrap() {
-            world.set_component(id, &component, data).unwrap();
-        }
-    }
-    physics.initialize(&mut world).unwrap();
-    physics
-        .fixed_update(&mut world, 1.0 / 60.0, &mut flint_runtime::EventBus::new())
-        .unwrap();
-    let mut sm = flint_runtime::GameStateMachine::new();
-    let mut store = flint_runtime::PersistentStore::new();
-    let _world = crate::context::WorldScope::new(&engine.ctx, &mut world);
-    let _state = crate::context::StateScope::new(&engine.ctx, &mut sm, &mut store, &physics);
-    let names: rhai::Array = engine
-        .rhai_engine()
-        .eval(
-            r#"
-            let plain = raycast(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 50.0);
-            let walls = raycast(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 50.0, "wall");
-            let both = raycast(0, 0, 0, 1, 0, 0, 50, ["wall", "glass"]);
-            let none = raycast(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 50.0, []);
-            [entity_name(plain.entity), entity_name(walls.entity), entity_name(both.entity),
-             type_of(none), collision_layers()]
-        "#,
-        )
-        .unwrap();
-    let text: Vec<String> = names.iter().map(|v| v.to_string()).collect();
-    assert_eq!(
-        text,
-        [
-            "glass",
-            "wall",
-            "glass",
-            "()",
-            "[\"default\", \"glass\", \"wall\"]"
-        ]
-    );
-    let err = engine
-        .rhai_engine()
-        .eval::<rhai::Dynamic>(r#"raycast(0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 50.0, "wal")"#)
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("`wal` is not a collision layer"), "{err}");
-    assert!(err.contains("did you mean `wall`?"), "{err}");
 }

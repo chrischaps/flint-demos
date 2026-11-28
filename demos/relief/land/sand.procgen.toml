@@ -1,0 +1,66 @@
+# Relief's sand layer. Shore sand: wet and dark near the water, bleached and shell-flecked above it.
+#
+#   flint gen demos/relief/land/sand.procgen.toml -o demos/relief/land/sand.png
+
+generator = "texture_v1"
+
+[meta]
+name = "relief_sand"
+version = "1.0.0"
+tags = ["texture", "terrain", "sand", "relief"]
+
+[seed]
+mode = "fixed"
+value = 73
+
+[params]
+pattern = "pipeline"
+width = 1024
+height = 1024
+output_maps = ["albedo"]
+
+[[params.ops]]
+type = "noise_layer"
+output = "base"
+noise_type = "perlin"
+frequency = 40.0
+octaves = 4
+
+[[params.ops]]
+type = "noise_layer"
+output = "fine"
+noise_type = "simplex"
+frequency = 160.0
+octaves = 2
+
+[[params.ops]]
+type = "blend"
+source = "fine"
+target = "base"
+mode = "overlay"
+strength = 0.25
+
+[[params.ops]]
+type = "color_ramp"
+input = "base"
+interpolation = "ease"
+
+[[params.ops.stops]]
+position = 0.2
+color = "#8E7A58"                 # wet sand
+
+[[params.ops.stops]]
+position = 0.45
+color = "#B49D72"                 # sand
+
+[[params.ops.stops]]
+position = 0.65
+color = "#CDB78A"                 # dry sand
+
+[[params.ops.stops]]
+position = 0.85
+color = "#E0CFA4"                 # bleached
+
+[[params.ops.stops]]
+position = 0.97
+color = "#EFE4C6"                 # shell

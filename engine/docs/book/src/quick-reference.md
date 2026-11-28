@@ -88,6 +88,7 @@ Where a key's owner isn't in the scene, or the game binds the key, the press is 
 | Alt+drag | Move vertically (Y) |
 | Middle-drag | Orbit |
 | Right-drag | Pan |
+| O, `[` / `]` | Toggle auto-orbit, slower / faster |
 | Tab / Shift+Tab | Cycle control points |
 | I | Insert point |
 | Delete | Remove point |
@@ -327,8 +328,7 @@ position = [0, 0, 0]
 | `draw_world_text(x, y, z, text, size, opts)` | `()` | Text at a world point, hidden behind nearer geometry: a billboard in points, or painted on a plane (`facing`) in world units |
 | `delta_time()` | `f64` | Seconds since last frame |
 | `play_sound(name)` | --- | Play a sound effect |
-| `set_dof(strength)` / `set_dof_focus(dist, range)` | --- | Drive depth of field from a script |
-| `set_desaturation(amount)` | --- | Drain colour toward ash-grey (0–1) |
+| `set_post(key, value)` | --- | Set a `[post_process]` key until set again: `set_post("dof_strength", 0.6)`, `set_post("desaturate", 0.5)`, `set_post("fog_color", [r, g, b])`; `flint render --list-effects` lists the keys |
 | `set_camera_roll(radians)` | --- | Roll the camera about its view axis |
 | `conducted_lean()` / `conducted_coherence()` | `#{x,y}` / `f64` | Read the running music session (neutral until it runs; a charted scene only, #698) |
 | `play_clip(id, clip)` | --- | Play an animation clip |
@@ -340,6 +340,8 @@ position = [0, 0, 0]
 | `raycast(ox,oy,oz, dx,dy,dz, dist)` | `Map`/`()` | Cast a ray, get hit info |
 | `raycast_meshes(ox,oy,oz, dx,dy,dz, dist)` / `screen_to_mesh(x, y)` | `Map`/`()` | The same against the meshes drawn as ray targets, no physics needed: a wall in the camera's way, the roof under the cursor ([ADR 0105](https://github.com/chrischaps/Flint/blob/main/docs/adr/0105-rays-against-drawn-meshes.md)) |
 | `move_character(id, dx, dy, dz)` | `#{x,y,z,grounded}` | Collision-corrected movement |
+| `find_path(fx,fy,fz, tx,ty,tz[, opts])` | `[#{x,y,z}, ...]`/`[]` | The way over the floors the static colliders make, round walls, up ramps; opts: `radius`, `height`, `step`, `max_slope`, `cell`, `max_nodes` ([Navigation](concepts/physics-and-runtime.md#navigation)) |
+| `move_along_path(id, path, speed)` | `#{x,y,z,dir_x,dir_z,next,remaining,arrived}` | Walk an entity along a path this frame, keeping its height above it |
 | `spawn_entity(name)` | `i64` | Create a new entity |
 | `load_scene(path)` | --- | Transition to a new scene |
 | `quit_game()` | --- | End the run as closing the window does (exit code 0; on the web, back to the page's doorway) |
@@ -358,7 +360,7 @@ position = [0, 0, 0]
 | `ui_set_style_array(id, prop, [..])` | --- | Override `color` / `bg_color` / `stroke_color` / `padding` / `uv` / `shadow` |
 | `ui_token(name)` | value or `()` | Read a style token (`"accent"`, `"$accent"`, `"color.accent"`) as float / float array / string |
 | `ui_hit(id, x, y)` | `bool` | Point-in-rect against the element's resolved layout (logical points) |
-| `draw_text(x, y, text, size, #{font, color, align, stroke, spacing, layer, shadow, glow})` | --- | HUD text in a project font (`fonts/*.ttf`, family = file stem) |
+| `draw_text(x, y, text, size, #{font, color, align, stroke, spacing, layer, shadow, glow})` | --- | HUD text in a project font (`fonts/*.ttf`, family = file stem), or `font: "monospace"` for egui's fixed-pitch face |
 | `measure_text(text, size, #{font, spacing})` | `#{width,height}` | Real laid-out text size (also `measure_text(text, size)`) |
 | `draw_ring(cx, cy, r_in, r_out, start_deg, end_deg, r, g, b, a, layer)` | --- | Annular sector; degrees from 12 o'clock, clockwise (`draw_arc(cx, cy, radius, a0, a1, r, g, b, a, thickness, layer)` for a stroke) |
 | `draw_polygon(points, r, g, b, a, layer)` | --- | Convex fill from `[[x,y],...]` or flat `[x0,y0,...]`; `draw_polygon_outline(points, r, g, b, a, thickness, closed, layer)` |

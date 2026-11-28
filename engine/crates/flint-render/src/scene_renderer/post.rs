@@ -163,7 +163,7 @@ impl SceneRenderer {
     }
 
     /// This frame's drawing for the shading boil (#214), from the wooze field.
-    pub(crate) fn set_boil(&mut self, boil: flint_wooze::BoilFrame) {
+    pub(crate) fn set_boil(&mut self, boil: flint_core::field_frame::BoilFrame) {
         self.postprocess_config.boil = boil;
         self.authored_postprocess.boil = boil;
     }
@@ -218,6 +218,8 @@ impl SceneRenderer {
     /// - `post_process`, `bloom`, `ssao`, `ssao_samples`, `fog`,
     ///   `volumetric` cap the post config: off turns the effect off, on
     ///   leaves it as set.
+    /// - `lod_scale`, `draw_distance_scale`: the distance levers, as
+    ///   [`set_lod_settings`](Self::set_lod_settings) sets them (#1149).
     pub fn set_quality(
         &mut self,
         device: &wgpu::Device,
@@ -266,6 +268,68 @@ impl SceneRenderer {
         samples
     }
 
+    /// Start building, on worker threads, the pipelines of every stylize
+    /// pass `config` switches on that isn't built yet (#1121): a look the
+    /// game will show later, not the one it draws now. The frame goes on
+    /// drawing meanwhile, and the first frame after a style is ready to
+    /// draw with it costs nothing to switch on: ASCII's 15 pipelines took
+    /// 1.3 s (Vulkan) to 1.7 s (DX12) on the frame that first drew it. A
+    /// frame that needs a style still building waits for it, which is never
+    /// longer than building it would have been. Returns the styles started
+    /// (none when post-processing is off, or all are built or building).
+    /// On the web it builds now, there being no threads: call it where a
+    /// hitch is hidden (a loading screen, a fade to black).
+    pub fn prepare_styles(
+        &mut self,
+        device: &wgpu::Device,
+        config: &PostProcessConfig,
+    ) -> Vec<&'static str> {
+        self.prepare_styles_with(device, config, &[])
+    }
+
+    /// [`prepare_styles`](Self::prepare_styles), with every stage draw
+    /// built for the styles named in `every_draw` (#1159): the blend, the
+    /// reveal and the tear, whatever their tables in `config` say now. A
+    /// frame otherwise builds each the first time a style's `reveal` lies
+    /// between 0 and 1 (Plaintext's tear: 92 ms), its `blend` drops under 1
+    /// or it follows the tear. A scene's `[post_process] preload_styles`.
+    pub fn prepare_styles_with(
+        &mut self,
+        device: &wgpu::Device,
+        config: &PostProcessConfig,
+        every_draw: &[&str],
+    ) -> Vec<&'static str> {
+        flint_core::scope!("prepare_styles");
+        let Some(pp) = &mut self.postprocess_pipeline else {
+            return Vec::new();
+        };
+        let surface_format = pp.surface_format;
+        pp.styles.prepare_with(
+            device,
+            surface_format,
+            config,
+            &self.style_mask.ids,
+            &self.styles,
+            every_draw,
+        )
+    }
+
+    /// The styles [`prepare_styles`](Self::prepare_styles) has building
+    /// that no frame has taken in yet, by name.
+    pub fn styles_preparing(&self) -> Vec<&'static str> {
+        self.postprocess_pipeline
+            .as_ref()
+            .map(|pp| pp.styles.preparing())
+            .unwrap_or_default()
+    }
+
+    /// Whether style `name`'s passes are built (prepared or drawn).
+    pub fn style_built(&self, name: &str) -> bool {
+        self.postprocess_pipeline
+            .as_ref()
+            .is_some_and(|pp| pp.styles.is_built(name))
+    }
+
     /// Build the pipelines of every stylize pass the config switches on
     /// that isn't built yet (#262). Every frame does this itself; calling
     /// it after setting a config moves the shader compile off the first
@@ -287,6 +351,7 @@ impl SceneRenderer {
             surface_format,
             &self.postprocess_config,
             &self.style_mask.ids,
+            &self.styles,
         ) {
             failures.push(failed);
         }
@@ -297,23 +362,27 @@ impl SceneRenderer {
                 resources.binds.clear();
             }
         }
-        // A user style replaced by an edit (#275) left its old groups under
-        // names nothing asks for again (#427). Asked of whichever view is
-        // swapped in, so each comic panel's cache drops them at its draw
+        // A user style replaced by an edit (#275) left its old install's
+        // groups, which nothing asks for again (#427). Gone is what this
+        // renderer's registry no longer holds, never what another renderer
+        // replaced (#1271). Asked of whichever view is swapped in, so each
+        // comic panel's cache drops them at its draw
         if let Some(resources) = &self.postprocess_resources {
-            resources.binds.evict_retired();
+            resources
+                .binds
+                .evict_gone_installs(|install| self.styles.holds_install(install));
         }
         for failed in failures {
-            if !crate::stylize::is_native(failed.name) {
+            if failed.is_user() {
                 // A user style (ADR 0112) that panicked building is its
                 // author's bug, not a lost device: it stays off and says so
-                crate::stylize::custom::report_build_panic(failed.name);
+                self.styles.report_build_panic(failed.name);
                 self.postprocess_config
                     .styles
                     .set_enabled(failed.name, false);
                 continue;
             }
-            if crate::stylize::is_game_style(failed.name) {
+            if self.styles.is_game_style(failed.name) {
                 // A game's Rust style (#419) whose `create` panicked is the
                 // game's bug too: off, said once, the device kept
                 tracing::error!(

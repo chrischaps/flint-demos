@@ -1,0 +1,142 @@
+# Relief, stratum 6: the land's recipe up to its height layer 6 (hydraulic).
+# Written by tools/strata.py from land/relief.terrain.toml; don't edit.
+
+[meta]
+name = "relief_6_hydraulic"
+version = "2.0.0"
+
+[seed]
+mode = "fixed"
+value = 70           # any seed makes an island now (the falloff, layer 4);
+                     # 70 is the one the tour's cameras were framed on
+
+[geometry]
+width = 512.0
+depth = 512.0
+height_scale = 100.0
+resolution = 513
+chunk_resolution = 64
+
+# The land's look lives here with it, not in the scene.
+# Texture paths are from this file's folder.
+[textures]
+texture_tile = 18.0
+roughness = 0.9
+[textures.layers.layer0]
+path = "../land/grass_color.png"
+[textures.layers.layer1]
+path = "../land/earth_color.png"
+[textures.layers.layer2]
+path = "../land/rock_color.png"
+[textures.layers.layer3]
+path = "../land/sand_color.png"
+
+# 1. The bones: broad perlin hills.
+[[height_layers]]
+op = "noise"
+noise_type = "perlin"
+octaves = 6
+frequency = 1.2
+lacunarity = 2.0
+persistence = 0.5
+amplitude = 1.0
+blend = "add"
+
+# 2. The spine: ridged noise kept only where it rises above the hills.
+[[height_layers]]
+op = "noise"
+noise_type = "ridged"
+octaves = 5
+frequency = 1.9
+lacunarity = 2.1
+persistence = 0.45
+amplitude = 0.65
+blend = "max"
+
+# 3. The region: a slow swell multiplied in, so the mountains gather on one
+#    side and the other side sinks toward the water. `range` holds the swell
+#    to 0.2..1, so it scales the land and never turns it upside down.
+[[height_layers]]
+op = "noise"
+noise_type = "perlin"
+octaves = 2
+frequency = 0.55
+lacunarity = 2.0
+persistence = 0.5
+amplitude = 1.0
+blend = "multiply"
+range = [0.2, 1.0]
+
+# 4. The island: whole within a quarter of the map of a point just south-east
+#    of the middle, gone by the border, so the land never reaches the map's
+#    edge, whatever the seed.
+[[height_layers]]
+op = "falloff"
+shape = "island"
+center = [0.53, 0.53]
+radius = 0.25
+width = 0.22
+curve = 1.4
+
+# 5. The floor: everything low is pulled level, the sea bed.
+[[height_layers]]
+op = "flatten"
+height = 0.16
+falloff = 0.08
+mode = "below"
+
+# 6. Weather: rain carves the gullies (one droplet for every texel of the
+#    map), then the scree settles.
+[[height_layers]]
+op = "erosion"
+kind = "hydraulic"
+rainfall = 1.0
+radius = 3.0
+strength = 0.35
+
+[[splat_rules]]
+layer = 0
+height_min = 0.51
+height_max = 0.84
+slope_max = 1.6
+noise_amount = 0.35
+noise_scale = 7.0
+
+# Earth (G): the gully walls and the middle slopes, too steep for grass.
+[[splat_rules]]
+layer = 1
+height_min = 0.58
+height_max = 0.95
+slope_min = 0.7
+slope_max = 3.0
+noise_amount = 0.4
+noise_scale = 5.0
+
+# Rock (B): every cliff steeper than about 60 degrees, at any height...
+[[splat_rules]]
+layer = 2
+height_min = 0.53
+slope_min = 1.8
+noise_amount = 0.3
+noise_scale = 9.0
+
+# ...and the summit.
+[[splat_rules]]
+layer = 2
+height_min = 0.86
+noise_amount = 0.3
+noise_scale = 9.0
+
+# Sand (A): the shore, either side of the waterline.
+[[splat_rules]]
+layer = 3
+height_min = 0.44
+height_max = 0.545
+slope_max = 0.9
+noise_amount = 0.3
+noise_scale = 3.0
+
+# Everything no rule covers, which is the sea bed, is sand, so no grass grows
+# under the water.
+[splat]
+fallback = 3

@@ -54,6 +54,8 @@ pub struct ScriptEngine {
     /// host last took them: kept only while [`set_timing`](Self::set_timing)
     /// is on (the perf readout, Flint#120; every callback since #703).
     times: Option<output::Times>,
+    /// What a profiled callback's functions took (#1100), kept for its room
+    fn_took: Vec<crate::fn_times::Took>,
     /// Scripts' `random()` sequence, seeded once from the clock (#580)
     pub(crate) random: crate::random::ScriptRandom,
     /// What the declared API registered (ADR 0116); empty on the web
@@ -68,6 +70,8 @@ impl ScriptEngine {
         let mut engine = compiler();
         // print and debug to the log, never stdout (#703)
         output::route_speech(&mut engine, &ctx);
+        // What a profiled script's function wrappers open (#1100)
+        crate::fn_times::register(&mut engine);
 
         // Register all API functions
         let mut registry = api::ApiRegistry::default();
@@ -83,6 +87,7 @@ impl ScriptEngine {
             scripts: HashMap::new(),
             module_base: None,
             times: None,
+            fn_took: Vec::new(),
             random,
             registry,
             errors: crate::errors::ScriptErrors::new(),
@@ -93,6 +98,24 @@ impl ScriptEngine {
     /// registry as Flint's own, so `api_listing` lists them.
     pub fn script_api(&mut self) -> api::ScriptApi<'_> {
         api::ScriptApi::new(&mut self.engine, self.ctx.clone(), &mut self.registry)
+    }
+
+    /// Declare a package's module on this engine and enable it, as a host
+    /// whose subsystem owns it does (#698): what a package's own tests run
+    /// its functions with, with no player around them.
+    pub fn declare_enabled_module(&mut self, module: &dyn crate::ScriptModule) {
+        let gate = crate::module::Gate {
+            module: module.name(),
+            enabled_when: module.enabled_when(),
+        };
+        {
+            let mut api = self.script_api();
+            let mut m = api.gated_module(gate);
+            module.declare(&mut m);
+        }
+        crate::lock_or_recover(&self.ctx)
+            .enabled_modules
+            .push(gate.module);
     }
 
     /// Every function declared through the builder (empty on the web).
@@ -230,6 +253,11 @@ impl ScriptEngine {
         &self.errors
     }
 
+    /// The run's script errors, to quiet in a test.
+    pub fn errors_mut(&mut self) -> &mut crate::errors::ScriptErrors {
+        &mut self.errors
+    }
+
     /// Count an error found outside a callback: a load or compile error.
     pub fn record_error(&mut self, failure: crate::errors::Failure) {
         self.errors.record(failure);
@@ -358,6 +386,15 @@ impl ScriptEngine {
             .unwrap_or_default()
     }
 
+    /// What each callback's functions took since the last take (#1100):
+    /// see [`crate::ScriptSystem::take_function_times`].
+    pub fn take_function_times(&mut self) -> Vec<output::FnTime> {
+        self.times
+            .as_mut()
+            .map(output::Times::take_functions)
+            .unwrap_or_default()
+    }
+
     /// Whether [`set_timing`](Self::set_timing) is on.
     pub fn timing(&self) -> bool {
         self.times.is_some()
@@ -400,6 +437,13 @@ impl ScriptEngine {
         std::mem::take(&mut c.world_lines)
     }
 
+    /// Take the screen field scripts filled this frame (#859); the next
+    /// frame starts with none.
+    pub fn drain_style_field(&self) -> flint_core::style_field::StyleField {
+        let mut c = crate::lock_or_recover(&self.ctx);
+        std::mem::take(&mut c.style_field)
+    }
+
     /// Drain the depth-tested world text scripts queued this frame
     pub fn drain_world_texts(&self) -> Vec<flint_core::world_text::WorldText> {
         let mut c = crate::lock_or_recover(&self.ctx);
@@ -425,8 +469,10 @@ impl ScriptEngine {
         let mut c = crate::lock_or_recover(&self.ctx);
         c.commands.clear();
         c.draw_commands.clear();
+        c.style_field.clear();
         c.clip_stack.clear();
         c.ui_system.clear();
+        c.camera_rig.clear();
     }
 }
 
@@ -440,6 +486,8 @@ impl Default for ScriptEngine {
 mod callback_tests;
 #[cfg(test)]
 mod error_tests;
+#[cfg(test)]
+mod fn_time_tests;
 #[cfg(test)]
 mod hot_reload_tests;
 #[cfg(test)]

@@ -4,8 +4,9 @@
 //! A [`HeadlessGame`] is a [`GameCore`] and a capture's part in its frame.
 //! A step is [`game_core::step`], the player's own frame order, run with a
 //! capture as its host ([`CaptureFrame`]): the same stages and subsystems
-//! (living props and the wooze field, an expression timeline), the same
-//! scripts, and their commands through the same dispatcher. What differs is
+//! (every scene subsystem the player's files build, from the same generated
+//! list, and an expression timeline), the same scripts, and their commands
+//! through the same dispatcher. What differs is
 //! the host's: the clock is the caller's fixed step, there is no window, no
 //! sound and no physics, and animation (`--anim-time`) and particles step on
 //! fixed steps of their own.
@@ -21,30 +22,24 @@
 //! or on that list. Of those, sound and the window's pointer and touch have
 //! nothing to show and are dropped quietly; the rest is named once in
 //! [`HeadlessGame::notes`], so a review of the capture knows what it isn't
-//! showing.
+//! showing. So is a scene subsystem that is the window's alone
+//! ([`Subsystem::presentation_only`](super::subsystem::Subsystem::presentation_only)).
 
 use std::collections::BTreeSet;
 
 use flint_core::project::Project;
 use flint_core::quality::QualitySettings;
 use flint_ecs::FlintWorld;
-use flint_particles::ParticleSystem;
-#[cfg(feature = "living")]
-use flint_procgen::LivingProps;
 use flint_render::{Camera, FrameInputs, PostProcessConfig, SceneRenderer};
 use flint_runtime::{InputState, RuntimeSystem};
 use flint_script::context::ScriptCommand;
 use flint_script::{PostProcessOverrides, ScriptHost};
-#[cfg(feature = "living")]
-use flint_wooze::WoozeField;
 
 use super::expression_feed::{ExpressionFeed, ExpressionSubsystem, ExpressionTimeline};
 use super::game_core::{self, FrameHost, GameCore, Lent};
-use super::headless_animation::HeadlessAnimation;
-#[cfg(feature = "living")]
-use super::living_subsystem::LivingSubsystem;
 use super::style_commands::SceneStyles;
-use super::subsystem::FrameCtx;
+use super::subsystem::{FrameCtx, SceneCtx};
+use super::SceneSettings;
 
 /// The seed of `random()` in a headless run. One fixed value, so that every
 /// render of a scene draws the same numbers.
@@ -81,10 +76,15 @@ pub const PRESENTATION_ONLY: &[Skipped] = &[
     quiet("stop_sound"),
     quiet("set_sound_volume"),
     quiet("set_bus_volume"),
+    quiet("set_user_bus_volume"),
+    quiet("set_bus_lowpass"),
     quiet("set_audio_lowpass"),
     quiet("set_touch_controls"),
     quiet("set_cursor_captured"),
     quiet("rumble"),
+    // A capture builds what it draws before it draws it: no frame to keep
+    // from stopping
+    quiet("prepare_look"),
     noted(
         "set_time_scale",
         "the capture's clock is its own fixed step",
@@ -110,19 +110,27 @@ pub const PRESENTATION_ONLY: &[Skipped] = &[
     noted("set_velocity_2d", "physics doesn't step in a capture"),
 ];
 
-/// The particle commands, which a capture drawing no particles drops.
-const PARTICLE_COMMANDS: &[&str] = &[
-    "emit_burst",
-    "play_effect",
-    "stop_effect",
-    "set_effect_param",
-];
+/// What a capture asks of its scene's subsystems (#1252), handed to each
+/// file's `for_scene` as [`SceneCtx::capture`]: a builder that builds
+/// otherwise in a capture reads it, and one that doesn't never looks. A
+/// package's own capture inputs (living's wooze field) go in the
+/// [`resources`](HeadlessGame::resources_mut) before, which its render
+/// part puts there (#1558).
+#[derive(Debug, Default)]
+pub struct CaptureStart {
+    /// A capture of a moment, which draws shallow wooze.
+    pub moment: bool,
+    /// Whether the scene's scripts run: the music and the declared fields
+    /// are only the scripts' to read, and are built only for them.
+    pub scripts: bool,
+}
 
 /// What the scripts have asked of the picture so far.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ScriptLook {
+    /// The `[post_process]` keys scripts set (`set_post`, #853), fog
+    /// colour among them.
     pub post: PostProcessOverrides,
-    pub fog_color: Option<[f32; 3]>,
     /// The render mode of the last step: shown only while asked for.
     pub render_mode: Option<(u32, f32)>,
     pub mode_params: Option<[f32; 4]>,
@@ -130,17 +138,21 @@ pub struct ScriptLook {
 
 /// One scene's game, stepped on a clock someone else keeps.
 pub struct HeadlessGame {
-    core: GameCore,
+    /// The subsystems' own files reach it for what a capture reads of them
+    /// (the grove's blends, the wooze field's clock).
+    pub(super) core: GameCore,
+    /// What the scene's file says, as the subsystems' builders read it: its
+    /// tables (the rest is the player's window and stays the default).
+    scene: SceneSettings,
     /// Nobody presses anything in a capture.
     input: InputState,
     screen: (f32, f32),
     /// The scene's post-processing as it loaded, for `reset_post_style`.
     authored: PostProcessConfig,
-    /// Whether the capture draws particles: if not, what the scripts emit
-    /// is dropped with a note.
-    particles_drawn: bool,
-    /// `--anim-time` (#307), stepped where the player's animation is.
-    animation: Option<HeadlessAnimation>,
+    /// `--anim-time` (#307), stepped where the player's animation is: the
+    /// animation package's (`flint_animation::player::HeadlessAnimation`),
+    /// which the command makes (#1620).
+    animation: Option<Box<dyn flint_package::CapturePose>>,
     /// What the scripts asked for and didn't get, once each.
     notes: BTreeSet<String>,
     /// The commands of [`PRESENTATION_ONLY`] the scripts asked for.
@@ -148,8 +160,9 @@ pub struct HeadlessGame {
     /// Post-processing as the scripts last left it. The renderer's config is
     /// sticky in the player, so only the last write of each value matters.
     look: ScriptLook,
-    /// `set_look` / `clear_look` since the stage last asked.
-    look_request: Option<LookRequest>,
+    /// Every `set_look` / `clear_look` since the stage last asked, in the
+    /// order asked: a fade starts from the look an earlier one left (#1157).
+    look_requests: Vec<LookRequest>,
     /// What a debug key would say (#367): nobody presses one in a capture.
     key_note: super::key_note::KeyNote,
     /// What scripts are told the capture draws at (`--pixels-per-point`).
@@ -157,11 +170,18 @@ pub struct HeadlessGame {
     /// The last step's HUD (#731): what `on_draw_ui` drew and the UI
     /// documents, for a capture to paint ([`HeadlessHud`](super::headless_hud::HeadlessHud)).
     hud: Vec<flint_script::context::DrawItem>,
-    #[cfg(feature = "debug-hud")]
-    panels: Vec<Box<dyn flint_debug_ui::DebugPanel>>,
+    /// The last step's screen field (#859), for the capture's frame inputs.
+    style_field: flint_core::style_field::StyleField,
 }
 
 impl HeadlessGame {
+    /// The styles the capture draws with (#742), the registry its scene's
+    /// `[post_process]` was read against: what scripts' style commands
+    /// name. Set it before [`start_scripts`](Self::start_scripts).
+    pub fn set_styles(&mut self, styles: flint_render::stylize::StyleRegistry) {
+        self.core.styles = styles;
+    }
+
     /// The game of `world`, the scene at `scene_path` in `project`, with
     /// nothing started.
     pub fn new(world: FlintWorld, scene_path: &str, project: Project) -> Self {
@@ -169,21 +189,31 @@ impl HeadlessGame {
         core.script.make_deterministic(SCRIPT_SEED);
         Self {
             core,
+            scene: SceneSettings::default(),
             input: InputState::new(),
             screen: (1.0, 1.0),
             authored: PostProcessConfig::default(),
-            particles_drawn: false,
             animation: None,
             notes: BTreeSet::new(),
             skipped: BTreeSet::new(),
             look: ScriptLook::default(),
-            look_request: None,
+            look_requests: Vec::new(),
             key_note: Default::default(),
             pixels_per_point: 1.0,
             hud: Vec::new(),
-            #[cfg(feature = "debug-hud")]
-            panels: Vec::new(),
+            style_field: Default::default(),
         }
+    }
+
+    /// The packages the project's `[packages]` lets in (#1528, #1578), as
+    /// the scene's schema registry was read under them
+    /// (`SchemaRegistry::packages`): a package it leaves out makes no asset
+    /// and builds no subsystem in the capture, as in the player. Set it
+    /// before [`make_assets`](Self::make_assets) and
+    /// [`start_subsystems`](Self::start_subsystems). `None`, the default:
+    /// every package this build has is in.
+    pub fn set_packages(&mut self, packages: Option<flint_core::package::InUse>) {
+        self.core.packages = packages;
     }
 
     /// What the last step's HUD draws: `on_draw_ui`'s draw calls, then the
@@ -235,68 +265,120 @@ impl HeadlessGame {
         )
     }
 
-    /// Resolve the scene's procgen assets as the player does at load, before
-    /// the model loader, every one at once, with every living prop's lineage
-    /// built and ring full. `living` is the scene's `[living]`.
-    #[cfg(feature = "procgen")]
-    pub fn resolve_procgen(
+    /// Make the scene's made assets as the player does at load (#1557),
+    /// before the model loader, every one at once (procgen's specs, and
+    /// with the living package every living prop's lineage built and ring
+    /// full, from the scene's `[living]` in `tables`, the scene file's
+    /// top-level tables as settled). A run with no asset maker makes
+    /// nothing, and every name is a file; so does one whose makers'
+    /// packages [`set_packages`](Self::set_packages) leaves out (#1578).
+    pub fn make_assets(
         &mut self,
-        living: Option<&flint_procgen::LivingDef>,
-        sink: super::procgen_assets::GpuSink<'_>,
+        tables: &toml::Table,
+        renderer: &mut flint_render::SceneRenderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        config: &flint_render::model_loader::ModelLoadConfig,
     ) {
-        let core = &mut self.core;
-        #[cfg(feature = "living")]
-        core.procgen_resolver
-            .set_living_defaults(super::living_props::defaults_of(living));
-        #[cfg(not(feature = "living"))]
-        let _ = living;
-        super::procgen_assets::resolve_scene(
-            &core.scene_path,
-            &mut core.world,
-            &mut core.procgen_resolver,
-            super::procgen_assets::ProcGenMode::Immediate,
-            sink,
+        self.core.make_scene_assets(
+            flint_package::assets::Gpu {
+                renderer,
+                device,
+                queue,
+            },
+            tables,
+            config,
+            flint_package::assets::MakeMode::Immediate,
+            false,
         );
     }
 
-    /// The living props, if the scene grew any.
-    #[cfg(feature = "living")]
-    pub fn living_props(&self) -> Option<&LivingProps> {
-        let props = self.core.procgen_resolver.living_props();
-        (!props.is_empty()).then_some(props)
+    /// The run's resources (ADR 0137 decision 2): what a package's render
+    /// part reads and leaves for its subsystem (living's props, the
+    /// capture's wooze field, #1558).
+    pub fn resources_mut(&mut self) -> &mut flint_package::Resources {
+        &mut self.core.resources
     }
 
-    /// The living props, to lay a preset over.
-    #[cfg(feature = "living")]
-    pub fn living_props_mut(&mut self) -> &mut LivingProps {
-        self.core.procgen_resolver.living_props_mut()
-    }
-
-    /// Start the living subsystem, the player's, if the scene has living
-    /// props or a wooze `field` (its `[wooze]` with any sweep's knobs over
-    /// it): it runs the props' clock and the field's, the boil's beats,
-    /// woozy grass, shallow wooze in a capture of a `moment`, and the
-    /// scripts' tunes. As the player's first frame, the props read the field
-    /// without moving.
-    #[cfg(feature = "living")]
-    pub fn start_living(&mut self, field: Option<WoozeField>, moment: bool) {
-        let core = &mut self.core;
-        if core.procgen_resolver.living_props().is_empty() && field.is_none() {
-            return;
+    /// The capture's subsystems, resources and world, for a package's CLI
+    /// side to find its own subsystem in (#1558).
+    pub fn capture_game(&self) -> flint_package::CaptureGame<'_> {
+        flint_package::CaptureGame {
+            subsystems: self.core.subsystems.as_slice(),
+            resources: &self.core.resources,
+            world: &self.core.world,
         }
-        core.procgen_resolver
-            .step_living_now(0.0, field.as_ref().map(|field| (field, 0.0)));
-        let mut living = LivingSubsystem::for_capture(field, moment);
-        // For on_init's reads of the field (#505), as the player's scene start
-        living.publish_reading(&mut core.script, 0.0);
-        core.subsystems.push(Box::new(living));
+    }
+
+    /// [`capture_game`](Self::capture_game), to change.
+    pub fn capture_game_mut(&mut self) -> flint_package::CaptureGameMut<'_> {
+        flint_package::CaptureGameMut {
+            subsystems: self.core.subsystems.as_mut_slice(),
+            resources: &mut self.core.resources,
+        }
+    }
+
+    /// Build the scene's subsystems as the player does at its entry (#1252):
+    /// every file in `player_app/subsystems/`, from the same generated list,
+    /// each only if the scene uses it, with the modules they own enabled.
+    /// `tables` are the scene file's top-level tables as written
+    /// (`SceneFile::scene_tables`); `start` what the capture asks of them.
+    /// A subsystem that is the window's alone is left out and named once in
+    /// [`notes`](Self::notes). Call it once, before the models load (a grove
+    /// is posed by its first frame) and before
+    /// [`start_scripts`](Self::start_scripts), whose `on_init` may call the
+    /// modules.
+    pub fn start_subsystems(&mut self, tables: toml::Table, start: CaptureStart) {
+        self.scene.tables = tables;
+        let core = &mut self.core;
+        let capture = flint_package::Capture {
+            moment: start.moment,
+            scripts: start.scripts,
+        };
+        let built = super::subsystem::build_for_scene(&mut SceneCtx {
+            world: &mut core.world,
+            scene_path: &core.scene_path,
+            tables: &self.scene.tables,
+            project: &core.project,
+            styles: &core.styles,
+            post: self.scene.post_process.as_ref(),
+            script: &mut core.script,
+            renderer: None,
+            gpu: None,
+            pads: None,
+            capture: Some(&capture),
+            packages: core.packages.as_ref(),
+            model_config: None,
+            // A capture's animation is its own (`CapturePose`, #307)
+            models: None,
+            resources: &mut core.resources,
+            // A capture loads no sounds
+            preload_audio: false,
+            registry: crate::packages::registry(),
+        });
+        let mut left_out = Vec::new();
+        for subsystem in built {
+            match subsystem.presentation_only() {
+                Some(why) => left_out.push(format!(
+                    "{}: a headless capture doesn't run this subsystem ({why})",
+                    subsystem.name()
+                )),
+                None => core.subsystems.push(subsystem),
+            }
+        }
+        // The modules the capture's subsystems own (#698), as the player
+        // enables them before its scripts load
         core.enable_script_modules();
+        for line in left_out {
+            self.note(&line);
+        }
     }
 
     /// Load the scene's scripts, found in its project as the player finds
     /// them, and run their `on_init`, as the player does once its models
-    /// are loaded, with the scene's music on the game clock for their
-    /// `music_beat()`; and feed `timeline` to their `expression()`. With neither
+    /// are loaded, with the subsystems [`start_subsystems`](Self::start_subsystems)
+    /// built (the scene's music on the game clock for their `music_beat()`);
+    /// and feed `timeline` to their `expression()`. With neither
     /// (no `--scripts`), the scene's scripts stay unloaded. `screen` is the
     /// capture's size, for `screen_width()` and the like; `post` the
     /// post-processing it draws with, for `on_init`'s style reads (each
@@ -312,8 +394,18 @@ impl HeadlessGame {
         self.screen = screen;
         self.authored = post.clone();
         let core = &mut self.core;
+        // Who the scene is played as, for `on_interact` and
+        // `find_nearest_interactable` (ADR 0138, #1614): what a controller's
+        // builder said at `start_subsystems` (physics' finds its player by
+        // its rule alone in a capture, which steps no physics: no eye, no
+        // mouse look, #1617)
+        let player = core.player_view().player;
+        core.script.set_player(player);
         core.script
-            .set_style_reader(std::sync::Arc::new(SceneStyles::new(post.clone())));
+            .set_style_reader(std::sync::Arc::new(SceneStyles::new(
+                post.clone(),
+                core.styles.clone(),
+            )));
         if let Some(timeline) = timeline {
             // The run's, as the player's feed is
             core.subsystems
@@ -325,15 +417,8 @@ impl HeadlessGame {
         if !scripts {
             return;
         }
-        // The scene's music, for the scripts' beat: on the game clock, with
-        // no sound (#745)
-        #[cfg(feature = "music")]
-        if let Some(music) = crate::music::for_capture(&core.world, &core.project, &core.scene_path)
-        {
-            core.subsystems.push(music);
-        }
-        // The modules the capture's subsystems own (#698), as the player
-        // enables them before its scripts load
+        // The modules the capture's subsystems own (#698), the timeline's
+        // among them, as the player enables them before its scripts load
         core.enable_script_modules();
         // The looks the scene can see, for list_looks() (#497), as the
         // player lists them at the scene's entry
@@ -350,38 +435,57 @@ impl HeadlessGame {
         core.script.set_screen_size(screen.0, screen.1);
         let _scope =
             core.script
-                .state_scope(&mut core.state_machine, &mut core.store, &core.physics);
+                .state_scope(&mut core.state_machine, &mut core.store, &core.resources);
         if let Err(e) = core.script.initialize(&mut core.world) {
             tracing::warn!("Script init failed: {e:?}");
         }
     }
 
-    /// The particles the scripts' commands reach, to load and step. Until
+    /// The particles the scripts' commands reach, to load and step: the
+    /// particles package's system, through the kernel's point (#1622);
+    /// `None` in a run without the package. Until
     /// [`Self::set_particles_drawn`], what scripts emit is dropped with a note.
-    pub fn particles(&self) -> &ParticleSystem {
-        &self.core.particles
+    pub fn particles(&self) -> Option<&dyn flint_render::ParticleSource> {
+        let point = crate::packages::registry().point::<flint_package::particles::Particles>()?;
+        (point.of)(&self.core.resources)
     }
 
-    pub fn particles_mut(&mut self) -> &mut ParticleSystem {
-        &mut self.core.particles
+    pub fn particles_mut(&mut self) -> Option<&mut dyn flint_render::ParticleSource> {
+        super::frame::particles_mut(&mut self.core.resources)
     }
 
     /// The world and the particles, to step them on.
-    pub fn world_and_particles(&mut self) -> (&mut FlintWorld, &mut ParticleSystem) {
-        (&mut self.core.world, &mut self.core.particles)
+    pub fn world_and_particles(
+        &mut self,
+    ) -> (
+        &mut FlintWorld,
+        Option<&mut dyn flint_render::ParticleSource>,
+    ) {
+        (
+            &mut self.core.world,
+            super::frame::particles_mut(&mut self.core.resources),
+        )
     }
 
+    /// Whether the capture draws particles, so its scripts' particle calls
+    /// reach them (the package's subsystem drops them, saying so, until then).
     pub fn set_particles_drawn(&mut self, drawn: bool) {
-        self.particles_drawn = drawn;
+        if let Some(point) =
+            crate::packages::registry().point::<flint_package::particles::Particles>()
+        {
+            (point.set_drawn)(&mut self.core.resources, drawn);
+        }
     }
 
     /// `--anim-time`'s animation, stepped with the game, after its scripts.
-    pub fn set_animation(&mut self, animation: Option<HeadlessAnimation>) {
+    pub fn set_animation(&mut self, animation: Option<Box<dyn flint_package::CapturePose>>) {
         self.animation = animation;
     }
 
-    pub fn animation(&self) -> Option<&HeadlessAnimation> {
-        self.animation.as_ref()
+    /// The capture's animation, as the command made it (it reads its own
+    /// type back through [`flint_package::CapturePose::as_any`]).
+    pub fn animation(&self) -> Option<&dyn flint_package::CapturePose> {
+        self.animation.as_deref()
     }
 
     /// One frame of the game, `dt` game seconds after the last, in the
@@ -405,7 +509,7 @@ impl HeadlessGame {
     }
 
     /// `commands` as if the scripts had just asked for them (tests).
-    #[cfg(all(test, feature = "living"))]
+    #[cfg(test)]
     pub(crate) fn dispatch_for_test(&mut self, commands: Vec<ScriptCommand>) {
         let mut camera = Camera::new();
         let mut frame = CaptureFrame {
@@ -417,26 +521,17 @@ impl HeadlessGame {
         game_core::dispatch_commands(&mut frame, commands);
     }
 
-    #[cfg(feature = "living")]
-    fn living(&self) -> Option<&LivingSubsystem> {
-        self.core.subsystems.find::<LivingSubsystem>()
-    }
-
-    /// The wooze field and the time its clock has reached, with one.
-    #[cfg(feature = "living")]
-    pub fn wooze(&self) -> Option<(&WoozeField, f64)> {
-        let living = self.living()?;
-        Some((living.wooze.as_ref()?, living.wooze_time))
-    }
-
     /// The game's share of a capture's renderer inputs (#739), as the
     /// player's subsystems give theirs: the shading boil's drawing where
     /// the field's clock stands for a viewer at `camera` (#214), shallow
     /// wooze's drift in a capture of a moment (#215), and woozy grass's
-    /// clock and comb (#252). What the game has none of is left as it is.
+    /// clock and comb (#252), and the screen field the last step's scripts
+    /// filled (#859). What the game has none of is left as it is.
     pub fn frame_inputs<'s>(&'s self, camera: &Camera, boil_on: u32, inputs: &mut FrameInputs<'s>) {
         let frame = FrameCtx { camera, boil_on };
         self.core.subsystems.frame_inputs(&frame, inputs);
+        // The screen field the last step's scripts filled (#859)
+        inputs.style_field = self.style_field.shapes();
     }
 
     /// The physical pixels per logical point scripts are told the capture
@@ -445,38 +540,19 @@ impl HeadlessGame {
         self.pixels_per_point = pixels_per_point;
     }
 
-    /// Blend every prop where its clock stands and write what moved, as a
-    /// frame of the player does.
-    #[cfg(feature = "living")]
-    pub fn upload_living(
-        &mut self,
-        renderer: &mut SceneRenderer,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) {
-        let core = &mut self.core;
-        if let Some(living) = core.subsystems.find_mut::<LivingSubsystem>() {
-            super::living_props::upload_blends(
-                &mut core.procgen_resolver,
-                &mut living.blend,
-                renderer,
-                device,
-                queue,
-            );
-        }
-    }
-
-    /// A look the scripts asked for since the last call (its `name` `None`:
-    /// none), to lay under the scene's keys before the next draw, or to fade
-    /// to from the game time it was asked at (#496).
-    pub fn take_look_request(&mut self) -> Option<LookRequest> {
-        self.look_request.take()
+    /// The looks the scripts asked for since the last call (a `name` of
+    /// `None`: none), oldest first, each to lay under the scene's keys or to
+    /// fade to from the game time it was asked at (#496). A capture lays
+    /// them all in order (#1157): a fade asked after a cut starts from the
+    /// cut's look, not from what the last capture drew.
+    pub fn take_look_requests(&mut self) -> Vec<LookRequest> {
+        std::mem::take(&mut self.look_requests)
     }
 
     /// Post-processing and fog as the scripts have left them, and the last
     /// step's render mode.
     pub fn look(&self) -> ScriptLook {
-        self.look
+        self.look.clone()
     }
 
     /// What the scripts asked for that a headless capture doesn't do, once each.
@@ -531,9 +607,6 @@ impl FrameHost for CaptureFrame<'_> {
                 cursor_captured: false,
                 scene_file_writable: false,
                 note: &mut game.key_note,
-                #[cfg(feature = "debug-hud")]
-                panels: &mut game.panels,
-                audio: None,
                 pads: None,
                 quit: None,
             },
@@ -568,13 +641,6 @@ impl FrameHost for CaptureFrame<'_> {
             return false;
         };
         let game = &mut *self.game;
-        if !game.particles_drawn && PARTICLE_COMMANDS.contains(&name) {
-            game.note(
-                "particles: a still with no --time draws none; give it --time or \
-                 --particle-time to see what the scripts emit",
-            );
-            return true;
-        }
         let Some(skipped) = PRESENTATION_ONLY.iter().find(|s| s.command == name) else {
             return false;
         };
@@ -597,6 +663,8 @@ impl FrameHost for CaptureFrame<'_> {
         let (w, h) = game.screen;
         hud.extend(game.core.script.generate_ui_draw_commands(w, h));
         game.hud = hud;
+        // The style field (#859): the step's, as the player hands it over
+        game.style_field = game.core.script.drain_style_field();
         if !game.core.script.drain_world_lines().is_empty() {
             game.note("draw_world_line: world lines aren't drawn in a headless capture");
         }
@@ -619,9 +687,6 @@ impl FrameHost for CaptureFrame<'_> {
         // (a render mode lasts the step that asks)
         let requests = &mut game.core.script_requests;
         game.look.post.merge(std::mem::take(&mut requests.post));
-        if let Some(color) = requests.fog_color.take() {
-            game.look.fog_color = Some(color);
-        }
         game.look.render_mode = requests.render_mode.take();
         if let Some(params) = requests.mode_params.take() {
             game.look.mode_params = Some(params);
@@ -636,6 +701,8 @@ impl FrameHost for CaptureFrame<'_> {
                 s.draw_distance_scale = draw.unwrap_or(s.draw_distance_scale);
                 renderer.set_lod_settings(s);
                 s = renderer.lod_settings();
+                // The quality keys they are (#1149), for get_quality()
+                game.core.script.set_quality_state(*renderer.quality());
             }
             game.core
                 .script
@@ -664,8 +731,8 @@ impl ScriptHost for CaptureFrame<'_> {
 
     fn set_look(&mut self, name: Option<String>, seconds: f64) {
         // A look the search can't find changes nothing, as in the player:
-        // neither what get_look() reads (#497) nor an earlier request this
-        // frame, which the capture would otherwise drop for it
+        // neither what get_look() reads (#497) nor the requests the capture
+        // lays (a fade after it starts from the look before it)
         if let Some(n) = name.as_deref() {
             if let Err(e) = flint_render::look::find_in(n, &self.game.asset_scope()) {
                 tracing::warn!("set_look: {e}");
@@ -673,7 +740,7 @@ impl ScriptHost for CaptureFrame<'_> {
             }
         }
         self.game.core.script.set_current_look(name.as_deref());
-        self.game.look_request = Some(LookRequest {
+        self.game.look_requests.push(LookRequest {
             name,
             seconds,
             at: self.game.core.clock.total_time,
@@ -725,53 +792,7 @@ pub fn apply_look(
     look: &ScriptLook,
     shim: &mut flint_render::render_mode::RenderModeShim,
 ) {
-    let post = &look.post;
-    if let Some(v) = post.vignette {
-        config.vignette_enabled = v > 0.001;
-        config.vignette_intensity = v;
-    }
-    if let Some(b) = post.bloom {
-        config.bloom_intensity = b;
-    }
-    if let Some(e) = post.exposure {
-        config.exposure = e;
-    }
-    if let Some(ca) = post.chromatic_aberration {
-        config.chromatic_aberration = ca;
-    }
-    if let Some(rb) = post.radial_blur {
-        config.radial_blur = rb;
-    }
-    if let Some(si) = post.ssao_intensity {
-        config.ssao_intensity = si;
-    }
-    if let Some(fd) = post.fog_density {
-        config.fog_density = fd;
-    }
-    if let Some(d) = post.desaturation {
-        config.desaturate = d;
-    }
-    if let Some(s) = post.dof_strength {
-        config.dof_strength = s;
-    }
-    if let Some(fd) = post.dof_focus_distance {
-        config.dof_focus_distance = fd;
-    }
-    if let Some(tear) = post.tear {
-        config.tear = tear;
-    }
-    if let Some(scale) = post.tear_scale {
-        config.tear_scale = scale;
-    }
-    if let Some(iris) = post.tear_iris {
-        config.tear_iris = iris;
-    }
-    if let Some(fr) = post.dof_focus_range {
-        config.dof_focus_range = fr;
-    }
-    if let Some(fc) = look.fog_color {
-        config.fog_color = fc;
-    }
+    stamp_post(config, &look.post);
     // The deprecated render mode: transient, unlike the sticky overrides
     // above (#746)
     let mode = look
@@ -784,7 +805,18 @@ pub fn apply_look(
     shim.stamp(config, mode);
 }
 
+/// Write each `[post_process]` key scripts set over `config` (#853): the
+/// player's frame and a headless capture both stamp through this. Every key
+/// was checked against the effect descriptors when it was set, which the
+/// config's fields are made from, so each lands.
+pub fn stamp_post(config: &mut PostProcessConfig, post: &PostProcessOverrides) {
+    for (key, value) in post.iter() {
+        let landed = config.param_mut(key).is_some_and(|slot| slot.put(value));
+        debug_assert!(landed, "set_post checked {key}={value}");
+    }
+}
+
 // Every command is sampled, the living module's among them.
-#[cfg(all(test, feature = "living"))]
+#[cfg(test)]
 #[path = "headless_host_tests.rs"]
 mod tests;

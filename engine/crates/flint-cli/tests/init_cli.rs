@@ -191,6 +191,20 @@ fn each_template_passes_flint_check() {
                 "scene and script: {out}"
             );
         }
+        // The pause menu is checked as load_ui reads it (#1228): a class
+        // its style file lacks is a `bad-ui`, and mending it passes again
+        let menu = game.join("ui/pause.ui.toml");
+        let text = std::fs::read_to_string(&menu).unwrap();
+        let broken = text.replacen("class = \"button\"", "class = \"buton\"", 1);
+        assert_ne!(broken, text, "{template}: the menu has a button class");
+        std::fs::write(&menu, broken).unwrap();
+        let o = flint(&game, &["check"]);
+        assert_eq!(o.status.code(), Some(1), "{template}: {}", stdout(&o));
+        assert!(stdout(&o).contains("error[bad-ui]"), "{}", stdout(&o));
+        assert!(stdout(&o).contains("buton"), "{}", stdout(&o));
+        std::fs::write(&menu, text).unwrap();
+        ok(&flint(&game, &["check"]));
+
         // ...and it is not passing by looking at nothing: break the scene
         let scene = game.join(SCENE);
         let text = std::fs::read_to_string(&scene).unwrap();
@@ -203,6 +217,94 @@ fn each_template_passes_flint_check() {
             stdout(&o)
         );
         assert!(stdout(&o).contains("scripts/hdu.rhai"), "{}", stdout(&o));
+    }
+}
+
+/// #1334: every template writes an explicit `[packages]`, the packages
+/// its scenes and scripts use are in it (a standard one by being on unless
+/// set to false), and the project is checked and its schemas and script API
+/// built with that list: no feature package's components or modules.
+#[test]
+fn each_template_builds_with_the_packages_it_lists() {
+    for template in TEMPLATES {
+        let dir = scratch(&format!("packages_{template}"));
+        let (game, _) = init(&dir, &["--template", template]);
+        let manifest: toml::Table = std::fs::read_to_string(game.join("flint.toml"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let listed = manifest
+            .get("packages")
+            .and_then(|p| p.as_table())
+            .unwrap_or_else(|| panic!("{template}: no [packages] in flint.toml"));
+
+        let used = ok(&flint(&game, &["package", "used", "--json"]));
+        let used: serde_json::Value = serde_json::from_str(&used).unwrap();
+        for p in used["packages"].as_array().unwrap() {
+            let name = p["name"].as_str().unwrap();
+            assert!(
+                listed.contains_key(name) || p["tier"] == "standard",
+                "{template}: uses `{name}`, which its [packages] doesn't list: {used:#}"
+            );
+            assert_eq!(p["set_to_false"], false, "{template}: {used:#}");
+        }
+
+        let check = ok(&flint(&game, &["check", "--json"]));
+        let check: serde_json::Value = serde_json::from_str(&check).unwrap();
+        assert_eq!(check["valid"], true, "{template}: {check:#}");
+        let schemas = ok(&flint(&game, &["schema", "--list"]));
+        assert!(schemas.contains("transform"), "{template}: {schemas}");
+        for feature in ["living_prop", "shallow_wooze", "music_session"] {
+            assert!(!schemas.contains(feature), "{template}: {schemas}");
+        }
+        let api = ok(&flint(&game, &["script", "api", "--json"]));
+        let api: serde_json::Value = serde_json::from_str(&api).unwrap();
+        for f in api["functions"].as_array().unwrap() {
+            let module = f["module"].as_str().unwrap_or("");
+            assert!(
+                !["living", "wooze", "debug", "conducted"].contains(&module),
+                "{template}: {f}"
+            );
+        }
+    }
+}
+
+/// #1335: every template's project names a build with its own packages.
+/// `flint build --dry-run` finds the engine it names, prints a cargo
+/// command with `--no-default-features`, leaves out every feature package
+/// (no template lists one) and builds nothing.
+#[test]
+fn each_template_has_a_build_of_only_its_packages() {
+    for template in TEMPLATES {
+        let dir = scratch(&format!("build_{template}"));
+        let (game, _) = init(&dir, &["--template", template]);
+        let text = ok(&flint(&game, &["build", "--dry-run"]));
+        let commands: Vec<&str> = text.lines().filter(|l| l.starts_with("cargo ")).collect();
+        assert_eq!(commands.len(), 1, "{template}: {text}");
+        let line = commands[0];
+        assert!(line.starts_with("cargo build "), "{template}: {line}");
+        assert!(
+            line.contains(" --no-default-features "),
+            "{template}: {line}"
+        );
+        for left_out in ["living", "music", "rhythm", "/ai"] {
+            assert!(!line.contains(left_out), "{template}: {left_out} in {line}");
+        }
+        // The standard packages stay in
+        assert!(line.contains("flint-player/procgen"), "{template}: {line}");
+        assert!(
+            line.contains("flint-player/debug-hud"),
+            "{template}: {line}"
+        );
+
+        let doc: serde_json::Value =
+            serde_json::from_str(&ok(&flint(&game, &["build", "--dry-run", "--json"]))).unwrap();
+        assert_eq!(
+            doc["engine_from"], "the engine its schemas come from",
+            "{doc:#}"
+        );
+        assert_eq!(doc["dry_run"], true);
+        assert!(doc.get("built").is_none(), "{template}: {doc:#}");
     }
 }
 
@@ -238,7 +340,9 @@ fn each_template_runs_the_commands_it_prints() {
         let entities = ok(&flint(&game, &["query", "entities", "--scene", SCENE]));
         assert!(entities.contains("hud_controller"), "{entities}");
         ok(&flint(&game, &["schema", "transform"]));
-        ok(&flint(&game, &["schema", "player"]));
+        // The kernel's archetype: `player` is first-person's, which the 2d
+        // template leaves out (#1624)
+        ok(&flint(&game, &["schema", "character"]));
         let where_ = ok(&flint(
             &game,
             &["asset", "where", "scripts", "hud.rhai", "--scene", SCENE],
@@ -295,7 +399,76 @@ fn each_template_runs_the_commands_it_prints() {
         let said = format!("{}{}", ok(&o), stderr(&o));
         assert!(said.contains("hud_controller"), "{template}: {said}");
         assert!(!said.contains(" error "), "{template}: {said}");
+
+        // The pause menu, drawn as play draws it (#1228): the frame dims
+        // under the veil and the focused Resume button is an ember bar
+        let menu = |out: &str, more: &[&str]| {
+            let mut args = vec![
+                "render",
+                SCENE,
+                "--output",
+                out,
+                "--width",
+                "960",
+                "--height",
+                "540",
+                "--no-grid",
+                "--scripts",
+                "--time",
+                "0.2",
+                "--strict-scripts",
+            ];
+            args.extend_from_slice(more);
+            ok(&flint(&game, &args));
+            ember_pixels(&game.join(out))
+        };
+        let playing = menu("renders/playing.png", &[]);
+        let paused = menu("renders/paused.png", &["--ui-show", "pause_menu"]);
+        assert!(
+            paused.0 > 6_000 && paused.0 > playing.0 * 4 + 1_000,
+            "{template}: ember pixels {} paused, {} playing",
+            paused.0,
+            playing.0
+        );
+        assert!(
+            paused.1 < playing.1 * 0.8,
+            "{template}: the veil dims the frame, luma {:.3} paused against {:.3}",
+            paused.1,
+            playing.1
+        );
+        // Another button focused: the ember bar moves down to Quit
+        let quit = menu(
+            "renders/quit.png",
+            &["--ui-show", "pause_menu", "--ui-focus", "quit"],
+        );
+        assert!(
+            quit.2 > paused.2 + 60.0,
+            "{template}: {} then {}",
+            paused.2,
+            quit.2
+        );
     }
+}
+
+/// A PNG's pixels near the pause menu's ember (1.0, 0.58, 0.24): how many,
+/// the frame's mean luma (0..1), and the ember pixels' mean row.
+fn ember_pixels(png: &Path) -> (u32, f64, f64) {
+    let img = image::open(png).expect("a PNG").to_rgb8();
+    let (mut count, mut rows, mut luma) = (0u32, 0f64, 0f64);
+    for (_, y, px) in img.enumerate_pixels() {
+        let [r, g, b] = px.0.map(f64::from);
+        luma += (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+        if (r - 255.0).abs() < 14.0 && (g - 148.0).abs() < 22.0 && (b - 61.0).abs() < 26.0 {
+            count += 1;
+            rows += y as f64;
+        }
+    }
+    let n = (img.width() * img.height()) as f64;
+    (
+        count,
+        luma / n,
+        if count > 0 { rows / count as f64 } else { 0.0 },
+    )
 }
 
 /// What the scene has to hold to be "a lit, playable scene": read from the
@@ -545,7 +718,7 @@ fn schema_names(dir: &Path) -> BTreeSet<String> {
 #[test]
 fn no_engine_schema_is_copied_into_the_game() {
     let engine = schema_names(&repo().join("schemas"));
-    assert!(engine.contains("component.transform") && engine.contains("archetype.player"));
+    assert!(engine.contains("component.transform") && engine.contains("archetype.character"));
     for template in TEMPLATES {
         for mode in ["path", "subtree", "none"] {
             let dir = scratch(&format!("schemas_{template}_{mode}"));
@@ -597,9 +770,37 @@ fn subtree_prints_the_git_commands_and_works_once_the_engine_is_there() {
     assert!(why.contains("schema directory not found"), "{why}");
     assert!(why.contains("engine/schemas"), "{why}");
 
-    // What the subtree brings, as far as the schemas: then the printed
-    // flint commands work, unedited
+    // No copy of the menu helpers: the subtree brings the engine's
+    assert!(!game.join("scripts/lib/menu.rhai").exists());
+    let o = flint(&dir, &["init", "other"]);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let copy = std::fs::read_to_string(dir.join("other/scripts/lib/menu.rhai")).unwrap();
+    let engines = std::fs::read_to_string(repo().join("scripts/lib/menu.rhai")).unwrap();
+    assert!(
+        copy.replace("\r\n", "\n")
+            .ends_with(&engines.replace("\r\n", "\n")),
+        "a path project's menu.rhai is the engine's, under a header"
+    );
+
+    // What the subtree brings, as far as the schemas and the script
+    // modules: then the printed flint commands work, unedited
     copy_dir(&repo().join("schemas"), &game.join("engine/schemas"));
+    copy_dir(
+        &repo().join("scripts/lib"),
+        &game.join("engine/scripts/lib"),
+    );
+    // And each package's manifest and schemas, which a subtree brings
+    // beside the engine's: the walk's bodies are the physics package's
+    // (#1617)
+    for package in std::fs::read_dir(repo().join("packages")).unwrap() {
+        let from = package.unwrap().path();
+        let to = game.join("engine/packages").join(from.file_name().unwrap());
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::copy(from.join("package.toml"), to.join("package.toml")).unwrap();
+        if from.join("schemas").is_dir() {
+            copy_dir(&from.join("schemas"), &to.join("schemas"));
+        }
+    }
     for step in steps.iter().filter(|s| s.starts_with("flint ")) {
         let _ = run_line(&game, step);
     }
@@ -622,6 +823,22 @@ fn none_names_no_engine_and_says_what_that_costs() {
     for step in steps.iter().filter(|s| s.starts_with("flint ")) {
         let _ = run_line(&game, step);
     }
+    // `flint check` says the one thing wrong, as a warning: no schema is
+    // loaded. The built-in styles' components once made it look as if some
+    // were, and every engine table an error (#1228). The pause menu's
+    // module is the copy the project carries.
+    let o = flint(&game, &["check", "--json"]);
+    let doc: serde_json::Value = serde_json::from_str(&stdout(&o)).expect("one JSON document");
+    assert!(o.status.success(), "{}", stdout(&o));
+    let codes: Vec<&str> = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert_eq!(codes, ["no-schemas"], "{}", stdout(&o));
+    assert!(game.join("scripts/lib/menu.rhai").is_file());
+
     // What it says is so: no engine component is known
     let o = flint(&game, &["schema", "transform"]);
     assert!(stdout(&o).contains("not found") || !o.status.success());
@@ -701,4 +918,137 @@ fn a_directory_with_files_is_refused_and_force_overwrites_nothing() {
     let o = flint(&dir, &["init", "bad{name"]);
     assert!(!o.status.success());
     assert!(!dir.join("bad{name").exists());
+}
+
+// ── #1562: a package of the game's own ───────────────────────────────
+
+/// A blank game with `flint init --package toy`, its box a spinner.
+fn game_with_toy(dir: &Path) -> PathBuf {
+    let (game, _) = init(dir, &["--template", "blank"]);
+    let said = ok(&flint(&game, &["init", "--package", "toy"]));
+    assert!(
+        said.contains("added `toy = \"*\"` under [packages]"),
+        "{said}"
+    );
+    let scene = game.join(SCENE);
+    let text = std::fs::read_to_string(&scene).unwrap().replace(
+        "[entities.box.rigidbody]",
+        "[entities.box.toy_spin]\nspeed = 90.0\n[entities.box.rigidbody]",
+    );
+    std::fs::write(&scene, text).unwrap();
+    game
+}
+
+fn json_of(dir: &Path, args: &[&str]) -> serde_json::Value {
+    serde_json::from_str(&stdout(&flint(dir, args))).expect("one JSON document")
+}
+
+#[test]
+fn a_game_package_is_planned_into_a_launcher_and_named_when_unlisted() {
+    let game = game_with_toy(&scratch("package_toy"));
+    let toy = game.join("packages/toy");
+    for file in ["package.toml", "schemas/components/toy_spin.toml"] {
+        assert!(toy.join(file).is_file(), "{file}");
+    }
+    let plan = json_of(&game, &["--json", "build", "--dry-run"]);
+    assert_eq!(
+        plan["launcher"]["game_packages"],
+        serde_json::json!(["toy"])
+    );
+    let argv: Vec<&str> = plan["argv"][0]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w.as_str())
+        .collect();
+    assert_eq!(argv[..4], ["cargo", "build", "-p", "flint-launch-game"]);
+
+    // Unlisted, the scene's spinner names the line to add
+    let manifest = game.join("flint.toml");
+    let listed = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, listed.replace("toy = \"*\"\n", "")).unwrap();
+    let check = json_of(&game, &["--json", "check", SCENE]);
+    let named = check["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["code"] == "unlisted-package")
+        .unwrap_or_else(|| panic!("{check:#}"));
+    assert_eq!(
+        named["hint"],
+        "add `toy = \"*\"` under [packages] in flint.toml"
+    );
+
+    // Its folder gone too, the stock launcher builds the game again
+    std::fs::remove_dir_all(&toy).unwrap();
+    let plan = json_of(&game, &["--json", "build", "--dry-run"]);
+    assert_eq!(plan["launcher"]["crate"], "crates/flint-player", "{plan:#}");
+}
+
+/// Removes the launcher a test's build wrote into the engine, whatever
+/// the test did: a member naming a crate that is gone fails the workspace.
+struct Launcher(PathBuf);
+
+impl Drop for Launcher {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// #1562's done-when, built for real into a target folder of its own (so
+/// the `flint` the other tests run is never replaced): the game's flint
+/// runs the package's command and checks the scene clean, its playtest
+/// hears the package's script function, and with the folder and its line
+/// deleted the game builds again. Minutes; run it with `--ignored`.
+#[test]
+#[ignore = "a real flint build into its own target folder"]
+fn a_game_package_builds_into_the_games_flint_and_player() {
+    let game = game_with_toy(&scratch("package_build"));
+    let _launcher = Launcher(repo().join("launch/game"));
+    let scene = game.join(SCENE);
+    let text = std::fs::read_to_string(&scene).unwrap().replace(
+        "[entities.box.toy_spin]",
+        "[entities.box.script]\nsource = \"spin.rhai\"\n[entities.box.toy_spin]",
+    );
+    std::fs::write(&scene, text).unwrap();
+    std::fs::write(
+        game.join("scripts/spin.rhai"),
+        "fn on_update() {\n    if total_time() > 0.5 {\n        \
+         test_assert(toy_spinners() == 1, \"one spinner\");\n        test_pass();\n    }\n}\n",
+    )
+    .unwrap();
+    let target = scratch("package_build_target");
+    let build = || {
+        let o = Command::new(FLINT)
+            .args(["build"])
+            .current_dir(&game)
+            .env("CARGO_TARGET_DIR", &target)
+            .output()
+            .unwrap();
+        ok(&o)
+    };
+    build();
+    let exe = format!("flint{}", std::env::consts::EXE_SUFFIX);
+    let built = target.join("debug").join(exe);
+    let run = |args: &[&str]| {
+        let o = Command::new(&built)
+            .args(args)
+            .current_dir(&game)
+            .output()
+            .unwrap();
+        ok(&o)
+    };
+    assert!(run(&["toy", "spins", SCENE]).contains("box: 90 degrees a second"));
+    run(&["check"]);
+    assert!(run(&["playtest", SCENE]).starts_with("PASS"));
+
+    let manifest = game.join("flint.toml");
+    let listed = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, listed.replace("toy = \"*\"\n", "")).unwrap();
+    std::fs::remove_dir_all(game.join("packages/toy")).unwrap();
+    build();
+    assert!(
+        !repo().join("launch/game").exists(),
+        "the old launcher is gone"
+    );
 }

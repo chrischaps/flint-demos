@@ -10,6 +10,7 @@ frame is drawn live by the engine.
 | [Plaintext](demos/plaintext/README.md) | 52 s. A roof garden above a city at night, in the rain. An old terminal wakes, the world turns into the text it is written in, and morning comes back when one number in the scene's own file is retyped. |
 | [Kindling](demos/kindling/README.md) | 52 s. A stone circle among living trees, drawn as a plan, a sketch and a wash, then lit. One script cuts and fades five looks and flies the camera. |
 | [Understudy](demos/understudy/README.md) | A 28 s loop. A wooden mannequin walks out of a live clearing through a torn page into a world drawn in pencil, laid out as comic panels. |
+| [Relief](demos/relief/README.md) | An island grown from one terrain recipe, shown round in nine stations or walked: splat layers, grass, a heightfield, `terrain_height`, light and looks. The terrain package's showcase. |
 | [The Luminarium](demos/luminarium/README.md) | A hall of PBR stone, wood and tile under many coloured lights and cascaded shadows, to walk through. |
 
 `demos/index.toml` lists them with a topic and a line each.

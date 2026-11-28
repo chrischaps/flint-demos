@@ -14,8 +14,8 @@
 //! - **What the renderer keeps across frames**, as data: motion holds' kept
 //!   matrices and ticks (a fresh `MotionHold` would draw the live matrix),
 //!   part tints, softness and which entities' echoes only lighten, the drawn
-//!   config's style settings, the quality, MSAA, render scale, debug mode and
-//!   the selected entity.
+//!   config's style settings, the quality, MSAA, render scale, debug mode,
+//!   the selected entity and whether the floor grid was drawn.
 //!
 //! Everything is keyed by entity **name** (ADR 0126: ids move between a
 //! captured world and its replay). A host starts one with
@@ -30,6 +30,7 @@
 //!
 //! [`SceneRenderer::capture_replay_state`]: crate::SceneRenderer::capture_replay_state
 
+use crate::gpu_counts::CountedDevice;
 use flint_ecs::FlintWorld;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -137,6 +138,10 @@ pub struct ReplayRenderer {
     pub debug_mode: String,
     /// The entity the selection outline draws round, by name.
     pub selected: Option<String>,
+    /// Whether the floor grid was drawn (`set_show_grid`; a still `flint
+    /// render` draws it unless `--no-grid`, #1211). A capture from before
+    /// this field reads `false`, as its replay always drew.
+    pub grid: bool,
     pub motion_hold: MotionHoldState,
     /// The palette index of `replay/skinning.bin` ([`PaletteEntry`]).
     pub skinning: Vec<PaletteEntry>,
@@ -150,6 +155,10 @@ pub struct ReplayRenderer {
     pub part_softness: BTreeMap<String, Vec<f32>>,
     /// The entities whose echoes may only add light.
     pub echo_lighten: Vec<String>,
+    /// Each style's frame-to-frame history (#1136): its parts, their keys
+    /// and the files under `replay/` that hold their textures
+    /// ([`crate::stylize::history`]).
+    pub style_history: Vec<crate::stylize::history::StyleHistoryState>,
 }
 
 /// A palette copied in the frame's encoder, not yet read.
@@ -164,21 +173,27 @@ pub struct ReplayStateCapture {
     /// Everything but `skinning`, which [`read`](Self::read) fills.
     pub renderer: ReplayRenderer,
     staged: Vec<Staged>,
+    /// The styles' history textures (#1136), copied beside the palettes.
+    history: Vec<crate::stylize::history::StagedHistory>,
     mapped: Arc<AtomicUsize>,
     failed: Arc<AtomicBool>,
     mapping: bool,
 }
 
-/// The palettes read back: `skinning.bin`'s bytes and its index.
+/// The palettes read back: `skinning.bin`'s bytes and its index; and the
+/// styles' history textures (#1136), each file under `replay/` with its
+/// bytes (`history/ascii.tone.cells.bin`).
 pub struct ReadPalettes {
     pub index: Vec<PaletteEntry>,
     pub bytes: Vec<u8>,
+    pub history: Vec<(String, Vec<u8>)>,
 }
 
 impl ReplayStateCapture {
     /// Bytes held in staging until read.
     pub fn staging_bytes(&self) -> u64 {
-        self.staged.iter().map(|s| s.buffer.size()).sum()
+        self.staged.iter().map(|s| s.buffer.size()).sum::<u64>()
+            + self.history.iter().map(|s| s.buffer.size()).sum::<u64>()
     }
 
     /// Ask for every palette to be mapped. Call once the frame is submitted.
@@ -187,9 +202,14 @@ impl ReplayStateCapture {
             return;
         }
         self.mapping = true;
-        for s in &self.staged {
+        let buffers = self
+            .staged
+            .iter()
+            .map(|s| &s.buffer)
+            .chain(self.history.iter().map(|s| &s.buffer));
+        for buffer in buffers {
             let (mapped, failed) = (self.mapped.clone(), self.failed.clone());
-            s.buffer
+            buffer
                 .slice(..)
                 .map_async(wgpu::MapMode::Read, move |result| {
                     if result.is_err() {
@@ -202,7 +222,8 @@ impl ReplayStateCapture {
 
     /// Whether every palette is mapped.
     pub fn ready(&self) -> bool {
-        self.mapping && self.mapped.load(Ordering::Acquire) == self.staged.len()
+        self.mapping
+            && self.mapped.load(Ordering::Acquire) == self.staged.len() + self.history.len()
     }
 
     /// Run the device's callbacks without waiting; whether it's ready.
@@ -247,9 +268,27 @@ impl ReplayStateCapture {
             s.buffer.unmap();
             index.push(entry);
         }
+        let mut history = Vec::with_capacity(self.history.len());
+        for s in self.history {
+            let data = s
+                .buffer
+                .slice(..)
+                .get_mapped_range()
+                .map_err(|e| format!("style history {}: {e}", s.file))?;
+            history.push((s.file.clone(), s.unpadded(&data)));
+            drop(data);
+            s.buffer.unmap();
+        }
         let mut renderer = self.renderer;
         renderer.skinning = index.clone();
-        Ok((renderer, ReadPalettes { index, bytes }))
+        Ok((
+            renderer,
+            ReadPalettes {
+                index,
+                bytes,
+                history,
+            },
+        ))
     }
 }
 
@@ -259,10 +298,23 @@ impl ReplayStateCapture {
         Self {
             renderer,
             staged: Vec::new(),
+            history: Vec::new(),
             mapped: Arc::new(AtomicUsize::new(0)),
             failed: Arc::new(AtomicBool::new(false)),
             mapping: false,
         }
+    }
+
+    /// Keep the styles' history (#1136): their states, written into
+    /// `inputs.json`, and the copies of their textures staged in the
+    /// frame's encoder.
+    pub(crate) fn stage_history(
+        &mut self,
+        states: Vec<crate::stylize::history::StyleHistoryState>,
+        staged: Vec<crate::stylize::history::StagedHistory>,
+    ) {
+        self.renderer.style_history = states;
+        self.history = staged;
     }
 
     /// Copy `source` into a staging buffer of its own in `encoder`, as
@@ -277,7 +329,7 @@ impl ReplayStateCapture {
         if !source.usage().contains(wgpu::BufferUsages::COPY_SRC) {
             return;
         }
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = device.create_buffer_counted(&wgpu::BufferDescriptor {
             label: Some("Frame Capture Bones"),
             size: source.size(),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
@@ -372,6 +424,8 @@ pub struct FrameInputsState {
     /// Each `ocean_contact` hull's velocity given this frame, by name.
     pub contact_velocities: BTreeMap<String, [f32; 3]>,
     pub ocean_tint: Option<OceanTintState>,
+    /// The screen field the game filled (#859), each shape tagged by kind.
+    pub style_field: Vec<flint_core::style_field::FieldShape>,
 }
 
 impl FrameInputsState {
@@ -429,6 +483,7 @@ impl FrameInputsState {
                 keep_light: t.keep_light,
                 below: t.below,
             }),
+            style_field: inputs.style_field.to_vec(),
         }
     }
 }
@@ -457,7 +512,7 @@ impl OwnedFrameInputs {
             grass_time: s.grass_time,
             grass_wooze: s.grass_wooze.as_ref().map(WoozeDrawState::draw),
             shallow_wooze: &self.shallow_wooze,
-            boil: flint_wooze::BoilFrame {
+            boil: flint_core::field_frame::BoilFrame {
                 seed: s.boil_seed,
                 amount: s.boil_amount,
                 step: s.boil_step,
@@ -489,6 +544,7 @@ impl OwnedFrameInputs {
                     below: t.below,
                 }),
             draw_controls: None,
+            style_field: &s.style_field,
         }
     }
 }
@@ -629,7 +685,7 @@ impl CameraState {
 /// `particles.bin` read back (#1089): its instances, and each emitter's
 /// draw as the renderer uploads it.
 pub struct ReplayParticles {
-    pub instances: Vec<flint_particles::ParticleInstance>,
+    pub instances: Vec<crate::ParticleInstance>,
     pub emitters: Vec<EmitterDraw>,
 }
 
@@ -638,7 +694,7 @@ impl ReplayParticles {
     /// `emitters` index into it. An emitter past the stream's end is left
     /// out.
     pub fn read(bytes: &[u8], emitters: &[EmitterDraw]) -> Self {
-        let size = std::mem::size_of::<flint_particles::ParticleInstance>();
+        let size = std::mem::size_of::<crate::ParticleInstance>();
         let whole = bytes.len() / size * size;
         Self {
             instances: bytemuck::pod_collect_to_vec(&bytes[..whole]),
@@ -646,23 +702,36 @@ impl ReplayParticles {
         }
     }
 
-    /// What [`SceneRenderer::update_particles`](crate::SceneRenderer::update_particles) takes.
-    pub fn draws(&self) -> Vec<crate::ParticleDrawData<'_>> {
-        use flint_particles::ParticleBlendMode as B;
+    /// What [`SceneRenderer::update_particles`](crate::SceneRenderer::update_particles) takes:
+    /// each emitter's draw as it was captured (a capture names its entity,
+    /// so `entity_id` is `None`).
+    pub fn draws(&self) -> Vec<crate::ParticleDraw<'_>> {
+        use crate::ParticleBlendMode as B;
         self.emitters
             .iter()
             .filter_map(|e| {
                 let (first, count) = (e.first as usize, e.count as usize);
-                Some(crate::ParticleDrawData {
+                Some(crate::ParticleDraw {
+                    entity_id: None,
+                    emitter_index: e.emitter_index,
+                    emitter_name: &e.emitter,
                     instances: self.instances.get(first..first + count)?,
-                    texture: &e.texture,
-                    blend: match e.blend.as_str() {
+                    blend_mode: match e.blend.as_str() {
                         "Additive" => B::Additive,
                         "Premultiplied" => B::Premultiplied,
                         "Multiply" => B::Multiply,
                         _ => B::Alpha,
                     },
+                    texture: &e.texture,
+                    frames_x: e.frames[0],
+                    frames_y: e.frames[1],
                     sort_key: e.sort_key,
+                    soft_distance: e.soft_distance,
+                    fade_near: e.fade_near,
+                    fade_far: e.fade_far,
+                    lighting: e.lighting,
+                    fog: e.fog,
+                    stretch: e.stretch,
                 })
             })
             .collect()
@@ -705,12 +774,12 @@ pub struct ParticlesState {
 }
 
 impl ParticlesState {
-    /// What `sync` packed for this frame, named from `world`.
-    pub fn of(sync: &flint_particles::ParticleSync, world: &FlintWorld) -> Self {
+    /// The frame's particle draws (`FrameInputs::particles`), named from
+    /// `world`.
+    pub fn of(draws: &[crate::ParticleDraw<'_>], world: &FlintWorld) -> Self {
         let mut out = Self::default();
-        for d in sync.draw_data() {
-            let first =
-                (out.bytes.len() / std::mem::size_of::<flint_particles::ParticleInstance>()) as u32;
+        for d in draws {
+            let first = (out.bytes.len() / std::mem::size_of::<crate::ParticleInstance>()) as u32;
             out.bytes
                 .extend_from_slice(bytemuck::cast_slice(d.instances));
             out.emitters.push(EmitterDraw {
@@ -743,10 +812,26 @@ pub struct ReplayInputs {
     /// [`FrameInputsState`]'s version: 1.
     pub version: u32,
     pub frame: FrameInputsState,
-    pub camera: CameraState,
+    /// The camera, in a capture written before #1176. Since, it is the
+    /// manifest's `camera` (`FrameDescription::camera`, what the frame drew
+    /// with) and left out here, so the two can't disagree:
+    /// [`camera_of`](Self::camera_of) reads either.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraState>,
     pub renderer: ReplayRenderer,
     /// The particle draws of `particles.bin`.
     pub particles: Vec<EmitterDraw>,
+}
+
+impl ReplayInputs {
+    /// The camera a replay of the frame `description` describes draws with:
+    /// the manifest's, else (a capture from before #1176) these inputs'.
+    pub fn camera_of<'a>(
+        &'a self,
+        description: &'a crate::frame_capture::FrameDescription,
+    ) -> Option<&'a CameraState> {
+        description.camera.as_ref().or(self.camera.as_ref())
+    }
 }
 
 /// What a replay of this frame draws fresh rather than as captured
@@ -760,13 +845,8 @@ pub fn fresh_only(renderer: &crate::SceneRenderer, world: &FlintWorld) -> Vec<St
         if !style.enabled {
             continue;
         }
-        if name == "ascii" {
-            out.push("ascii: temporal history (#1136)".to_string());
-        } else if crate::stylize::custom::is_user_style(name) {
-            out.push(format!(
-                "{name}: a user style's history targets, if it keeps any"
-            ));
-        }
+        // A style's frame-to-frame history (ASCII's, a user style's
+        // targets) is captured since #1136: `renderer.style_history`
         if !style.reveal.is_empty() {
             out.push(format!("{name}: its reveal region (recorded as text only)"));
         }
@@ -866,6 +946,34 @@ pub fn hash_file(path: &std::path::Path) -> Option<(String, u64)> {
     })
 }
 
+/// The styles' history a capture holds (#1136), read from its `replay/`
+/// folder for [`SceneRenderer::import_style_history`](crate::SceneRenderer::import_style_history):
+/// each of `states` with its textures' bytes. A file that doesn't read is
+/// left out and named, a line each (that part then draws fresh, and says
+/// so).
+pub fn read_style_history(
+    replay_dir: &std::path::Path,
+    states: &[crate::stylize::history::StyleHistoryState],
+) -> (Vec<crate::stylize::history::ImportedHistory>, Vec<String>) {
+    let mut said = Vec::new();
+    let histories = states
+        .iter()
+        .map(|state| {
+            let mut data = BTreeMap::new();
+            for t in state.parts.iter().flat_map(|p| &p.textures) {
+                match flint_core::vfs::read(replay_dir.join(&t.file)) {
+                    Ok(bytes) => {
+                        data.insert(t.file.clone(), Arc::new(bytes));
+                    }
+                    Err(e) => said.push(format!("replay/{}: {e}", t.file)),
+                }
+            }
+            crate::stylize::history::ImportedHistory::new(state.clone(), data)
+        })
+        .collect();
+    (histories, said)
+}
+
 /// An entity's name, or `#<id>` for one without (a capture names by name).
 pub fn entity_name(world: &FlintWorld, id: flint_core::EntityId) -> String {
     world
@@ -899,5 +1007,8 @@ mod tests {
         // A field a later engine adds is no reason to refuse it
         let old: ReplayRenderer = serde_json::from_str(r#"{"msaa":1,"later":true}"#).unwrap();
         assert_eq!(old.msaa, 1);
+        // A capture from before the grid was recorded replays as it always
+        // did, without one (#1211)
+        assert!(!old.grid);
     }
 }

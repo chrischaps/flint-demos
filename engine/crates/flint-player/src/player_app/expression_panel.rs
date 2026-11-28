@@ -70,7 +70,7 @@ impl ExpressionPanel {
     }
 }
 
-impl flint_debug_ui::DebugPanel for ExpressionPanel {
+impl flint_package::DebugPanel for ExpressionPanel {
     fn name(&self) -> &str {
         EXPRESSION_PANEL
     }
@@ -294,6 +294,10 @@ fn ruler(ui: &mut egui::Ui, now: f64, times: &[f64], played: usize) {
 fn socket_section(ui: &mut egui::Ui, socket: &super::expression_feed::SocketCounts) {
     ui.horizontal(|ui| {
         chip(ui, Source::Socket);
+        if !socket.open {
+            ui.label(format!("{} · opens after the first frame", socket.addr));
+            return;
+        }
         let n = socket.connections;
         ui.label(format!(
             "{} · {n} connection{}",
@@ -398,7 +402,7 @@ pub(crate) fn changes(arrival: &Arrival, before: Option<&Arrival>) -> String {
 mod tests {
     use super::super::expression_feed::{FeedRecord, SocketCounts};
     use super::*;
-    use flint_debug_ui::DebugPanel;
+    use flint_package::DebugPanel;
 
     fn arrival(at: f64, json: &str) -> Arrival {
         Arrival {
@@ -461,6 +465,7 @@ mod tests {
                 next: Some(8.0),
             }),
             socket: Some(SocketCounts {
+                open: true,
                 addr: "127.0.0.1:7777".parse().unwrap(),
                 connections: 1,
                 malformed: 2,

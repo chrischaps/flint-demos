@@ -1,5 +1,7 @@
 # Ocean
 
+> **Package:** `engine`: every game has it. Its ocean render feature is grouped in the engine's manifest as the package it becomes in a later phase, with no switch yet ([Packages](packages.md)).
+
 Flint renders an endless, physically-grounded ocean: a sum of Gerstner waves
 shaped by a JONSWAP wind-sea spectrum, drawn on a camera-following grid and
 shaded in hard cel bands. The waves are believable — real dispersion, real
@@ -102,7 +104,7 @@ mask rather than a soft blend.
 | `foam_threshold` | Jacobian threshold — higher makes more foam. |
 | `foam_noise_scale` | World-space frequency of foam breakup. |
 | `ramp_steps` | Cel bands in the diffuse ramp (1–8). |
-| `specular_strength` | Sun glint. The glint is Fresnel-weighted, so it does not smear into a white disc under the camera. |
+| `specular_strength` | Sun glint, and each point and spot light's ([Lighting: Grass and water](lighting.md#grass-and-water)). The glint is Fresnel-weighted, so it does not smear into a white disc under the camera. |
 | `band_wobble` | Noise on the band contours. 0 gives razor edges; a little wobble stops them reading as machine-made. |
 | `band_dither` / `band_dither_scale` | Halftone dot transition at band edges, in dots per meter. |
 
@@ -143,7 +145,7 @@ square to it, and the half-extents grow with the entity's world scale.
 
 Up to **four** `ocean_contact` entities foam at once. With more, the four
 nearest the camera foam, and each one left out is warned about once by name.
-Where two rings meet, the stronger shows. `examples/contact_foam.scene.toml`
+Where two rings meet, the stronger shows. [`flint-examples/contact_foam.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/contact_foam.scene.toml)
 has three hulls, each posed a different way.
 
 The churn comes from *the water's orbital velocity relative to the hull,
@@ -276,7 +278,7 @@ it likes, with or without an `ocean`.
 
 ![A tarn above the sea, a river falling into it, its outflow falling on](../images/water-bodies.png)
 
-*`examples/water_bodies.scene.toml`: the tarn sits 6 m up, the river off the
+*[`flint-examples/water_bodies.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/water_bodies.scene.toml): the tarn sits 6 m up, the river off the
 plateau falls into it, and the outflow falls on to the sea. Fast water foams
 white along its flow.*
 

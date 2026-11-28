@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/flint-core",
-    "crates/flint-wooze",
     "crates/flint-geometry",
     "crates/flint-schema",
     "crates/flint-ecs",
@@ -11,27 +10,19 @@ members = [
     "crates/flint-render",
     "crates/flint-constraint",
     "crates/flint-asset",
-    "crates/flint-asset-gen",
     "crates/flint-import",
     "crates/flint-pixels",
     "crates/flint-viewer",
+    "crates/flint-widgets",
     "crates/flint-runtime",
-    "crates/flint-physics",
+    "crates/flint-package",
     "crates/flint-player",
-    "crates/flint-audio",
-    "crates/flint-audio-worklet",
-    "crates/flint-music",
-    "crates/flint-rhythm",
-    "crates/flint-input-capture",
-    "crates/flint-animation",
     "crates/flint-script",
-    "crates/flint-particles",
-    "crates/flint-terrain",
-    "crates/flint-debug-ui",
-    "crates/flint-procgen",
-    "crates/flint-procgen-ai",
-    "crates/flint-ai-core",
     "crates/flint-cli",
+    "packages/*/crates/*",
+    # A game's launcher, which `flint build` writes for a game package with
+    # Rust (#1562, ADR 0137 decision 6): gitignored, and in no default build
+    "launch/*",
     "crates/flint-android",
     "tools/arch-analyzer",
 ]
@@ -43,7 +34,6 @@ members = [
 # too cannot build on a desktop, and then the reason goes here.
 default-members = [
     "crates/flint-core",
-    "crates/flint-wooze",
     "crates/flint-geometry",
     "crates/flint-schema",
     "crates/flint-ecs",
@@ -52,27 +42,16 @@ default-members = [
     "crates/flint-render",
     "crates/flint-constraint",
     "crates/flint-asset",
-    "crates/flint-asset-gen",
     "crates/flint-import",
     "crates/flint-pixels",
     "crates/flint-viewer",
+    "crates/flint-widgets",
     "crates/flint-runtime",
-    "crates/flint-physics",
+    "crates/flint-package",
     "crates/flint-player",
-    "crates/flint-audio",
-    "crates/flint-audio-worklet",
-    "crates/flint-music",
-    "crates/flint-rhythm",
-    "crates/flint-input-capture",
-    "crates/flint-animation",
     "crates/flint-script",
-    "crates/flint-particles",
-    "crates/flint-terrain",
-    "crates/flint-debug-ui",
-    "crates/flint-procgen",
-    "crates/flint-procgen-ai",
-    "crates/flint-ai-core",
     "crates/flint-cli",
+    "packages/*/crates/*",
     "tools/arch-analyzer",
 ]
 
@@ -85,11 +64,13 @@ authors = ["Chris"]
 [workspace.lints.clippy]
 # The root clippy.toml's list (#761): the vfs reads and `as_float` in every
 # crate the player links, the wgpu and egui seams in the crates that draw.
-# Warned here so plain `cargo clippy` names a broken rule; flint-render,
-# flint-player, flint-viewer, flint-cli and flint-debug-ui deny it in their
-# own `[lints.clippy]`, and the wasm check (scripts/wasm-check.sh) denies it
-# for everything flint-player links. A crate opts in with `[lints] workspace = true`.
-disallowed_methods = "warn"
+# Denied in every crate (#979), so `cargo clippy` and CI's clippy job fail on a
+# read past the vfs anywhere, native-only code included, not just in the wasm
+# check (scripts/wasm-check.sh). Every member takes it with
+# `[lints] workspace = true` and none has a `[lints.clippy]` of its own
+# (scripts/ci.sh holds both). A call that means it says why:
+# `#[allow(clippy::disallowed_methods)] // <reason>`.
+disallowed_methods = "deny"
 
 [workspace.dependencies]
 # Core dependencies
@@ -100,6 +81,8 @@ toml = "0.8"
 indexmap = { version = "2", features = ["serde"] }
 toml_edit = "0.22"
 thiserror = "2.0"
+# A package manifest's versions and requirements (ADR 0136, #1331)
+semver = "1"
 anyhow = "1.0"
 
 # ECS
@@ -175,6 +158,8 @@ android_logger = "0.14"
 log = "0.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+# ETW events a sampler's timeline shows (Windows; the player's hitch marks, #1250)
+tracelogging = "1.2"
 
 # HTTP
 ureq = { version = "3", features = ["json"] }
@@ -201,10 +186,14 @@ egui = "0.36.2"
 egui-wgpu = "0.36.2"
 egui-winit = "0.36.2"
 egui-snarl = "0.12.0"
+# egui's own font reader (epaint 0.36's version and features): the player
+# opens a project face with it first, so a file egui can't parse is a
+# warning and not egui's panic (#1262). Bump it with egui.
+skrifa = { version = "0.44", default-features = false, features = ["std", "autohint_shaping"] }
 
 # Internal crates
 flint-core = { path = "crates/flint-core" }
-flint-wooze = { path = "crates/flint-wooze" }
+flint-wooze = { path = "packages/living/crates/flint-wooze" }
 flint-geometry = { path = "crates/flint-geometry" }
 flint-schema = { path = "crates/flint-schema" }
 flint-ecs = { path = "crates/flint-ecs" }
@@ -215,27 +204,52 @@ flint-constraint = { path = "crates/flint-constraint" }
 flint-asset = { path = "crates/flint-asset" }
 flint-import = { path = "crates/flint-import" }
 flint-pixels = { path = "crates/flint-pixels" }
-flint-viewer = { path = "crates/flint-viewer" }
+# Its `living` feature went with the living package's move (#1558): the field
+# clocks are the package's, through `field_clocks::SceneFields`
+flint-viewer = { path = "crates/flint-viewer", default-features = false }
+flint-widgets = { path = "crates/flint-widgets" }
 flint-runtime = { path = "crates/flint-runtime" }
-flint-physics = { path = "crates/flint-physics" }
+# The physics package (#1617): its crate in its folder
+flint-physics = { path = "packages/physics/crates/flint-physics" }
+# The first-person package (#1618): the character controller, on physics
+flint-first-person = { path = "packages/first-person/crates/flint-first-person" }
+flint-package = { path = "crates/flint-package" }
 # The crates that open devices take default-features = false here, so a
 # dependent says which devices it wants (#221): `device` (sound) on
-# flint-audio, flint-music and flint-rhythm, `gamepad` on flint-input-capture, and
+# flint-audio, flint-music, flint-rhythm and flint-rhythm-game, `gamepad` on
+# flint-input-capture and flint-rhythm-game, and
 # `audio` / `gamepad` / `debug-hud` on flint-player.
-flint-audio = { path = "crates/flint-audio", default-features = false }
-flint-audio-worklet = { path = "crates/flint-audio-worklet" }
-flint-music = { path = "crates/flint-music", default-features = false }
-flint-rhythm = { path = "crates/flint-rhythm", default-features = false }
-flint-input-capture = { path = "crates/flint-input-capture", default-features = false }
-flint-animation = { path = "crates/flint-animation" }
+flint-audio = { path = "packages/audio/crates/flint-audio", default-features = false }
+flint-audio-worklet = { path = "packages/audio/crates/flint-audio-worklet" }
+flint-music = { path = "packages/music/crates/flint-music", default-features = false }
+flint-rhythm = { path = "packages/rhythm/crates/flint-rhythm", default-features = false }
+flint-input-capture = { path = "packages/rhythm/crates/flint-input-capture", default-features = false }
+# The rhythm package's parts (#1556): `player`, the chart judge's
+# subsystem, and `cli`, `flint music calibrate|chart`
+flint-rhythm-game = { path = "packages/rhythm/crates/flint-rhythm-game", default-features = false }
+# The animation package's core (ADR 0139, #1620): its `player` feature is the
+# subsystem, the `animation` and `tween` modules and the clip-kind point
+flint-animation = { path = "packages/animation/crates/flint-animation", default-features = false }
+# The flipbook package (ADR 0139 section 6): sprite-sheet clips on its clock
+flint-flipbook = { path = "packages/flipbook/crates/flint-flipbook", default-features = false }
+# The rig package (ADR 0139, #1621): skeletons, node clips, blending and IK
+# as clip kinds; `player` registers them, `cli` is the model previewer
+flint-rig = { path = "packages/rig/crates/flint-rig", default-features = false }
 flint-script = { path = "crates/flint-script" }
-flint-asset-gen = { path = "crates/flint-asset-gen" }
-flint-particles = { path = "crates/flint-particles" }
-flint-terrain = { path = "crates/flint-terrain" }
-flint-procgen = { path = "crates/flint-procgen" }
-flint-procgen-ai = { path = "crates/flint-procgen-ai" }
-flint-ai-core = { path = "crates/flint-ai-core" }
-flint-debug-ui = { path = "crates/flint-debug-ui", default-features = false }
+flint-asset-gen = { path = "packages/ai/crates/flint-asset-gen" }
+flint-particles = { path = "packages/particles/crates/flint-particles" }
+# The terrain package (#1623): its `player` feature is the scene binder, the
+# subsystem and the `terrain` module; `cli` the terrain editor; `render` the
+# chunks built into a renderer, which both turn on
+flint-terrain = { path = "packages/terrain/crates/flint-terrain", default-features = false }
+# Its `living` feature (the [wooze] table's field and knob checks) is the
+# living package's to turn on (#1516)
+flint-procgen = { path = "packages/procgen/crates/flint-procgen", default-features = false }
+flint-procgen-cli = { path = "packages/procgen/crates/flint-procgen-cli" }
+flint-living = { path = "packages/living/crates/flint-living" }
+flint-procgen-ai = { path = "packages/ai/crates/flint-procgen-ai" }
+flint-ai-core = { path = "packages/ai/crates/flint-ai-core" }
+flint-debug-ui = { path = "packages/debug-hud/crates/flint-debug-ui", default-features = false }
 flint-player = { path = "crates/flint-player", default-features = false }
 flint-android = { path = "crates/flint-android" }
 
@@ -256,7 +270,7 @@ debug = false
 
 # A debug build optimizes what loads a texture (#326), so that `flint render`
 # of a scene with a big model takes seconds, not a minute. A debug render of
-# examples/style_mask.scene.toml (a 32 MB bench with three 4K textures, a
+# flint-examples/style_mask.scene.toml (a 32 MB bench with three 4K textures, a
 # 9.5 MB lantern) spent 18.6 of its 21 s loading models: 11.5 s box-filtering
 # mip chains, 2.1 s widening RGB to RGBA, 4 s decoding PNG and JPEG, 0.8 s
 # hashing the files. The first two moved out of flint-render into
@@ -300,7 +314,7 @@ opt-level = 3
 # HUD pass 108 to 121 ms (its monospace text at five sizes, each glyph drawn
 # once), and the hitch tools then reported their own overlay as the game's
 # hitch. Optimized it is 12 ms (8 to 44 on the metronome), and the graph
-# alone 3.6 ms, against 18 to 55 (examples/looks.scene.toml, RTX 5070 Laptop). A game's own text at a size it
+# alone 3.6 ms, against 18 to 55 (flint-examples/looks.scene.toml, RTX 5070 Laptop). A game's own text at a size it
 # hasn't drawn yet goes the same way. Like the decoders above it changes no
 # pixel (the HUD text goldens pass unchanged): no float maths is reordered.
 [profile.dev.package.epaint]
@@ -348,7 +362,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 
-# The AudioWorklet's mixer (#136, crates/flint-audio-worklet): its own small
+# The AudioWorklet's mixer (#136, packages/audio/crates/flint-audio-worklet): its own small
 # wasm, run on the audio thread against a deadline, so it is built for speed,
 # not bytes, in every build of the page (Trunk.toml's pre_build hook).
 [profile.worklet]

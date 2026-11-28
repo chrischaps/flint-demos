@@ -21,12 +21,15 @@
 //! makes `<out>/<shot>/<take>.mp4` with ffmpeg when it is on PATH.
 //!
 //! This was the showcase film's `tools/showcase/capture.py` and
-//! `compare.py`; the film's list is `tools/showcase/film.toml`, now in this
-//! format.
+//! `compare.py`; the film's list, in this format, lives with the film in
+//! flint-examples since #984, beside its set since #1195:
+//! `flint-examples/film/film.toml`.
 
 use super::capture_compare::{compare_folders, Comparison};
+use super::capture_disk::{self as disk, Room};
 use crate::output::{self, progress, say};
 use anyhow::{bail, Context, Result};
+use flint_core::project::clean_path;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -85,6 +88,15 @@ pub struct CaptureArgs {
     /// Print the takes, their frames and command lines, and capture nothing
     #[arg(long)]
     pub dry_run: bool,
+
+    /// Capture even when the estimate passes 90% of the disk's free space
+    #[arg(long)]
+    pub no_disk_check: bool,
+
+    /// Fail a take whose player found no schemas or had a script error
+    /// (without it the summary names such takes and the run still passes)
+    #[arg(long)]
+    pub strict: bool,
 
     /// Schema directories for the player (the whole list; default: the
     /// scene's project's flint.toml)
@@ -173,7 +185,8 @@ pub struct Shot {
     pub scene: String,
     pub seconds: f64,
     pub title: Option<String>,
-    #[serde(default)]
+    /// Lines kept in `take.json`: a list, or a string as one line (#1702)
+    #[serde(default, deserialize_with = "one_or_many")]
     pub notes: Vec<String>,
     pub fps: Option<u32>,
     pub width: Option<u32>,
@@ -187,6 +200,23 @@ pub struct Shot {
     pub args: Vec<String>,
     #[serde(default)]
     pub take: Vec<Take>,
+}
+
+/// `notes = "x"` reads as `notes = ["x"]`.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Notes {
+        One(String),
+        Many(Vec<String>),
+    }
+    match Notes::deserialize(d) {
+        Ok(Notes::One(line)) => Ok(vec![line]),
+        Ok(Notes::Many(lines)) => Ok(lines),
+        Err(_) => Err(serde::de::Error::custom(
+            "notes must be a string or a list of strings",
+        )),
+    }
 }
 
 /// `[[shot.take]]`: one run of the shot, with what it changes.
@@ -304,6 +334,15 @@ impl TakePlan {
 
     pub fn label(&self) -> String {
         format!("{}/{}", self.shot, self.take)
+    }
+
+    /// Its frames' bytes on disk, estimated (`capture_disk::take_bytes`).
+    pub fn bytes(&self) -> f64 {
+        disk::take_bytes(self.frames(), self.width, self.height)
+    }
+
+    fn again_folder(&self) -> PathBuf {
+        self.folder.with_file_name(format!("{}.again", self.take))
     }
 
     fn step(&self) -> f64 {
@@ -446,7 +485,9 @@ pub fn plan(
         // full size; --scale shrinks pixels, never the canvas
         let points_wide = list_points * full_w as f64 / c.width as f64;
         let fps = shot.fps.unwrap_or(c.fps);
-        let scene = base.join(native(&shot.scene));
+        // Cleaned, so `../x.scene.toml` from a list in `shots/` is the
+        // scene where it is, and the player finds its project (#1703)
+        let scene = clean_path(&base.join(native(&shot.scene)));
         for take in takes {
             if !over.takes.is_empty() && !over.takes.contains(&take.name) {
                 continue;
@@ -455,7 +496,7 @@ pub fn plan(
                 .input
                 .as_ref()
                 .or(shot.input.as_ref())
-                .map(|p| base.join(native(p)));
+                .map(|p| clean_path(&base.join(native(p))));
             let mut args = c.args.clone();
             args.extend(shot.args.iter().cloned());
             args.extend(take.args.iter().cloned());
@@ -608,26 +649,28 @@ pub fn run(args: CaptureArgs) -> Result<()> {
 
     let runs = if args.verify { 2 } else { 1 };
     let frames: usize = plans.iter().map(TakePlan::frames).sum::<usize>() * runs;
-    // A 4K PNG of the showcase film averaged 7 MB (#436); say 8 MB
-    let bytes: f64 = plans
-        .iter()
-        .map(|p| p.frames() as f64 * 8e6 * (p.width as f64 * p.height as f64) / (3840.0 * 2160.0))
-        .sum::<f64>()
-        * runs as f64;
+    let bytes = plans.iter().map(TakePlan::bytes).sum::<f64>() * runs as f64;
+    let room = room_for(&out, &plans, args.verify);
     let header = format!(
-        "{title}: {} takes, {frames} frames{}, into {} (~{:.1} GB)",
+        "{title}: {} takes, {frames} frames{}, into {} (~{:.1} GB{})",
         plans.len(),
         if args.verify { " (each twice)" } else { "" },
         shown(&out),
-        bytes / 1e9
+        bytes / 1e9,
+        room.map(|r| format!(", {} free there", disk::size(r.free as f64)))
+            .unwrap_or_default()
     );
 
     let flint = std::env::current_exe().context("finding the flint executable")?;
     if args.dry_run {
-        return dry_run(&header, &out, &plans, &flint, &args);
+        return dry_run(&header, &out, &plans, &flint, &args, room);
     }
     if args.encode.is_some() && !ffmpeg_present() {
         bail!("--encode needs ffmpeg on PATH (https://ffmpeg.org/download.html)");
+    }
+    // A disk that fills mid-run leaves a take half-written hours in (#1196)
+    if let Some(room) = room.filter(|r| !r.fits() && !args.no_disk_check) {
+        bail!("{}", wont_fit(&room, &out, &plans, &args));
     }
 
     say!("{header}");
@@ -637,7 +680,7 @@ pub fn run(args: CaptureArgs) -> Result<()> {
         let mut record = capture_take(p, &p.folder, &flint, &args)?;
         failed |= !record.ok;
         if args.verify {
-            let again = p.folder.with_file_name(format!("{}.again", p.take));
+            let again = p.again_folder();
             let second = capture_take(p, &again, &flint, &args)?;
             failed |= !second.ok;
             let cmp = compare_folders(&p.folder, &again)?;
@@ -690,8 +733,15 @@ pub fn run(args: CaptureArgs) -> Result<()> {
                 .is_some_and(|(c, _)| !c.same_within(args.tolerance))
         })
         .count();
+    // A take that made its frames from a scene that lost its project, or
+    // whose scripts failed, is named, never passed off as a good one (#1703)
+    let warned: Vec<String> = records
+        .iter()
+        .filter(|r| r.ok && !r.warnings.is_empty())
+        .map(|r| format!("{}: {}", r.plan.label(), r.warnings.join("; ")))
+        .collect();
     let summary = if !failed {
-        format!(
+        let mut line = format!(
             "captured {} takes{}",
             records.len(),
             if args.verify {
@@ -699,7 +749,15 @@ pub fn run(args: CaptureArgs) -> Result<()> {
             } else {
                 ""
             }
-        )
+        );
+        if !warned.is_empty() {
+            line.push_str(&format!(
+                "; {} of them warned (--strict fails them): {}",
+                warned.len(),
+                warned.join(", ")
+            ));
+        }
+        line
     } else {
         let mut parts = Vec::new();
         if bad > 0 {
@@ -711,6 +769,9 @@ pub fn run(args: CaptureArgs) -> Result<()> {
         if parts.is_empty() {
             parts.push("an encode failed".into());
         }
+        if !warned.is_empty() {
+            parts.push(format!("{} warned: {}", warned.len(), warned.join(", ")));
+        }
         parts.join("; ")
     };
     say!("{summary}");
@@ -720,6 +781,7 @@ pub fn run(args: CaptureArgs) -> Result<()> {
             "title": title,
             "out": out.display().to_string(),
             "takes": records.iter().map(|r| r.json()).collect::<Vec<_>>(),
+            "warned": warned,
             "failed": failed,
             "summary": summary,
         })
@@ -731,18 +793,99 @@ pub fn run(args: CaptureArgs) -> Result<()> {
     }
 }
 
+/// The run's need against the free space of the disk under `out`, or
+/// `None` where the platform can't say (#1196).
+fn room_for(out: &Path, plans: &[TakePlan], verify: bool) -> Option<Room> {
+    let free = disk::free_bytes(out)?;
+    let once: f64 = plans.iter().map(TakePlan::bytes).sum();
+    // With --verify a take's second run lives beside it only until the two
+    // compare; one that matched is deleted before the next take
+    let again = if verify {
+        plans.iter().map(TakePlan::bytes).fold(0.0, f64::max)
+    } else {
+        0.0
+    };
+    // Each take's folder (and its .again) is emptied before it is written
+    let reclaimed = plans
+        .iter()
+        .flat_map(|p| [p.folder.clone(), p.again_folder()])
+        .filter(|f| holds_a_take(f))
+        .map(|f| disk::bytes_under(&f))
+        .sum();
+    Some(Room {
+        need: once + again,
+        free,
+        reclaimed,
+    })
+}
+
+/// Why a run won't fit, and the ways out.
+fn wont_fit(room: &Room, out: &Path, plans: &[TakePlan], args: &CaptureArgs) -> String {
+    let mut text = format!(
+        "this capture won't fit: it needs ~{} at once, and the disk under {} has {} free \
+         (a run may fill {:.0}% of it",
+        disk::size(room.need),
+        shown(out),
+        disk::size(room.free as f64),
+        disk::FILL * 100.0
+    );
+    // Old player logs alone aren't worth a word
+    if room.reclaimed >= 1_000_000 {
+        text.push_str(&format!(
+            ", plus the {} of old takes it replaces",
+            disk::size(room.reclaimed as f64)
+        ));
+    }
+    text.push_str(")\nways out:");
+    let mut ways: Vec<(String, String)> = Vec::new();
+    if args.width.is_some() || args.height.is_some() {
+        ways.push(("--width/--height".into(), "smaller frames".into()));
+    } else if let Some((s, need)) = room.scale_that_fits() {
+        ways.push((
+            format!("--scale {}", args.scale * s),
+            format!("~{}: smaller frames, the same layout", disk::size(need)),
+        ));
+    }
+    let mut shots: Vec<(&str, f64)> = Vec::new();
+    for p in plans {
+        match shots.iter_mut().find(|(id, _)| *id == p.shot) {
+            Some((_, b)) => *b += p.bytes(),
+            None => shots.push((&p.shot, p.bytes())),
+        }
+    }
+    if shots.len() > 1 {
+        // The first of equals: max_by would name the last
+        if let Some((id, b)) = shots.iter().rev().max_by(|a, b| a.1.total_cmp(&b.1)) {
+            ways.push((
+                "--shot <id>".into(),
+                format!("fewer shots (the largest, {id}, is ~{})", disk::size(*b)),
+            ));
+        }
+    }
+    ways.push(("--out <dir>".into(), "a disk with more room".into()));
+    ways.push(("--no-disk-check".into(), "capture anyway".into()));
+    for (flag, what) in ways {
+        text.push_str(&format!("\n  {flag:<17} {what}"));
+    }
+    text
+}
+
 fn dry_run(
     header: &str,
     out: &Path,
     plans: &[TakePlan],
     flint: &Path,
     args: &CaptureArgs,
+    room: Option<Room>,
 ) -> Result<()> {
     let exe = flint
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "flint".into());
     let mut text = format!("{header}\n");
+    if let Some(r) = room.filter(|r| !r.fits()) {
+        text.push_str(&format!("{}\n", wont_fit(&r, out, plans, args)));
+    }
     let mut takes = Vec::new();
     for p in plans {
         let input = p.input.as_ref().map(|_| p.folder.join("input.txt"));
@@ -778,7 +921,17 @@ fn dry_run(
     }
     output::emit(&output::Answer::new(
         text,
-        json!({ "dry_run": true, "out": out.display().to_string(), "takes": takes }),
+        json!({
+            "dry_run": true,
+            "out": out.display().to_string(),
+            "disk": room.map(|r| json!({
+                "need_bytes": r.need.round() as u64,
+                "free_bytes": r.free,
+                "reclaimed_bytes": r.reclaimed,
+                "fits": r.fits(),
+            })),
+            "takes": takes,
+        }),
     ))
 }
 
@@ -789,10 +942,36 @@ struct Record {
     exit_code: Option<i32>,
     wall_seconds: f64,
     ok: bool,
+    /// What the player's log says went wrong in a take that still made its
+    /// frames (#1703): [`take_warnings`]
+    warnings: Vec<String>,
     command: Vec<String>,
     folder: PathBuf,
     verify: Option<(Comparison, Value)>,
     encoded: Option<PathBuf>,
+}
+
+/// What in a take's `player.log` means the take may not be the scene as
+/// written, though it made every frame (#1703): the player found no schema
+/// directory (so no flint.toml: the scene played outside its project, and
+/// its `load_data` / `load_ui` paths read from the wrong folder), or a
+/// script failed. Each is one line for the run's summary.
+pub fn take_warnings(log: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if log.contains("No schemas directories found") {
+        found.push("the player found no schemas (no flint.toml above the scene?)".to_string());
+    }
+    // The exit report's `[script] N errors (M times in all)`
+    let errors = log.lines().find_map(|line| {
+        let rest = &line[line.find("[script] ")? + "[script] ".len()..];
+        let (n, after) = rest.split_once(' ')?;
+        let n: usize = n.parse().ok()?;
+        after.starts_with("error").then_some(n)
+    });
+    if let Some(n) = errors {
+        found.push(format!("{n} script error{}", if n == 1 { "" } else { "s" }));
+    }
+    found
 }
 
 impl Record {
@@ -816,6 +995,7 @@ impl Record {
             "points_wide": round(p.points_wide, 3),
             "wall_seconds": round(self.wall_seconds, 1),
             "exit_code": self.exit_code,
+            "warnings": self.warnings,
             "engine": env!("CARGO_PKG_VERSION"),
             "command": self.command,
         })
@@ -842,18 +1022,26 @@ fn round(v: f64, places: i32) -> f64 {
 
 /// Empties `folder` for a take, refusing one that holds anything but a
 /// past take's files.
+/// Whether `folder` is a take's, which a capture may empty: empty, or
+/// holding a `take.json`, or only frames and a player log.
+fn holds_a_take(folder: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    let entries: Vec<_> = entries
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.is_empty()
+        || entries.iter().any(|n| n == "take.json")
+        || entries
+            .iter()
+            .all(|n| n.starts_with("frame_") || n == "player.log")
+}
+
 fn fresh_folder(folder: &Path) -> Result<()> {
     if folder.exists() {
-        let entries: Vec<_> = std::fs::read_dir(folder)?
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        let a_take = entries.is_empty()
-            || entries.iter().any(|n| n == "take.json")
-            || entries
-                .iter()
-                .all(|n| n.starts_with("frame_") || n == "player.log");
-        if !a_take {
+        if !holds_a_take(folder) {
             bail!(
                 "{} holds files that aren't a take's; capture into another --out",
                 folder.display()
@@ -893,7 +1081,9 @@ fn capture_take(p: &TakePlan, folder: &Path, flint: &Path, args: &CaptureArgs) -
         .with_context(|| format!("running {}", flint.display()))?;
     let wall_seconds = started.elapsed().as_secs_f64();
     let frames = frame_files(folder)?.len();
-    let ok = status.success() && frames == p.frames();
+    let warnings = take_warnings(&String::from_utf8_lossy(&std::fs::read(&log_path)?));
+    let made = status.success() && frames == p.frames();
+    let ok = made && (warnings.is_empty() || !args.strict);
     let exe = flint
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -904,6 +1094,7 @@ fn capture_take(p: &TakePlan, folder: &Path, flint: &Path, args: &CaptureArgs) -
         exit_code: status.code(),
         wall_seconds,
         ok,
+        warnings,
         command: std::iter::once(exe).chain(words).collect(),
         folder: folder.to_path_buf(),
         verify: None,
@@ -913,10 +1104,14 @@ fn capture_take(p: &TakePlan, folder: &Path, flint: &Path, args: &CaptureArgs) -
         folder.join("take.json"),
         serde_json::to_string_pretty(&record.take_json())?,
     )?;
-    let status_word = if ok {
+    let status_word = if ok && record.warnings.is_empty() {
         "ok".to_string()
+    } else if ok {
+        format!("ok, but {}", record.warnings.join("; "))
     } else if !status.success() {
         format!("FAILED (exit {:?})", status.code())
+    } else if made {
+        format!("FAILED (--strict: {})", record.warnings.join("; "))
     } else {
         "FAILED (frame count)".to_string()
     };
@@ -930,7 +1125,7 @@ fn capture_take(p: &TakePlan, folder: &Path, flint: &Path, args: &CaptureArgs) -
             .replace('\\', "/"),
         p.frames()
     );
-    if !ok {
+    if !ok || !record.warnings.is_empty() {
         say!("    see {}", shown(&log_path));
     }
     Ok(record)
@@ -1074,6 +1269,59 @@ fps = 20
         assert!(plans[1].folder.ends_with("looks/noir"));
     }
 
+    /// #1703: the list is in `/game/shots/`, its scene `../relief.scene.toml`.
+    /// The player is handed `/game/relief.scene.toml`, never
+    /// `/game/shots/../relief.scene.toml`, whose walk up found no project.
+    #[test]
+    fn a_scene_named_from_a_subfolder_is_handed_over_cleaned() {
+        let list = ShotList::parse(
+            "[[shot]]\nid = \"a\"\nscene = \"../relief.scene.toml\"\nseconds = 1\n\
+             input = \"./../tour/a.input.txt\"\n",
+        )
+        .unwrap();
+        let (_, plans) = plan(&list, Path::new("/game/shots/relief.shots.toml"), &over()).unwrap();
+        // (on Windows the list's folder comes back on the working drive)
+        let scene = &plans[0].scene;
+        assert!(
+            scene.ends_with("game/relief.scene.toml"),
+            "{}",
+            scene.display()
+        );
+        assert!(!scene.ends_with("shots/../relief.scene.toml"));
+        let input = plans[0].input.as_deref().unwrap();
+        assert!(
+            input.ends_with("game/tour/a.input.txt"),
+            "{}",
+            input.display()
+        );
+        let words = plans[0].play_words(Path::new("o"), None, &[], &[]);
+        assert!(!words[1].contains(".."), "{}", words[1]);
+        // What the take still keeps: the scene as the list wrote it
+        assert_eq!(plans[0].scene_named, "../relief.scene.toml");
+    }
+
+    /// A take that made every frame but whose player found no schemas or had
+    /// a script error says so, in the player's own words as they log them
+    #[test]
+    fn a_take_whose_player_found_no_schemas_or_failed_a_script_is_named() {
+        let lost = "2026-11-27T10:00:00Z  WARN load: No schemas directories found\n\
+                    2026-11-27T10:00:01Z  WARN flint_script::api::data: load_data('tour.toml') failed\n\
+                    2026-11-27T10:00:09Z  INFO report: [script] 2 errors (40 times in all)\n\
+                    2026-11-27T10:00:09Z  INFO report: [script]   scripts/director.rhai:12: ...\n";
+        assert_eq!(
+            take_warnings(lost),
+            [
+                "the player found no schemas (no flint.toml above the scene?)",
+                "2 script errors"
+            ]
+        );
+        let one = "INFO report: [script] 1 error (1 time in all)\n";
+        assert_eq!(take_warnings(one), ["1 script error"]);
+        let clean = "INFO load: Loaded relief: 40 entities; no warnings\n\
+                     INFO report: [script] no errors\n";
+        assert!(take_warnings(clean).is_empty());
+    }
+
     #[test]
     fn scale_keeps_the_canvas_and_filters_pick_takes() {
         let list = ShotList::parse(LIST).unwrap();
@@ -1146,6 +1394,31 @@ fps = 20
     }
 
     #[test]
+    fn notes_are_a_list_or_one_string() {
+        let shot = "[[shot]]
+id = \"a\"
+scene = \"s.scene.toml\"
+seconds = 2
+";
+        let notes = |line: &str| {
+            let list = ShotList::parse(&format!(
+                "{shot}{line}
+"
+            ))?;
+            let (_, plans) = plan(&list, Path::new("shots.toml"), &over())?;
+            anyhow::Ok(plans[0].notes.clone())
+        };
+        assert_eq!(
+            notes("notes = \"the whole tour\"").unwrap(),
+            ["the whole tour"]
+        );
+        assert_eq!(notes("notes = [\"one\", \"two\"]").unwrap(), ["one", "two"]);
+        assert!(notes("").unwrap().is_empty());
+        let err = format!("{:#}", notes("notes = 3").unwrap_err());
+        assert!(err.contains("a string or a list of strings"), "{err}");
+    }
+
+    #[test]
     fn a_minimal_list_takes_the_defaults() {
         let list = ShotList::parse("[[shot]]\nid = \"a\"\nscene = \"s.scene.toml\"\nseconds = 2\n")
             .unwrap();
@@ -1184,17 +1457,30 @@ fps = 20
         assert!(words.iter().any(|w| w.ends_with("frame_%04d.png")));
     }
 
+    /// A list shaped like the showcase film's (flint-examples'
+    /// `film/film.toml` since #1195: a 4K master laid out on a
+    /// 1920-point canvas, scenes named from the list's folder, a beat shot
+    /// two ways), over the frozen fixture scenes: every take plans, each
+    /// scene is found, and a point is two pixels.
     #[test]
-    fn the_film_list_parses() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/showcase/film.toml");
-        let list = ShotList::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    fn a_film_shaped_list_parses_and_finds_its_scenes() {
+        // Where the list would lie; nothing is read from it
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/film/film.toml");
+        let list = ShotList::parse(
+            "[capture]\ntitle = \"Many Hands\"\nfps = 60\nwidth = 3840\nheight = 2160\n\
+             points_wide = 1920\nout = \"~/flint-film\"\n\n\
+             [[shot]]\nid = \"01_plain\"\nscene = \"../../tests/fixtures/scenes/pbr_test.scene.toml\"\n\
+             seconds = 6.0\n\n\
+             [[shot]]\nid = \"02_type\"\nscene = \"../../tests/fixtures/scenes/ascii_entities.scene.toml\"\n\
+             seconds = 14.0\n\
+             [[shot.take]]\nname = \"main\"\n\
+             [[shot.take]]\nname = \"short\"\nseconds = 4.0\n",
+        )
+        .unwrap();
         let (_, plans) = plan(&list, &path, &over()).unwrap();
-        assert!(plans.len() >= 13, "{}", plans.len());
+        assert_eq!(plans.len(), 3, "{}", plans.len());
         for p in &plans {
             assert!(p.scene.is_file(), "{}: {}", p.label(), p.scene.display());
-            if let Some(i) = &p.input {
-                assert!(i.is_file(), "{}: {}", p.label(), i.display());
-            }
         }
         assert_eq!(plans[0].pixels_per_point, 2.0);
     }

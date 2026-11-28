@@ -1,5 +1,7 @@
 # Rendering
 
+> **Package:** `engine`, the kernel: every game has it ([Packages](packages.md)).
+
 Flint uses wgpu 30 for cross-platform GPU rendering, providing physically-based rendering (PBR) with a Cook-Torrance BRDF, cascaded shadow mapping, optional 4x MSAA, and full glTF mesh support.
 
 ## PBR Shading
@@ -108,7 +110,7 @@ Keep a model's levels as primitives of **one mesh on one node**. A GLB with seve
 
 An entity's `lod` component caps a whole model: `draw_distance = 300` stops drawing it (and its shadow) when the camera is 300 m from its bounds. It applies to a multi-node model's nodes too.
 
-Two runtime scales serve quality settings: the **LOD scale** multiplies every `near`/`far`, so 0.5 drops models to their simpler levels at half the distance, and the **draw-distance scale** multiplies every `draw_distance`. Scripts call `set_lod_scale(s)` and `set_draw_distance_scale(s)` (applied after the frame's scripts, kept across scenes) and read them with `get_lod_scale()` and `get_draw_distance_scale()`; Rust calls `SceneRenderer::set_lod_settings`. They start at 1, or at `FLINT_LOD_SCALE` and `FLINT_DRAW_DISTANCE_SCALE`, and are clamped to 0.05 and up. `FLINT_LOD_SCALE=1000` holds every model at its first level, for comparisons. `RenderStats::lod_culled_draws` counts the draws set aside by level or distance (they're also in `culled_draws`), and `--exit-after` prints it.
+Two runtime scales serve quality settings: the **LOD scale** multiplies every `near`/`far`, so 0.5 drops models to their simpler levels at half the distance, and the **draw-distance scale** multiplies every `draw_distance`. They are the [quality settings](quality-settings.md)' `lod_scale` and `draw_distance_scale`, so `--quality lod_scale=0.5,draw_distance_scale=2`, the web page's `?quality=` and a script's `set_quality(#{ lod_scale: 0.5 })` set them like any other key. Scripts also call `set_lod_scale(s)` and `set_draw_distance_scale(s)` (applied after the frame's scripts, kept across scenes) and read them with `get_lod_scale()` and `get_draw_distance_scale()`; Rust calls `SceneRenderer::set_lod_settings`. They start at 1, or at their aliases `FLINT_LOD_SCALE` and `FLINT_DRAW_DISTANCE_SCALE` when `--quality` doesn't give them, and are clamped to 0.05 and up. `FLINT_LOD_SCALE=1000` holds every model at its first level, for comparisons. `RenderStats::lod_culled_draws` counts the draws set aside by level or distance (they're also in `culled_draws`), and `--exit-after` prints it.
 
 ## Skinned Mesh Pipeline
 
@@ -117,7 +119,7 @@ For skeletal animation, the renderer provides a separate GPU pipeline that appli
 **How it works:**
 
 1. `flint-import` extracts joint indices and weights from glTF skins alongside the mesh data
-2. `flint-animation` evaluates keyframes and computes bone matrices each frame (local pose -> global hierarchy -> inverse bind matrix)
+2. `flint-rig` (the `rig` package's, on the `animation` package's clock) evaluates keyframes and computes bone matrices each frame (local pose -> global hierarchy -> inverse bind matrix)
 3. The renderer uploads bone matrices to a **per-entity** storage buffer and applies them in the vertex shader
 
 **Key types:**
@@ -202,7 +204,7 @@ A glTF material with `"doubleSided": true` is drawn from both sides (#623). That
 
 ![Two palms built alike, their fronds single cards seen from below: the left palm's material is doubleSided](../images/double-sided-palms.png)
 
-*`examples/double_sided.scene.toml`: the same palm twice, each frond one strip of cards wound with its face up, seen from under the crowns. The left palm's frond material is `doubleSided`, so every underside draws. The right palm's isn't, so only the fronds that face the camera are left.*
+*[`flint-examples/double_sided.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/double_sided.scene.toml): the same palm twice, each frond one strip of cards wound with its face up, seen from under the crowns. The left palm's frond material is `doubleSided`, so every underside draws. The right palm's isn't, so only the fronds that face the camera are left.*
 
 A double-sided material:
 
@@ -313,7 +315,7 @@ fn on_update() {
 }
 ```
 
-`examples/emissive_recolor.scene.toml` is five figures of one skinned GLB, whose joints have no emission of their own, and two lanterns whose glass glows through a texture, all walking one palette a stage every 2.5 s under a moon that still lights them (`flint render examples/emissive_recolor.scene.toml --scripts --time 0..10 --fps 12 -o glow.gif`).
+[`flint-examples/emissive_recolor.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/emissive_recolor.scene.toml) is five figures of one skinned GLB, whose joints have no emission of their own, and two lanterns whose glass glows through a texture, all walking one palette a stage every 2.5 s under a moon that still lights them (`flint render flint-examples/emissive_recolor.scene.toml --scripts --time 0..10 --fps 12 -o glow.gif`).
 
 ![Five figures from one GLB, their joints glowing magenta to cyan along the row, under moonlight](../images/emissive-recolor.png)
 
@@ -365,6 +367,8 @@ The renderer provides eight shading modes, selected from the **Shading** combo i
 | **Style Edges** | `edges` | The ASCII style's edges: each edge pixel by its source (depth, crease, styled outline) and each glyph cell's decision with its edge length (needs post-processing; see [Stylize Passes](stylize-passes.md#edges)) |
 
 Both wireframe modes draw skinned meshes in their animated pose; rigged models used to get no lines at all in the overlay and vanished in wireframe-only.
+
+A terrain takes every shading mode too. In the two wireframe modes its triangles are dark lines and each chunk's border is amber, so the chunk grid can be seen, along with which chunks the camera culled. In wireframe-only the hills still hide the lines and meshes behind them. Normals, depth, UV, unlit and metal/rough show what the meshes' modes show: the UV is the terrain-wide one the splat map reads, and unlit is the splat's blend of the four layers. Until #1692 the terrain ignored all of these: wireframe-only dropped it, and the others drew it lit. See [Terrain](terrain.md#rendering).
 
 Additional overlays:
 

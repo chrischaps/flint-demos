@@ -17,6 +17,7 @@
 
 use super::SceneRenderer;
 use crate::camera::Camera;
+use crate::gpu_counts::CountedDevice;
 use crate::panels::{panel_camera, PanelCompositor, PanelLayout, PanelRect};
 use crate::postprocess::{PostProcessConfig, PostProcessResources};
 use std::collections::HashMap;
@@ -46,7 +47,6 @@ struct PanelView {
     color_view: wgpu::TextureView,
     depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
-    depth_id: u64,
     picture_bind: wgpu::BindGroup,
     slot: ViewSlot,
 }
@@ -97,7 +97,7 @@ impl SceneRenderer {
                     if !spec.has_own_look() {
                         return None;
                     }
-                    match resolve_panel_post(base.as_ref(), spec, &scope) {
+                    match resolve_panel_post(base.as_ref(), spec, &scope, &self.styles) {
                         Ok(config) => Some(config),
                         Err(e) => {
                             tracing::warn!(
@@ -215,6 +215,10 @@ impl SceneRenderer {
         let posts = std::mem::take(&mut self.panel_state.posts);
         let last = layout.panels.len() - 1;
         let mut submissions = 0;
+        // A described page names the camera its panels' are made from (#1176)
+        if let Some(log) = &mut self.frame_log {
+            log.page_camera = Some(crate::frame_replay::CameraState::of(camera));
+        }
         for (i, (spec, rect)) in layout.panels.iter().zip(&rects).enumerate() {
             let size = rect.size();
             let fits = views.get(&spec.name).is_some_and(|v| {
@@ -249,7 +253,7 @@ impl SceneRenderer {
             });
             let frame_config = own.map(|c| std::mem::replace(&mut self.postprocess_config, c));
             self.swap_view(&mut view.slot);
-            let depth = crate::bind_cache::DepthTarget::new(&view.depth_view, view.depth_id);
+            let depth = crate::bind_cache::DepthTarget::new(&view.depth_view);
             // A described frame names each panel's view (#1084)
             if let Some(log) = &mut self.frame_log {
                 log.panels.push(spec.name.clone());
@@ -309,6 +313,7 @@ impl SceneRenderer {
                 timer: None,
                 log: self.frame_log.take(),
                 taps: Some(taps),
+                knobs: None,
             };
             self.tap_pass(device, &mut scopes, encoder, "Panels");
             self.frame_log = scopes.log;
@@ -335,7 +340,7 @@ impl SceneRenderer {
             height: size.1,
             depth_or_array_layers: 1,
         };
-        let color = device.create_texture(&wgpu::TextureDescriptor {
+        let color = device.create_texture_counted(&wgpu::TextureDescriptor {
             label: Some("Panel Picture"),
             size: extent,
             mip_level_count: 1,
@@ -349,7 +354,7 @@ impl SceneRenderer {
             view_formats: &[],
         });
         let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth = device.create_texture(&wgpu::TextureDescriptor {
+        let depth = device.create_texture_counted(&wgpu::TextureDescriptor {
             label: Some("Panel Depth"),
             size: extent,
             mip_level_count: 1,
@@ -377,7 +382,6 @@ impl SceneRenderer {
             color_view,
             depth,
             depth_view,
-            depth_id: crate::bind_cache::new_depth_id(),
             picture_bind,
             slot,
         }
@@ -407,6 +411,7 @@ fn resolve_panel_post(
     base: Option<&flint_scene::PostProcessDef>,
     spec: &crate::panels::PanelSpec,
     scope: &flint_core::project::AssetScope,
+    styles: &crate::stylize::StyleRegistry,
 ) -> Result<PostProcessConfig, String> {
     let mut def = match base {
         Some(def) => crate::look::resolve_in(def, def.look.as_deref(), scope)?,
@@ -419,5 +424,7 @@ fn resolve_panel_post(
     if let Some(keys) = &spec.post_process {
         def = crate::look::overlay(Some(&def), keys)?;
     }
-    Ok(crate::postprocess::post_process_config_from_def(&def))
+    Ok(crate::postprocess::post_process_config_from_def(
+        &def, styles,
+    ))
 }

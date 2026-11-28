@@ -1,0 +1,60 @@
+# Relief, stratum 3 of 7: the island's recipe up to height layer 3.
+# Written by tools/strata.py. The terrain names its stratum's recipe, which
+# the engine bakes as the scene loads.
+# Left and right step through the strata; Escape goes back to the island.
+# scripts/strata.rhai knows which stratum this is from the scene's file name.
+
+[scene]
+name = "Relief: stratum 3"
+version = "1.0"
+description = "The island's recipe cut after height layer 3, for watching the land built a layer at a time"
+input_config = "../relief.input.toml"
+
+[camera]
+position = [-170.0, 190.0, 170.0]
+target = [10.0, 0.0, 5.0]
+fov = 50.0
+
+[environment]
+ambient_sky = [0.42, 0.48, 0.58]
+ambient_ground = [0.16, 0.14, 0.11]
+
+[entities.sky.sky]
+zenith_color = [0.20, 0.36, 0.66, 1.0]
+horizon_color = [0.74, 0.70, 0.64, 1.0]
+haze_color = [0.96, 0.78, 0.58, 0.3]
+cloud_coverage = 0.35
+
+[entities.sun.light]
+type = "directional"
+direction = [0.55, 0.62, 0.30]
+color = [1.0, 0.93, 0.80]
+intensity = 2.6
+
+[post_process]
+exposure = 1.05
+ssao_enabled = true
+fog_enabled = true
+fog_color = [0.72, 0.76, 0.80]
+fog_density = 0.0006
+fog_start = 180.0
+fog_end = 1400.0
+
+[entities.sea.ocean]
+amplitude = 0.35
+wavelength_min = 1.0
+wavelength_max = 18.0
+deep_color = [0.02, 0.10, 0.20, 1.0]
+shallow_color = [0.06, 0.30, 0.38, 1.0]
+sky_reflection_strength = 0.45
+
+[entities.island]
+archetype = "terrain"
+[entities.island.transform]
+position = [-256.0, -51.0, -256.0]
+[entities.island.terrain]
+spec = "3_region.terrain.toml"
+
+[entities.director]
+[entities.director.script]
+source = "strata.rhai"

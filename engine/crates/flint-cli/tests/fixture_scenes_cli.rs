@@ -25,12 +25,20 @@ const KEPT: &[(&str, &str, &str)] = &[
         "the golden `user-style-broken` draws a style whose WGSL fails",
     ),
     (
-        "tests/fixtures/scenes/styles/darkroom.shader.toml",
+        "crates/flint-cli/tests/golden/fixtures/styles/broken_hdr.wgsl",
         "bad-user-style",
-        "its images are borrowed by `../` path (#759), which an image option refuses; \
-         no golden loads it (#1056)",
+        "the golden `user-style-broken-hdr` draws an HDR style whose WGSL fails",
+    ),
+    (
+        "crates/flint-cli/tests/golden/fixtures/styles/broken_inputs.wgsl",
+        "bad-user-style",
+        "the golden `user-style-broken-inputs` draws a style with every input whose WGSL fails",
     ),
 ];
+// `styles/darkroom.shader.toml` was kept here from #1056 until #984: it
+// borrowed its images from the examples by a `../` path, which an image
+// option refuses. The fixtures hold their own copies now, and it loads;
+// the golden `user-style-darkroom` draws it, so CI notices if it stops.
 
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

@@ -19,6 +19,9 @@
 //! ([`take`] returns how many were dropped), so a host that stops taking
 //! holds a bounded list, never a growing one.
 //!
+//! A load being recorded ([`crate::load_report`], #1092) hears every timed
+//! note too, listened for or not: a note's time is also a load stage's.
+//!
 //! Notes nest. A [`timed`] note made inside another (a texture decoded
 //! inside a model load, a pipeline inside a style build, a model load
 //! inside a scene transition) is kept with its `depth`, and its time is
@@ -52,26 +55,58 @@ pub enum NoteKind {
     ScriptReload,
     /// The hot-reload poll itself, when it took a while.
     ReloadPoll,
-    /// Procedural assets generated (`detail`: how many, which).
-    Procgen,
+    /// Assets a package's maker made by name (`flint_package::assets`,
+    /// #1632; `detail`: how many, which).
+    MadeAssets,
     /// Sound decoded on the frame (`detail`: the sounds).
     AudioDecode,
+    /// A scene file read, parsed and settled: prefabs, schemas (#1092;
+    /// `detail`: the scene).
+    SceneRead,
+    /// The last scene torn down at a transition (#1092).
+    SceneTeardown,
+    /// The physics world built from the scene: bodies, colliders (#1092).
+    PhysicsBuild,
+    /// A scene's sounds found and read, the preload decoded (#1092).
+    AudioLoad,
+    /// Animation clips, sprite clips and sequences loaded (#1092).
+    AnimationLoad,
+    /// Particle effects and their textures loaded (#1092).
+    ParticleLoad,
+    /// The scripts' `on_init` (and `on_scene_enter` at a transition)
+    /// (#1092).
+    ScriptInit,
     /// The window's surface configured again (`detail`: its size).
     SurfaceReconfigure,
     /// A frame that ran more than one fixed physics step.
     PhysicsSteps,
     /// The clock saw a stall long enough that pacing passed it through.
     ClockStall,
+    /// The `persist_*` store written to its save file (#1119; `detail`:
+    /// why: `debounce`, `persist_save`, `scene transition`, `exit`).
+    Save,
     /// A screenshot read back and written (`--screenshot`; `detail`: its
     /// file). Tooling: see [`NoteKind::is_tooling`].
     Screenshot,
     /// The F2 stats overlay opened (`detail`: what it shows). Tooling.
     StatsOverlay,
+    /// The scope recorder's ring grew to hold its look-back (#1288;
+    /// `detail`: the thread and its new size). Tooling.
+    TraceRing,
+    /// The renderer created GPU objects on the frame (#1091; `detail`:
+    /// what, `3 buffers, 2 bind groups`). A count, not a time: see
+    /// [`NoteKind::is_count`].
+    GpuObjects,
+    /// A frame capture's writer thread was encoding and writing while the
+    /// frame ran (#1178; `detail`: the folder). Untimed: the frame thread
+    /// never waits on it, it only shares the machine with it. See
+    /// [`NoteKind::is_background`].
+    CaptureWrite,
 }
 
 impl NoteKind {
     /// Every kind, in the order above.
-    pub const ALL: [NoteKind; 16] = [
+    pub const ALL: [NoteKind; 27] = [
         NoteKind::ModelLoad,
         NoteKind::TextureLoad,
         NoteKind::PipelineBuild,
@@ -81,13 +116,24 @@ impl NoteKind {
         NoteKind::ScriptLoad,
         NoteKind::ScriptReload,
         NoteKind::ReloadPoll,
-        NoteKind::Procgen,
+        NoteKind::MadeAssets,
         NoteKind::AudioDecode,
+        NoteKind::SceneRead,
+        NoteKind::SceneTeardown,
+        NoteKind::PhysicsBuild,
+        NoteKind::AudioLoad,
+        NoteKind::AnimationLoad,
+        NoteKind::ParticleLoad,
+        NoteKind::ScriptInit,
         NoteKind::SurfaceReconfigure,
         NoteKind::PhysicsSteps,
         NoteKind::ClockStall,
+        NoteKind::Save,
         NoteKind::Screenshot,
         NoteKind::StatsOverlay,
+        NoteKind::TraceRing,
+        NoteKind::GpuObjects,
+        NoteKind::CaptureWrite,
     ];
 
     /// The words a log line or an overlay names it by.
@@ -102,22 +148,57 @@ impl NoteKind {
             NoteKind::ScriptLoad => "script load",
             NoteKind::ScriptReload => "script reload",
             NoteKind::ReloadPoll => "reload poll",
-            NoteKind::Procgen => "procgen",
+            NoteKind::MadeAssets => "made assets",
             NoteKind::AudioDecode => "audio decode",
+            NoteKind::SceneRead => "scene read",
+            NoteKind::SceneTeardown => "scene teardown",
+            NoteKind::PhysicsBuild => "physics build",
+            NoteKind::AudioLoad => "audio load",
+            NoteKind::AnimationLoad => "animation load",
+            NoteKind::ParticleLoad => "particle load",
+            NoteKind::ScriptInit => "on_init",
             NoteKind::SurfaceReconfigure => "surface reconfigure",
             NoteKind::PhysicsSteps => "physics steps",
             NoteKind::ClockStall => "clock stall",
+            NoteKind::Save => "save",
             NoteKind::Screenshot => "screenshot",
             NoteKind::StatsOverlay => "stats overlay",
+            NoteKind::TraceRing => "trace ring",
+            NoteKind::GpuObjects => "gpu objects",
+            NoteKind::CaptureWrite => "capture write",
         }
     }
 
+    /// Whether the work ran on another thread beside the frame rather than
+    /// on it (#1178: a capture's writer). The frame thread didn't wait on
+    /// it, so it has no `ms`, and it slows a frame only by sharing the
+    /// cores and the disk: a hitch names it as its likely cause unless a
+    /// script took the time, whose own stall it then stands beside
+    /// (`also: capture write`).
+    pub fn is_background(self) -> bool {
+        matches!(self, NoteKind::CaptureWrite)
+    }
+
+    /// Whether a note of this kind counts what the frame did rather than
+    /// timing it (#1091: the GPU objects the renderer created). It has no
+    /// `ms`, and unlike an untimed load it never explains a hitch on its
+    /// own: a hitch names it beside whatever it does blame (`also: gpu
+    /// objects`), since a frame that allocates is evidence, not a cost
+    /// measured.
+    pub fn is_count(self) -> bool {
+        matches!(self, NoteKind::GpuObjects)
+    }
+
     /// Whether the work was the player's own tools looking at the game (a
-    /// screenshot written, the F2 overlay opening) rather than the game:
-    /// a hitch they account for is the tools' cost, which the hitch
-    /// detector classes `tooling`, counts apart and no gate counts (#1129).
+    /// screenshot written, the F2 overlay opening, the trace recorder's
+    /// ring growing) rather than the game: a hitch they account for is the
+    /// tools' cost, which the hitch detector classes `tooling`, counts
+    /// apart and no gate counts (#1129).
     pub fn is_tooling(self) -> bool {
-        matches!(self, NoteKind::Screenshot | NoteKind::StatsOverlay)
+        matches!(
+            self,
+            NoteKind::Screenshot | NoteKind::StatsOverlay | NoteKind::TraceRing
+        )
     }
 
     /// Whether a note of this kind tells what a long frame *was* rather
@@ -229,18 +310,35 @@ pub fn timed<R>(kind: NoteKind, detail: impl FnOnce() -> String, work: impl FnOn
 
 /// Start a note of `kind` that is timed until the [`Timing`] drops: for
 /// work that can't be one closure (it `continue`s a loop, returns early).
-/// While no one listens it holds nothing and its drop does nothing.
+/// While no one listens and no load is recorded it holds nothing and its
+/// drop does nothing.
 #[inline]
 #[must_use = "the note is timed until this drops"]
 pub fn begin(kind: NoteKind, detail: impl FnOnce() -> String) -> Timing {
-    if !listening() {
-        return Timing(None);
+    let listening = listening();
+    let loading = crate::load_report::recording();
+    if !listening && !loading {
+        return Timing(None, None);
     }
-    Timing(Some(Open::new(kind, detail())))
+    let detail = detail();
+    let load = crate::load_report::Stage::of_note(kind)
+        .filter(|_| loading)
+        .and_then(|stage| crate::load_report::open(stage, detail.clone()));
+    Timing(listening.then(|| Open::new(kind, detail)), load)
 }
 
-/// A note being timed; see [`begin`].
-pub struct Timing(#[allow(dead_code)] Option<Open>); // held for its drop
+/// A note being timed; see [`begin`]: its frame note and its load span.
+pub struct Timing(Option<Open>, Option<crate::load_report::Token>);
+
+impl Drop for Timing {
+    fn drop(&mut self) {
+        // The frame note is filled in first, then the load's span closes
+        drop(self.0.take());
+        if let Some(token) = self.1.take() {
+            crate::load_report::close(token, true);
+        }
+    }
+}
 
 /// Fills the note in when the work ends, a panic included.
 struct Open {
@@ -437,7 +535,7 @@ mod tests {
     #[test]
     fn stopping_forgets_what_was_kept() {
         listen(true);
-        note(NoteKind::Procgen, || "1 asset".into(), None);
+        note(NoteKind::MadeAssets, || "1 asset".into(), None);
         listen(false);
         listen(true);
         assert!(taken().0.is_empty());
@@ -452,7 +550,14 @@ mod tests {
         assert!(NoteKind::ClockStall.is_symptom());
         assert!(!NoteKind::ModelLoad.is_symptom());
         let tooling: Vec<_> = NoteKind::ALL.iter().filter(|k| k.is_tooling()).collect();
-        assert_eq!(tooling, [&NoteKind::Screenshot, &NoteKind::StatsOverlay]);
+        assert_eq!(
+            tooling,
+            [
+                &NoteKind::Screenshot,
+                &NoteKind::StatsOverlay,
+                &NoteKind::TraceRing
+            ]
+        );
         assert!(tooling.iter().all(|k| !k.is_symptom()));
     }
 }

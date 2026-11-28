@@ -40,7 +40,8 @@
 //! marker and nothing more. Paths are relative to the root. A key of the
 //! wrong type, or a key in `[project]` this version doesn't know, is a
 //! [`ProjectError`] naming the file and the key, so a typo is never silently
-//! ignored. Tables other than `[project]` are left alone.
+//! ignored. `[packages]` (ADR 0136 decision 9, #1334) is read into
+//! [`Project::packages`]; other tables are left alone.
 //!
 //! ```
 //! use flint_core::project::{Found, Project};
@@ -168,6 +169,17 @@ pub enum ProjectError {
         message: String,
     },
 
+    /// A line of `[packages]` that can't be one (ADR 0136 decision 9,
+    /// #1334): a bad name, a version requirement that doesn't parse, a
+    /// table or `true`.
+    #[error("{}: `{key}`: {message}", file.display())]
+    BadPackages {
+        file: PathBuf,
+        /// `packages`, or `packages.<name>`.
+        key: String,
+        message: String,
+    },
+
     /// An entry of `[project.diagnostics] allow` that names no code a
     /// project may allow (#795), or a key of `[project.diagnostics]` other
     /// than `allow`.
@@ -208,6 +220,10 @@ pub struct Project {
     /// (#726). A save file at a lower one is handed to the scripts'
     /// `on_persist_migrate(from)`. 0 when the manifest doesn't say.
     pub save_version: i64,
+    /// `[packages]` (ADR 0136 decision 9, #1334): the packages the game
+    /// uses, as written. `None` when the manifest has no such table: every
+    /// package is in, as before the key existed.
+    pub packages: Option<crate::package::PackageList>,
     /// `[project.diagnostics] allow` (#795): the diagnostics this project
     /// accepts, left out of what `flint_scene::diagnose`, the loaders,
     /// `flint validate` and `flint check` report (they say how many).
@@ -321,6 +337,7 @@ impl Project {
             input: None,
             strict: false,
             save_version: 0,
+            packages: None,
             allow: Vec::new(),
             physics_layers: Vec::new(),
         }
@@ -351,6 +368,15 @@ impl Project {
                 file: file.to_path_buf(),
                 message: e.to_string().trim_end().to_string(),
             })?;
+        if let Some(value) = doc.get("packages") {
+            self.packages = Some(crate::package::PackageList::read(value, file).map_err(|e| {
+                ProjectError::BadPackages {
+                    file: file.to_path_buf(),
+                    key: e.key,
+                    message: e.message,
+                }
+            })?);
+        }
         let Some(section) = doc.get("project") else {
             return Ok(());
         };
@@ -581,6 +607,11 @@ pub struct SchemaDirs {
     /// flags name themselves. Empty otherwise.
     /// [`dropped_warnings`](Self::dropped_warnings) words them.
     pub dropped: Vec<PathBuf>,
+    /// The packages the project's `[packages]` lets in, held to the engine's
+    /// manifests (#1334): only theirs are among `dirs`. `None` with no
+    /// `[packages]` key (every package's schemas load), or with no engine
+    /// among the directories to read the manifests from.
+    pub packages: Option<crate::package::InUse>,
 }
 
 impl Default for SchemaDirs {
@@ -591,6 +622,7 @@ impl Default for SchemaDirs {
             dirs: Vec::new(),
             source: SchemaSource::Discovery,
             dropped: Vec::new(),
+            packages: None,
         }
     }
 }
@@ -607,6 +639,13 @@ pub enum SchemaDirsError {
     /// The project's manifest could not be read.
     #[error(transparent)]
     Project(#[from] ProjectError),
+    /// `[packages]` names a package the engine doesn't have, or leaves out
+    /// one that can't be (#1334): each line's `bad-manifest`.
+    #[error("{}: [packages]: {}", file.display(), problems.iter().map(|d| d.one_line()).collect::<Vec<_>>().join("; "))]
+    Packages {
+        file: PathBuf,
+        problems: Vec<crate::diagnostic::Diagnostic>,
+    },
 }
 
 /// The one answer to "which schema directories?" (ADR 0114, decision 3).
@@ -621,13 +660,26 @@ pub enum SchemaDirsError {
 /// A directory that a flag or the manifest names and that isn't there is an
 /// error naming it and who named it. Discovery only returns what exists, so
 /// its list may be empty.
+///
+/// Whichever way, an engine schema directory brings its packages' schemas
+/// right after it ([`package_schema_dirs`], #1332): `--schemas schemas` in
+/// this checkout is `schemas`, `packages/living/schemas`,
+/// `packages/music/schemas`.
 pub fn schema_dirs(
     scene: Option<&Path>,
     flags: &[impl AsRef<Path>],
 ) -> Result<SchemaDirs, SchemaDirsError> {
     if !flags.is_empty() {
         let dirs = flags.iter().map(|f| f.as_ref().to_path_buf()).collect();
-        let mut resolved = named(dirs, SchemaSource::Flags)?;
+        // The flags name the directories; the project still says which
+        // packages are in (a manifest that doesn't read lets every one in,
+        // as the flags never read it before)
+        let project = match scene {
+            Some(scene) => Project::for_path(scene),
+            None => Project::current(),
+        };
+        let list = project.ok().and_then(|p| p.packages);
+        let mut resolved = named(dirs, SchemaSource::Flags, list.as_ref())?;
         // TEMPORARY, for one release (ADR 0114 decision 3): what the old
         // rule would have added to these flags
         if let Some(scene) = scene {
@@ -645,7 +697,7 @@ pub fn schema_dirs(
     };
     if !project.schemas.is_empty() {
         let source = SchemaSource::Manifest(project.manifest_path());
-        return named(project.schema_dirs(), source);
+        return named(project.schema_dirs(), source, project.packages.as_ref());
     }
     let mut dirs = Vec::new();
     if vfs::is_dir("schemas") {
@@ -654,10 +706,12 @@ pub fn schema_dirs(
     if let Some(scene) = scene {
         add_dirs_beside(scene, &mut dirs);
     }
+    let (dirs, packages) = with_packages(dirs, project.packages.as_ref())?;
     Ok(SchemaDirs {
         dirs,
         source: SchemaSource::Discovery,
         dropped: Vec::new(),
+        packages,
     })
 }
 
@@ -677,9 +731,10 @@ pub fn host_schema_dirs(listed: &[impl AsRef<Path>], scene: Option<&Path>) -> Sc
         add_dirs_beside(scene, &mut dirs);
     }
     SchemaDirs {
-        dirs,
+        dirs: bring_packages(dirs),
         source: SchemaSource::Host,
         dropped: Vec::new(),
+        packages: None,
     }
 }
 
@@ -702,6 +757,17 @@ pub fn packed_schema_dirs(
 }
 
 impl SchemaDirs {
+    /// The list less every package schema directory (`<..>/packages/<name>/schemas`,
+    /// [`package_named_by`]) of a package `lacks` names: what a player that
+    /// was built or launched without a package reads (#1529), so it doesn't
+    /// know that package's components and tables, whatever the disk or a
+    /// bundle holds. The engine's own directories and the game's stay.
+    pub fn without_packages(mut self, lacks: impl Fn(&str) -> bool) -> Self {
+        self.dirs
+            .retain(|dir| package_named_by(dir).is_none_or(|name| !lacks(&name)));
+        self
+    }
+
     /// TEMPORARY, for one release (ADR 0114 decision 3, #765): one line for
     /// each directory in [`dropped`](Self::dropped), for a command that
     /// used to add it to its `--schemas` flags (play, render, validate, the
@@ -732,6 +798,7 @@ impl SchemaDirs {
             SchemaSource::Host => {
                 let mut next = self.clone();
                 add_dirs_beside(scene, &mut next.dirs);
+                next.dirs = bring_packages(next.dirs);
                 Ok(next)
             }
             SchemaSource::Manifest(_) | SchemaSource::Discovery => {
@@ -752,18 +819,221 @@ impl SchemaDirs {
 }
 
 /// A list somebody named: every directory in it has to be there.
-fn named(dirs: Vec<PathBuf>, source: SchemaSource) -> Result<SchemaDirs, SchemaDirsError> {
-    match dirs.iter().find(|d| !vfs::is_dir(d)) {
-        Some(dir) => Err(SchemaDirsError::Missing {
+fn named(
+    dirs: Vec<PathBuf>,
+    source: SchemaSource,
+    list: Option<&crate::package::PackageList>,
+) -> Result<SchemaDirs, SchemaDirsError> {
+    if let Some(dir) = dirs.iter().find(|d| !vfs::is_dir(d)) {
+        return Err(SchemaDirsError::Missing {
             dir: dir.clone(),
             named_by: source,
-        }),
-        None => Ok(SchemaDirs {
-            dirs,
-            source,
-            dropped: Vec::new(),
-        }),
+        });
     }
+    let (dirs, packages) = with_packages(dirs, list)?;
+    Ok(SchemaDirs {
+        dirs,
+        source,
+        dropped: Vec::new(),
+        packages,
+    })
+}
+
+/// The schema directories the engine's packages bring with an engine schema
+/// directory (ADR 0136 decision 8, #1332), as `(package, directory)` in the
+/// fixed order, by package name: `<engine>/packages/<name>/schemas` for each
+/// package that has one, spelled from `dir` (`schemas` brings
+/// `packages/living/schemas`, `engine/schemas` brings
+/// `engine/packages/living/schemas`).
+///
+/// `dir` is an engine schema directory when the kernel's manifest,
+/// `packages/engine/package.toml`, stands beside it: the engine's own
+/// checkout, a game's `engine/` subtree, `--schemas ../Flint/schemas`, an
+/// Android game's unpacked `engine/`. Any other directory brings nothing.
+/// Read through the vfs; nothing here is an error.
+pub fn package_schema_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
+    let Some(engine) = dir.parent() else {
+        return Vec::new();
+    };
+    let packages = engine.join(crate::package::PACKAGES_DIR);
+    let kernel = packages
+        .join(KERNEL_PACKAGE)
+        .join(crate::package::MANIFEST_FILE);
+    if !vfs::is_file(&kernel) {
+        return Vec::new();
+    }
+    schemas_in(&packages)
+}
+
+/// Each package's schema directory in a package folder, by name.
+fn schemas_in(packages: &Path) -> Vec<(String, PathBuf)> {
+    let mut found: Vec<(String, PathBuf)> = vfs::read_dir(packages)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|package| {
+            let name = package.file_name()?.to_string_lossy().into_owned();
+            let schemas = package.join(PACKAGE_SCHEMAS_DIR);
+            vfs::is_dir(&schemas).then_some((name, schemas))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// A game's own package folder (#1562): the `packages/` beside a schema
+/// directory that is no engine's (a game's `schemas`), in a folder with a
+/// `flint.toml`, when it is there. Its packages' schemas follow that
+/// directory as the engine's follow the engine's, and a `[packages]` list
+/// is held to its manifests too.
+pub fn game_packages_beside(dir: &Path) -> Option<PathBuf> {
+    let root = dir.parent()?;
+    let packages = root.join(crate::package::PACKAGES_DIR);
+    (vfs::is_dir(&packages)
+        && vfs::is_file(root.join(MANIFEST_FILE))
+        && !is_engine_packages(&packages)
+        && !is_engine_checkout(root))
+    .then_some(packages)
+}
+
+/// The kernel's package, whose manifest marks an engine tree.
+const KERNEL_PACKAGE: &str = "engine";
+
+/// A package's schemas: the folder of that name beside its manifest, laid
+/// out as the engine's are (ADR 0136 decision 8).
+pub const PACKAGE_SCHEMAS_DIR: &str = "schemas";
+
+/// [`with_packages`] with every package in: a host's list, which the
+/// packer settled.
+fn bring_packages(dirs: Vec<PathBuf>) -> Vec<PathBuf> {
+    with_packages(dirs, None)
+        .map(|(dirs, _)| dirs)
+        .unwrap_or_default()
+}
+
+/// `dirs` with each engine schema directory followed by the package
+/// directories it brings ([`package_schema_dirs`]), in their fixed order. A
+/// package directory the list already names, anywhere, is left where the
+/// list put it, so a list that spells them out (a bundle's) reads the same.
+///
+/// With a `[packages]` list (#1334) only the packages it lets in are
+/// brought, and a package directory the list names for one it leaves out is
+/// dropped; the [`InUse`](crate::package::InUse) that decided it comes back
+/// beside them. Its mistakes are [`SchemaDirsError::Packages`]. With no
+/// engine among `dirs` there are no manifests to hold the list to, and
+/// nothing is left out.
+fn with_packages(
+    dirs: Vec<PathBuf>,
+    list: Option<&crate::package::PackageList>,
+) -> Result<(Vec<PathBuf>, Option<crate::package::InUse>), SchemaDirsError> {
+    let game = dirs.iter().find_map(|d| game_packages_beside(d));
+    let in_use = packages_in_use(list, &dirs)?;
+    let wanted = |name: &str| in_use.as_ref().is_none_or(|u| u.is_on(name));
+    let dirs: Vec<PathBuf> = dirs
+        .into_iter()
+        .filter(|d| package_of_schema_dir(d).is_none_or(|(_, name)| wanted(&name)))
+        .collect();
+    let mut listed: Vec<String> = Vec::new();
+    let mut out = Vec::with_capacity(dirs.len());
+    for dir in &dirs {
+        listed.push(same_dir_key(dir));
+    }
+    for dir in dirs {
+        let mut brings = package_schema_dirs(&dir);
+        if let Some(own) = game_packages_beside(&dir).filter(|own| Some(own) == game.as_ref()) {
+            brings.extend(schemas_in(&own));
+        }
+        out.push(dir);
+        for (name, package) in brings {
+            if !wanted(&name) {
+                continue;
+            }
+            let key = same_dir_key(&package);
+            if !listed.contains(&key) {
+                listed.push(key);
+                out.push(package);
+            }
+        }
+    }
+    Ok((out, in_use))
+}
+
+/// What `list` (a project's `[packages]`) lets in, held to the manifests of
+/// the first engine among `dirs` ([`engine_packages_for`]): the answer every
+/// schema list is filtered by, and what `flint bundle` packs by (#1529).
+/// `None` with no list, or with no engine among `dirs` to read the
+/// manifests from; the list's mistakes are [`SchemaDirsError::Packages`].
+pub fn packages_in_use(
+    list: Option<&crate::package::PackageList>,
+    dirs: &[PathBuf],
+) -> Result<Option<crate::package::InUse>, SchemaDirsError> {
+    let (Some(list), Some(packages_dir)) = (list, engine_packages_for(dirs)) else {
+        return Ok(None);
+    };
+    // The engine's packages, then the game's own (#1562)
+    let game = dirs.iter().find_map(|d| game_packages_beside(d));
+    let packages = crate::package::Packages::read_with_game(&packages_dir, game.as_deref());
+    crate::package::InUse::resolve(list, &packages)
+        .map(Some)
+        .map_err(|problems| SchemaDirsError::Packages {
+            file: list.file.clone(),
+            problems,
+        })
+}
+
+/// The engine's package folder (`<engine>/packages`) of the first engine
+/// schema directory, or package schema directory, in `dirs`: where the
+/// manifests that hold a `[packages]` list are read (#1334).
+pub fn engine_packages_for(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().find_map(|d| engine_packages_of(d))
+}
+
+/// The engine package folder an engine schema directory, or a package's
+/// schema directory, belongs to: `<engine>/packages`.
+fn engine_packages_of(dir: &Path) -> Option<PathBuf> {
+    if let Some((packages, _)) = package_of_schema_dir(dir) {
+        return Some(packages);
+    }
+    let packages = dir.parent()?.join(crate::package::PACKAGES_DIR);
+    is_engine_packages(&packages).then_some(packages)
+}
+
+/// Whether `dir` is an engine's package folder: the kernel's manifest is
+/// in it.
+fn is_engine_packages(dir: &Path) -> bool {
+    vfs::is_file(dir.join(KERNEL_PACKAGE).join(crate::package::MANIFEST_FILE))
+}
+
+/// The package whose schema directory `dir` is laid out as: `name` for
+/// `<..>/packages/<name>/schemas`, the place the engine's tree and a bundle
+/// both keep one (#1332). Unlike the resolver's own test it reads no
+/// manifest, since a bundle packs only the schemas: it is for a host that
+/// knows which packages it has and drops the rest
+/// ([`SchemaDirs::without_packages`]).
+pub fn package_named_by(dir: &Path) -> Option<String> {
+    if dir.file_name()? != PACKAGE_SCHEMAS_DIR {
+        return None;
+    }
+    let package = dir.parent()?;
+    (package.parent()?.file_name()? == crate::package::PACKAGES_DIR)
+        .then(|| {
+            package
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+        })
+        .flatten()
+}
+
+/// `(<engine>/packages, name)` when `dir` is a package's schema directory,
+/// `<engine>/packages/<name>/schemas`.
+fn package_of_schema_dir(dir: &Path) -> Option<(PathBuf, String)> {
+    if dir.file_name()? != PACKAGE_SCHEMAS_DIR {
+        return None;
+    }
+    let package = dir.parent()?;
+    let name = package.file_name()?.to_string_lossy().into_owned();
+    let packages = package.parent()?;
+    (packages.file_name()? == crate::package::PACKAGES_DIR && is_engine_packages(packages))
+        .then(|| (packages.to_path_buf(), name))
 }
 
 /// Whether `dir` is the root of a Flint engine checkout: the one marker
@@ -811,6 +1081,9 @@ fn same_dir_key(dir: &Path) -> String {
 /// `schemas/` beside a scene and one level up, appended where they exist
 /// and aren't listed yet. The whole of what "discovery" means for a scene.
 fn add_dirs_beside(scene: &Path, dirs: &mut Vec<PathBuf>) {
+    // `shots/../x.scene.toml`'s folder one level up is the game's parent,
+    // not `shots` (#1703)
+    let scene = clean_path(scene);
     let scene_dir = scene.parent().unwrap_or_else(|| Path::new("."));
     for dir in [Some(scene_dir), scene_dir.parent()].into_iter().flatten() {
         let schemas = dir.join("schemas");
@@ -957,23 +1230,64 @@ fn kind_of(value: &toml::Value) -> &'static str {
     }
 }
 
-/// Where a path is walked from. An absolute path is itself. A relative one
-/// is taken from the working directory when that directory is in the file
-/// source (the disk), and otherwise is the source's own: cleaned of `.` and
-/// folded `..`, with `.` for the source's root.
+/// A path with its `.` parts dropped and each `..` folded into the part
+/// before it, without asking the disk (#1703). A `..` with nothing before it
+/// to fold stays, so a relative path stays relative and means the same; one
+/// at a root (`/..`, `C:\..`) is dropped, as the system takes it. Nothing is
+/// read, so a link is not followed: `a/link/..` is `a`. The empty path, and
+/// one that folds away whole, is `.`. A path with no `.` or `..` part comes
+/// back as it was spelled, slashes and all.
+///
+/// What a walk up from a file starts from: `shots/../x.scene.toml`'s folder
+/// is spelled `shots/..`, which has no parent by its spelling, so a walk
+/// from it stopped at once and found no project.
+pub fn clean_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let dotted = path
+        .components()
+        .any(|c| matches!(c, Component::CurDir | Component::ParentDir));
+    if dotted || path.as_os_str().is_empty() {
+        fold_parts(path)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// [`clean_path`]'s folding, the path always put back together by part.
+fn fold_parts(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut parts: Vec<Component> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => match parts.last() {
+                Some(Component::Normal(_)) => {
+                    parts.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => parts.push(part),
+            },
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        return PathBuf::from(".");
+    }
+    parts.iter().collect()
+}
+
+/// Where a path is walked from, [`clean_path`]ed so its spelling is where it
+/// really is. An absolute path is itself. A relative one is taken from the
+/// working directory when that directory is in the file source (the disk),
+/// and otherwise is the source's own: cleaned of `.` and folded `..`, with
+/// `.` for the source's root.
 fn anchor(p: &Path) -> PathBuf {
     if p.is_absolute() {
-        return p.to_path_buf();
+        return clean_path(p);
     }
     match std::env::current_dir() {
-        Ok(mut cwd) if vfs::is_dir(&cwd) => {
-            // Pushed by component, so `.` is the working directory itself.
-            cwd.extend(
-                p.components()
-                    .filter(|c| !matches!(c, std::path::Component::CurDir)),
-            );
-            cwd
-        }
+        // Put back together by part, so `.` is the working directory itself
+        Ok(cwd) if vfs::is_dir(&cwd) => fold_parts(&cwd.join(p)),
         _ => {
             let clean = vfs::normalize(p);
             if clean.is_empty() {
@@ -1477,10 +1791,10 @@ save_version = 1.5
         with_files(
             &[
                 ("flint/crates/flint-core/Cargo.toml", ""),
-                ("flint/examples/a.scene.toml", ""),
+                ("flint/levels/a.scene.toml", ""),
             ],
             || {
-                let p = discover("flint/examples/a.scene.toml").unwrap();
+                let p = discover("flint/levels/a.scene.toml").unwrap();
                 assert_eq!(p.root, Path::new("flint"));
                 assert_eq!(p.found, Found::Engine);
                 assert_eq!(p.id, None);
@@ -1686,12 +2000,12 @@ save_version = 1.5
                 ("engine/schemas/", ""),
                 ("schemas/", ""),
                 ("scenes/a.scene.toml", ""),
-                ("examples/b.scene.toml", ""),
+                ("levels/b.scene.toml", ""),
             ],
             || {
                 assert!(dropped("scenes/a.scene.toml", &["engine/schemas", "schemas"]).is_empty());
-                assert!(dropped("examples/b.scene.toml", &["schemas"]).is_empty());
-                assert!(dropped("examples/b.scene.toml", &["./schemas"]).is_empty());
+                assert!(dropped("levels/b.scene.toml", &["schemas"]).is_empty());
+                assert!(dropped("levels/b.scene.toml", &["./schemas"]).is_empty());
                 // No scene, no flags, a manifest, a host: never
                 assert!(schema_dirs(None, &["engine/schemas"])
                     .unwrap()
@@ -1892,10 +2206,10 @@ save_version = 1.5
             &[
                 ("crates/flint-core/Cargo.toml", ""),
                 ("schemas/", ""),
-                ("examples/a.scene.toml", ""),
+                ("levels/a.scene.toml", ""),
             ],
             || {
-                let dirs = schema_dirs(Some("examples/a.scene.toml".as_ref()), NO_FLAGS).unwrap();
+                let dirs = schema_dirs(Some("levels/a.scene.toml".as_ref()), NO_FLAGS).unwrap();
                 assert_eq!(dirs.source, SchemaSource::Discovery);
                 assert_eq!(paths(&dirs), ["schemas"]);
             },
@@ -1940,6 +2254,95 @@ save_version = 1.5
                     paths(&dirs),
                     ["engine/schemas", "schemas", "levels/schemas"]
                 );
+            },
+        );
+    }
+
+    /// #1332: an engine schema directory brings its packages' schemas, right
+    /// after it and by package name, however the list was made. A directory
+    /// with no kernel manifest beside it brings nothing.
+    #[test]
+    fn an_engine_schema_directory_brings_its_packages_schemas() {
+        let engine = [
+            ("engine/schemas/", ""),
+            ("engine/packages/engine/package.toml", ""),
+            ("engine/packages/music/package.toml", ""),
+            ("engine/packages/music/schemas/", ""),
+            ("engine/packages/living/package.toml", ""),
+            ("engine/packages/living/schemas/", ""),
+            // a package with no schemas of its own brings no directory
+            ("engine/packages/rhythm/package.toml", ""),
+            ("schemas/", ""),
+            ("levels/a.scene.toml", ""),
+        ];
+        let game = [
+            "engine/schemas",
+            "engine/packages/living/schemas",
+            "engine/packages/music/schemas",
+            "schemas",
+        ];
+        let manifest = "[project]\nschemas = [\"engine/schemas\", \"schemas\"]\n";
+        let mut files = engine.to_vec();
+        files.push(("flint.toml", manifest));
+        with_files(&files, || {
+            let scene = Some(Path::new("levels/a.scene.toml"));
+            assert_eq!(
+                package_schema_dirs(Path::new("engine/schemas")),
+                [
+                    (
+                        "living".to_string(),
+                        PathBuf::from("engine/packages/living/schemas")
+                    ),
+                    (
+                        "music".to_string(),
+                        PathBuf::from("engine/packages/music/schemas")
+                    ),
+                ]
+            );
+            assert!(package_schema_dirs(Path::new("schemas")).is_empty());
+            // The manifest, flags and a host's list read alike
+            assert_eq!(paths(&schema_dirs(scene, NO_FLAGS).unwrap()), game);
+            assert_eq!(
+                paths(&schema_dirs(scene, &["engine/schemas", "schemas"]).unwrap()),
+                game
+            );
+            assert_eq!(
+                paths(&host_schema_dirs(&["engine/schemas", "schemas"], scene)),
+                game
+            );
+            // A list that spells them out already keeps its own order
+            let spelled = ["engine/schemas", "schemas", "engine/packages/music/schemas"];
+            assert_eq!(
+                paths(&host_schema_dirs(&spelled, scene)),
+                [
+                    "engine/schemas",
+                    "engine/packages/living/schemas",
+                    "schemas",
+                    "engine/packages/music/schemas"
+                ]
+            );
+        });
+        // No kernel manifest: the directory is a game's, and brings nothing
+        let mut files: Vec<_> = engine
+            .iter()
+            .copied()
+            .filter(|(p, _)| *p != "engine/packages/engine/package.toml")
+            .collect();
+        files.push(("flint.toml", manifest));
+        with_files(&files, || {
+            let dirs = schema_dirs(None, NO_FLAGS).unwrap();
+            assert_eq!(paths(&dirs), ["engine/schemas", "schemas"]);
+        });
+        // The engine's own checkout, discovered from its root
+        with_files(
+            &[
+                ("schemas/", ""),
+                ("packages/engine/package.toml", ""),
+                ("packages/living/schemas/", ""),
+            ],
+            || {
+                let dirs = schema_dirs(None, NO_FLAGS).unwrap();
+                assert_eq!(paths(&dirs), ["schemas", "packages/living/schemas"]);
             },
         );
     }
@@ -2001,7 +2404,8 @@ save_version = 1.5
         assert_eq!(anchor(Path::new(".")), cwd);
         assert_eq!(anchor(Path::new("")), cwd);
         assert_eq!(anchor(Path::new("./src")), cwd.join("src"));
-        assert_eq!(anchor(Path::new("../x")), cwd.join("..").join("x"));
+        assert_eq!(anchor(Path::new("../x")), cwd.parent().unwrap().join("x"));
+        assert_eq!(anchor(&cwd.join("a/../b/./c")), cwd.join("b").join("c"));
     }
 
     #[test]
@@ -2013,5 +2417,106 @@ save_version = 1.5
         assert!(p.root.is_absolute());
         assert!(here.starts_with(&p.root));
         assert_ne!(p.found, Found::Fallback);
+    }
+
+    #[test]
+    fn a_path_is_cleaned_by_its_spelling_alone() {
+        let clean = |p: &str| clean_path(Path::new(p));
+        assert_eq!(
+            clean("a/shots/../x.scene.toml"),
+            Path::new("a/x.scene.toml")
+        );
+        assert_eq!(clean("./a/./b/"), Path::new("a/b"));
+        assert_eq!(clean("../x"), Path::new("../x"));
+        assert_eq!(clean("a/../../x"), Path::new("../x"));
+        assert_eq!(clean("a/.."), Path::new("."));
+        assert_eq!(clean(""), Path::new("."));
+        assert_eq!(clean("/.."), Path::new("/"));
+        assert_eq!(clean("/a/b/../../../c"), Path::new("/c"));
+        if cfg!(windows) {
+            assert_eq!(clean(r"C:\a\shots\..\x"), Path::new(r"C:\a\x"));
+            assert_eq!(clean(r"C:\.."), Path::new(r"C:\"));
+        }
+    }
+
+    /// #1703: a shot list in `demos/relief/shots/` names its scene
+    /// `../relief.scene.toml`, and `flint capture` joined that to the list's
+    /// folder. The walk up from `<game>/demos/relief/shots/..` stopped at
+    /// once (a spelling ending in `..` has no parent), so the flint.toml at
+    /// the game's root was never found: no schemas, and `load_data` read
+    /// under `shots/`.
+    #[test]
+    fn a_scene_spelled_through_a_subfolder_and_back_finds_its_project() {
+        let game = std::env::temp_dir().join(format!("flint-1703-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&game);
+        let relief = game.join("demos").join("relief");
+        std::fs::create_dir_all(relief.join("shots")).unwrap();
+        std::fs::create_dir_all(game.join("schemas")).unwrap();
+        std::fs::write(
+            game.join("flint.toml"),
+            "[project]\nschemas = [\"schemas\"]\n",
+        )
+        .unwrap();
+        std::fs::write(relief.join("x.scene.toml"), "[scene]\nname = \"x\"\n").unwrap();
+        let through = relief.join("shots").join("..").join("x.scene.toml");
+        let found = Project::discover_with_home(&through, None).unwrap();
+        assert_eq!(found.found, Found::Manifest, "{}", found.root.display());
+        assert!(same_path(&found.root, &game), "{}", found.root.display());
+        let for_path = Project::for_path(&through).unwrap();
+        assert!(
+            same_path(&for_path.root, &game),
+            "{}",
+            for_path.root.display()
+        );
+        let dirs = schema_dirs(Some(&through), &[] as &[&Path]).unwrap();
+        assert!(
+            matches!(dirs.source, SchemaSource::Manifest(_)),
+            "{:?}",
+            dirs.source
+        );
+        assert!(
+            same_path(&dirs.dirs[0], &game.join("schemas")),
+            "{:?}",
+            dirs.dirs
+        );
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// A player without a package drops that package's schema folders
+    /// (#1529), spelled as the engine's tree keeps them or as a bundle packs
+    /// them (no manifests packed beside them), and nothing else.
+    #[test]
+    fn a_host_without_a_package_drops_its_schema_folders_only() {
+        assert_eq!(
+            package_named_by(Path::new("engine/packages/living/schemas")).as_deref(),
+            Some("living")
+        );
+        assert_eq!(
+            package_named_by(Path::new("C:/Flint/packages/music/schemas")).as_deref(),
+            Some("music")
+        );
+        assert_eq!(package_named_by(Path::new("engine/schemas")), None);
+        assert_eq!(package_named_by(Path::new("living/schemas")), None);
+        assert_eq!(package_named_by(Path::new("packages/living")), None);
+
+        let dirs = SchemaDirs {
+            dirs: [
+                "engine/schemas",
+                "engine/packages/living/schemas",
+                "engine/packages/music/schemas",
+                "schemas",
+            ]
+            .map(PathBuf::from)
+            .to_vec(),
+            source: SchemaSource::Host,
+            dropped: Vec::new(),
+            packages: None,
+        };
+        let kept = dirs.clone().without_packages(|p| p == "living");
+        assert_eq!(
+            paths(&kept),
+            ["engine/schemas", "engine/packages/music/schemas", "schemas"]
+        );
+        assert_eq!(dirs.clone().without_packages(|_| false), dirs);
     }
 }

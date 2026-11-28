@@ -1,8 +1,9 @@
 //! Per-entity styles' state, owned by [`StyleMaskState`] (ADR 0118, #736):
 //! which styles entities ask for and the id each styled entity has in the
 //! mask (#263), how far each is drawn into its style (#278) and which
-//! follow the tear (#397), whether the last mask drew a veil (#290), the
-//! scissor switch (#385), and the mask and albedo passes (#869).
+//! follow the tear (#397) or the screen field (#859), the frame's field,
+//! whether the last mask drew a veil (#290), the scissor switch (#385), and
+//! the mask and albedo passes (#869).
 //!
 //! What the passes draw is gathered here too, by `SceneRenderer`'s
 //! `encode_style_mask` and `encode_style_albedo`: each is a selector over
@@ -12,10 +13,11 @@ use super::{Blend, Draw, DrawItem, SceneRenderer, SteppedPass};
 use crate::camera::Camera;
 use crate::postprocess::PostProcessConfig;
 use crate::style_albedo::StyleAlbedoPass;
-use crate::style_mask::{StyleIds, StyleMaskPass};
+use crate::style_mask::{BlendSource, StyleIds, StyleMaskPass};
+use flint_core::style_field::StyleField;
 use flint_core::EntityId;
 use flint_ecs::FlintWorld;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Who is styled and how, and the passes that draw them into the mask
 /// and the albedo.
@@ -32,8 +34,12 @@ pub(crate) struct StyleMaskState {
     pub(crate) scissor: bool,
     /// The blend of each styled entity drawn at less than 1 (#278).
     pub(crate) blend_by_entity: HashMap<EntityId, f32>,
-    /// The styled entities whose blend follows the reality tear (#397).
-    pub(crate) torn_entities: HashSet<EntityId>,
+    /// The styled entities whose blend follows the reality tear (#397) or
+    /// the screen field (#859); one at its own blend isn't listed.
+    pub(crate) blend_sources: HashMap<EntityId, BlendSource>,
+    /// The frame's screen field (#859), from `FrameInputs::style_field`:
+    /// empty unless the host filled one this frame.
+    pub(crate) field: StyleField,
     /// Whether the last style mask drew a veil over its entities (#290):
     /// something unstyled in front, so the mask's blend is below 1 there
     /// even with every entity fully styled (#396 cross-fades by it).
@@ -57,21 +63,28 @@ impl StyleMaskState {
             by_entity: HashMap::new(),
             scissor: crate::stylize::scissor_enabled(),
             blend_by_entity: HashMap::new(),
-            torn_entities: HashSet::new(),
+            blend_sources: HashMap::new(),
+            field: StyleField::default(),
             veiled: false,
         }
     }
 
     /// Ids for every styled entity: they say which styles are on for
     /// entities alone (#266) as well as what the mask holds (#263).
-    pub(crate) fn resolve(&mut self, world: &FlintWorld, config: &PostProcessConfig) {
+    pub(crate) fn resolve(
+        &mut self,
+        world: &FlintWorld,
+        styles: &crate::stylize::StyleRegistry,
+        config: &PostProcessConfig,
+    ) {
         crate::style_mask::resolve_blended(
             world,
+            styles,
             config,
             &mut self.ids,
             &mut self.by_entity,
             &mut self.blend_by_entity,
-            &mut self.torn_entities,
+            &mut self.blend_sources,
         );
     }
 
@@ -80,15 +93,20 @@ impl StyleMaskState {
         self.ids.set(Vec::new());
         self.by_entity.clear();
         self.blend_by_entity.clear();
-        self.torn_entities.clear();
+        self.blend_sources.clear();
     }
 
     /// Whether some pixel of the last style mask may hold a blend below 1
     /// (#396). See [`SceneRenderer::style_mask_fades`].
     pub(crate) fn fades(&self, config: &PostProcessConfig) -> bool {
+        let tear = crate::postprocess::tear_active(config);
         !self.blend_by_entity.is_empty()
             || self.veiled
-            || (!self.torn_entities.is_empty() && crate::postprocess::tear_active(config))
+            || self.blend_sources.values().any(|s| match s {
+                BlendSource::Own => false,
+                BlendSource::Tear => tear,
+                BlendSource::Field => !self.field.is_empty(),
+            })
     }
 
     /// The mask's per-draw uniform bytes and how many styled draws the last
@@ -109,15 +127,16 @@ impl StyleMaskState {
 impl SceneRenderer {
     /// Record the style mask pass over this frame's visible draws of
     /// styled entities: terrain chunks, opaque static, procedural and
-    /// skinned draws, then transparents over them (#310). The mask is
-    /// cleared even with none, so a style never reads a stale frame.
+    /// skinned draws and billboards (#1011), then transparents over them
+    /// (#310). The mask is cleared even with none, so a style never reads
+    /// a stale frame.
     pub(super) fn encode_style_mask(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         depth_view: &wgpu::TextureView,
-        depth_key: crate::bind_cache::DepthKey,
+        depth_key: crate::bind_cache::DepthKey<'_>,
     ) {
         flint_core::scope!("encode_style_mask");
         self.style_mask.veiled = false;
@@ -151,13 +170,13 @@ impl SceneRenderer {
         // and resolved, so a feature thinner than a pixel keeps the pixels
         // the scene's samples gave it (#306).
         let msaa_depth = match self.msaa.depth_at(resources.width, resources.height) {
-            Some((view, id)) if self.pipelines.samples() == crate::style_mask::MSAA_SAMPLES => {
+            Some(view) if self.pipelines.samples() == crate::style_mask::MSAA_SAMPLES => {
                 pass.ensure_msaa(
                     device,
                     &self.layouts.transform_bind_group_layout,
                     &skinned.bone_bind_group_layout,
                 );
-                Some(crate::style_mask::MsaaDepth { view, id })
+                Some(crate::style_mask::MsaaDepth { view })
             }
             _ => None,
         };
@@ -201,6 +220,21 @@ impl SceneRenderer {
                 );
             }
         }
+        // A styled billboard (#1011): the sprite's layouts and quad are the
+        // billboard pipeline's, which drew it
+        if let (Some(pass), Some(bp)) = (
+            &mut self.style_mask.passes.mask,
+            self.pipelines.billboard.as_deref(),
+        ) {
+            if draws.iter().any(|d| d.is_billboard()) {
+                pass.ensure_billboard(
+                    device,
+                    &bp.billboard_bind_group_layout,
+                    &bp.texture_bind_group_layout,
+                    &bp.quad_index_buffer,
+                );
+            }
+        }
         // The veil's selector (#290): what's in front of them, every item
         // that blends and isn't styled itself, drawn as its coverage
         let mut veil = crate::style_mask::Veil {
@@ -213,6 +247,11 @@ impl SceneRenderer {
             let veils =
                 |item: &&super::DrawItem| item.blend.blends() && id_of(&item.entity).is_none();
             for item in self.draws.drawn().filter(veils) {
+                // Through the vertex stage the main pass drew it with
+                // (#1241), so it covers where it drifted to
+                let woozy = self
+                    .main_pipe(item)
+                    .is_some_and(super::render_passes::MainPipe::woozy);
                 match &item.draw {
                     Draw::Static(d) if !d.is_wireframe => {
                         veil.meshes.push(crate::style_mask::VeilMesh {
@@ -223,6 +262,7 @@ impl SceneRenderer {
                             material_bind_group: &d.material_bind_group,
                             bones: None,
                             echo: false,
+                            woozy,
                         })
                     }
                     Draw::Skinned(d) => veil.meshes.push(crate::style_mask::VeilMesh {
@@ -233,6 +273,7 @@ impl SceneRenderer {
                         material_bind_group: &d.material_bind_group,
                         bones: Some(&d.bone_bind_group),
                         echo: false,
+                        woozy,
                     }),
                     // A living prop's echoes (#228, #737), translucent and
                     // depth-tested with no depth write, each by its alpha: a
@@ -246,6 +287,7 @@ impl SceneRenderer {
                         material_bind_group: &d.material_bind_group,
                         bones: Some(&d.bone_bind_group),
                         echo: true,
+                        woozy: false,
                     }),
                     // Every particle draw goes in, as the upload sorted them
                     Draw::Particles(_) => particles = true,
@@ -265,6 +307,19 @@ impl SceneRenderer {
                 }
                 _ => None,
             };
+        }
+        if veil.meshes.iter().any(|m| m.woozy) {
+            if let Some(pass) = &mut self.style_mask.passes.mask {
+                pass.ensure_veil_wooze(
+                    device,
+                    &crate::style_mask::MaskLayouts {
+                        transform: &self.layouts.transform_bind_group_layout,
+                        material: &self.layouts.material_bind_group_layout,
+                        light: &self.layouts.light_bind_group_layout,
+                        bones: &skinned.bone_bind_group_layout,
+                    },
+                );
+            }
         }
         let veiled = !veil.is_empty();
         // The frame's tear (#397, #746), for the draws whose blend follows
@@ -288,6 +343,7 @@ impl SceneRenderer {
                 &draws,
                 &veil,
                 tear,
+                &self.style_mask.field,
             );
         }
         self.style_mask.veiled = veiled;
@@ -321,7 +377,7 @@ impl SceneRenderer {
         );
         // The scene's own samples while it drew 4x at this size
         let (scene_depth, samples) = match self.msaa.depth_at(resources.width, resources.height) {
-            Some((view, _)) if self.pipelines.samples() > 1 => (view, self.pipelines.samples()),
+            Some(view) if self.pipelines.samples() > 1 => (view, self.pipelines.samples()),
             _ => (depth_view, 1),
         };
         // A replay stepping the albedo (#1204): its meshes past the limit
@@ -413,7 +469,9 @@ impl SceneRenderer {
     /// up and a style that reads it is on (#263).
     pub(super) fn style_mask_wanted(&self) -> bool {
         self.postprocess_resources.is_some()
-            && crate::stylize::any_uses_mask(&self.postprocess_config, &self.style_mask.ids)
+            && self
+                .styles
+                .any_uses_mask(&self.postprocess_config, &self.style_mask.ids)
     }
 
     /// Log the style mask's styled draws (#1204): the same selector
@@ -427,11 +485,12 @@ impl SceneRenderer {
                 else {
                     continue;
                 };
-                let name = match (d.bones.is_some(), self.masks_woozy(&d)) {
-                    (false, false) => "style mask",
-                    (true, false) => "style mask skinned",
-                    (false, true) => "style mask woozy",
-                    (true, true) => "style mask woozy skinned",
+                let name = match (d.is_billboard(), d.bones().is_some(), self.masks_woozy(&d)) {
+                    (true, _, _) => "style mask billboard",
+                    (false, false, false) => "style mask",
+                    (false, true, false) => "style mask skinned",
+                    (false, false, true) => "style mask woozy",
+                    (false, true, true) => "style mask woozy skinned",
                 };
                 if self.draws.within(item, SteppedPass::StyleMask) {
                     pass.draws.push(self.logged_draw(item, None, name));
@@ -451,7 +510,8 @@ impl SceneRenderer {
     /// on its first woozy draw), so the two put each vertex alike.
     fn masks_woozy(&self, d: &crate::style_mask::MaskDraw<'_>) -> bool {
         d.woozy
-            && if d.bones.is_some() {
+            && !d.is_billboard()
+            && if d.bones().is_some() {
                 self.pipelines.wooze_skinned.is_some()
             } else {
                 self.pipelines.wooze_standard.is_some()
@@ -488,60 +548,71 @@ impl SceneRenderer {
 /// keeps them behind the opaques in front of them and nothing else, and
 /// where one shows, it is the nearest styled surface and its id replaces
 /// what's behind. A styled glass is a lens, drawing what's seen through it
-/// in its style. Whether the camera draws it is the caller's to ask.
+/// in its style. A styled billboard is opaque too (#1011): its quad, cut
+/// out by its alpha at 0.5 as the main pass cut it. Whether the camera
+/// draws it is the caller's to ask.
 fn mask_draw<'a>(
     item: &'a DrawItem,
     state: &StyleMaskState,
     terrain: &'a [crate::terrain_pipeline::TerrainDrawCall],
     frustum: Option<&crate::frustum::Frustum>,
 ) -> Option<crate::style_mask::MaskDraw<'a>> {
+    use crate::style_mask::MaskShape;
     let entity = item.entity.as_ref()?;
     let id = state.by_entity.get(entity).copied()?;
-    let (vertex_buffer, index_buffer, index_count, transform_bind_group, bones) = match &item.draw {
+    let shape = match &item.draw {
         Draw::Terrain(n) => {
             let d = terrain.get(*n as usize)?;
             if frustum.is_some_and(|f| !f.aabb_visible(d.aabb_min, d.aabb_max)) {
                 return None;
             }
-            let (v, i, t) = (&d.vertex_buffer, &d.index_buffer, &d.transform_bind_group);
-            (v, i, d.index_count, t, None)
+            MaskShape::Mesh {
+                vertex_buffer: &d.vertex_buffer,
+                index_buffer: &d.index_buffer,
+                index_count: d.index_count,
+                transform_bind_group: &d.transform_bind_group,
+                bones: None,
+            }
         }
-        Draw::Static(d) if !d.is_wireframe => (
-            &*d.vertex_buffer,
-            &*d.index_buffer,
-            d.index_count,
-            &*d.transform_bind_group,
-            None,
-        ),
-        Draw::Skinned(d) => (
-            &*d.vertex_buffer,
-            &*d.index_buffer,
-            d.index_count,
-            &*d.transform_bind_group,
-            Some(&*d.bone_bind_group),
-        ),
+        Draw::Static(d) if !d.is_wireframe => MaskShape::Mesh {
+            vertex_buffer: &d.vertex_buffer,
+            index_buffer: &d.index_buffer,
+            index_count: d.index_count,
+            transform_bind_group: &d.transform_bind_group,
+            bones: None,
+        },
+        Draw::Skinned(d) => MaskShape::Mesh {
+            vertex_buffer: &d.vertex_buffer,
+            index_buffer: &d.index_buffer,
+            index_count: d.index_count,
+            transform_bind_group: &d.transform_bind_group,
+            bones: Some(&d.bone_bind_group),
+        },
         Draw::Static(_) => return None,
-        // A styled billboard isn't masked yet (#1011)
-        Draw::Billboard(_) => return None,
+        // A styled billboard (#1011): its quad, cut out by its alpha as the
+        // scene drew it, with the sprite's own bind groups
+        Draw::Billboard(d) => MaskShape::Billboard {
+            billboard_bind_group: &d.billboard_bind_group,
+            texture_bind_group: &d.texture_bind_group,
+        },
         // A styled entity's echoes and particles stay unmasked
         Draw::Echo(_) | Draw::Particles(_) => return None,
     };
     Some(crate::style_mask::MaskDraw {
-        vertex_buffer,
-        index_buffer,
-        index_count,
-        transform_bind_group,
-        bones,
+        shape,
         id,
         blend: state.blend_by_entity.get(entity).copied().unwrap_or(1.0),
-        torn: state.torn_entities.contains(entity),
+        source: state.blend_sources.get(entity).copied().unwrap_or_default(),
         woozy: item.wooze().is_some(),
     })
 }
 
 /// The albedo's selector: opaque meshes with a plain vertex stage; terrain
-/// and billboards read as no mesh. Whether the camera draws it is the
-/// caller's to ask.
+/// and billboards read as no mesh. A billboard is never lit (its fragment
+/// stage returns the texture's colour), so where it draws the picture is
+/// already its albedo, which is what a reader falls back on there: a
+/// styled billboard needs no albedo draw (#1011). Whether the camera draws
+/// it is the caller's to ask.
 fn albedo_mesh(item: &DrawItem) -> Option<crate::style_albedo::AlbedoMesh<'_>> {
     if item.blend != Blend::Opaque || item.wooze().is_some() {
         return None;

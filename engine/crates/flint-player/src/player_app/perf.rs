@@ -100,6 +100,40 @@ pub(crate) struct ScriptTime {
     pub name: String,
     pub mean: f32,
     pub max: f32,
+    /// The function that took longest in one of the callback's frames in
+    /// the window (#1100): a helper of the script's (`slow_helper()`) or
+    /// an engine function (`raycast()`), with its calls that frame.
+    pub worst_fn: Option<WorstFn>,
+}
+
+/// A callback's slowest function in one frame (#1100).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WorstFn {
+    /// `slow_helper()`, without the callback's own file; `raycast()`
+    pub name: String,
+    pub calls: u32,
+    pub ms: f32,
+}
+
+impl WorstFn {
+    /// `slow_helper() 99.8` or `raycast() x400 3.1`: the calls when more
+    /// than one.
+    fn part(&self) -> String {
+        match self.calls {
+            1 => format!("{} {:.1}", self.name, self.ms),
+            n => format!("{} x{n} {:.1}", self.name, self.ms),
+        }
+    }
+}
+
+/// The slowest function seen in a callback, and when (#1100).
+#[derive(Debug, Clone)]
+struct SeenFn {
+    callback: String,
+    function: &'static str,
+    calls: u32,
+    ms: f32,
+    at: Instant,
 }
 
 /// How many scripts the readout names, worst first.
@@ -145,6 +179,9 @@ pub(crate) struct PerfRecorder {
     /// The scope recorder's look-back and its saves (#1097), while the
     /// player records: `--trace`, `--trace-on-hitch`, the `save_trace` key.
     pub(crate) trace: Option<Box<super::trace::Tracer>>,
+    /// Each callback's slowest function in one frame of the window (#1100),
+    /// one a callback, while scripts are timed.
+    worst_fns: Vec<SeenFn>,
 }
 
 impl Default for PerfRecorder {
@@ -157,6 +194,7 @@ impl Default for PerfRecorder {
             gpu_wanted: false,
             shown_at: None,
             trace: None,
+            worst_fns: Vec::new(),
         }
     }
 }
@@ -236,6 +274,63 @@ impl PerfRecorder {
         }
     }
 
+    /// What this frame's callbacks spent in each function
+    /// (`ScriptSystem::take_function_times`, #1100): each callback's
+    /// slowest is kept while it is the window's slowest.
+    pub(crate) fn record_functions(&mut self, times: &[flint_script::FnTime]) {
+        self.record_functions_at(times, Instant::now());
+    }
+
+    fn record_functions_at(&mut self, times: &[flint_script::FnTime], now: Instant) {
+        if !self.recording() {
+            return;
+        }
+        let window = std::time::Duration::from_secs_f64(WINDOW_SECS);
+        for t in times {
+            let seen = SeenFn {
+                callback: String::new(),
+                function: t.function,
+                calls: t.calls,
+                ms: t.total_ms,
+                at: now,
+            };
+            match self.worst_fns.iter_mut().find(|w| w.callback == t.callback) {
+                Some(w) if w.ms <= t.total_ms || now.duration_since(w.at) > window => {
+                    *w = SeenFn {
+                        callback: std::mem::take(&mut w.callback),
+                        ..seen
+                    };
+                }
+                Some(_) => {}
+                None => self.worst_fns.push(SeenFn {
+                    callback: t.callback.clone(),
+                    ..seen
+                }),
+            }
+        }
+    }
+
+    /// `callback`'s slowest function in the window, named without the
+    /// callback's own file.
+    fn worst_fn(&self, callback: &str, now: Instant) -> Option<WorstFn> {
+        let window = std::time::Duration::from_secs_f64(WINDOW_SECS);
+        let w = self
+            .worst_fns
+            .iter()
+            .find(|w| w.callback == callback && now.duration_since(w.at) <= window)?;
+        let file = callback.rsplit_once(':').map_or("", |(file, _)| file);
+        let name = w
+            .function
+            .strip_prefix(file)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .unwrap_or(w.function);
+        Some(WorstFn {
+            name: name.to_string(),
+            calls: w.calls,
+            ms: w.ms,
+        })
+    }
+
     /// `present()` returned at `now`.
     pub(crate) fn presented_at(&mut self, now: Instant) {
         if self.recording() {
@@ -265,11 +360,19 @@ impl PerfRecorder {
         }
     }
 
-    /// The GPU time read back this frame, if any.
-    pub(crate) fn gpu_ms(&mut self, ms: Option<f32>) {
+    /// A GPU time read back this frame, for the frame numbered `index`
+    /// ([`FrameHistory::gpu_time`], #1104).
+    pub(crate) fn gpu_time(&mut self, index: Option<u64>, ms: f32) {
         if self.recording() {
-            self.history.gpu_ms(ms);
+            self.history.gpu_time(index, ms);
         }
+    }
+
+    /// The number a frame resolved now carries for the history: the frame
+    /// under way's while recording, else none, so a time resolved while the
+    /// history slept isn't laid on a frame it never timed.
+    pub(crate) fn gpu_frame_index(&self) -> Option<u64> {
+        self.recording().then(|| self.history.under_way_index())
     }
 
     /// Turn the readout on, from this frame: the frames already kept stay.
@@ -288,6 +391,7 @@ impl PerfRecorder {
 
     /// The window so far, or `None` before the first whole frame.
     pub(crate) fn summary(&self) -> Option<PerfSummary> {
+        let now = Instant::now();
         let window = self.window();
         let ms: Vec<f32> = window.clone().map(|f| f.ms).collect();
         let frames = Spread::of(&ms)?;
@@ -320,6 +424,7 @@ impl PerfRecorder {
                     name: script_name(path),
                     mean: sum / n,
                     max,
+                    worst_fn: self.worst_fn(path, now),
                 }
             })
             .filter(|s| s.max > 0.0)
@@ -365,7 +470,7 @@ pub(crate) struct PerfContext {
     pub audio: Option<(u64, u64, f64, f64)>,
     /// The voices and spatial tracks being mixed, and how many of each are
     /// paused because nobody can hear them (#138); `None` without sound.
-    pub mix: Option<flint_audio::MixCounts>,
+    pub mix: Option<flint_core::sound::MixCounts>,
     /// What the GPU lines are.
     pub gpu: GpuSource,
     /// The swapchain's present mode, as wgpu resolved it (#380); `None`
@@ -375,9 +480,21 @@ pub(crate) struct PerfContext {
     pub pacing: Option<String>,
     /// The WebGPU calls a frame made, on the web (#139).
     pub webgpu: Option<WebGpuCalls>,
+    /// The GPU objects the renderer created and the bytes it wrote a
+    /// frame, counted by flint-render itself on every platform (#1091);
+    /// `None` until a window has a reading before it.
+    pub gpu_calls: Option<GpuCallsPerFrame>,
+    /// The renderer's texture memory by class and its mesh buffers, and
+    /// the device's own `(buffers, textures)` where wgpu tracks them.
+    pub gpu_memory: Option<(flint_render::gpu_counts::GpuMemory, Option<(u64, u64)>)>,
     /// The hitches in the window and the run, and the window's worst with
     /// its cause (#1079); `None` while frames aren't judged.
     pub hitches: Option<super::hitch_watch::HitchReadout>,
+    /// The display's refresh period, ms, when it is known: the monitor's
+    /// under vsync on the desktop, the pacer's on the web, or read from an
+    /// unpaced page's rAF intervals (#1318). It tells a frame the display
+    /// holds from one the GPU holds.
+    pub refresh_ms: Option<f32>,
 }
 
 /// The mean frame's calls into WebGPU, counted by the page (`?perf`
@@ -413,6 +530,121 @@ impl WebGpuCalls {
     }
 }
 
+/// The mean frame's GPU objects created and uploads, as flint-render
+/// counts them (#1091, `flint_render::gpu_counts`): the native twin of
+/// [`WebGpuCalls`], which on the web reads the same frames from the page.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct GpuCallsPerFrame {
+    pub buffers: f32,
+    pub bind_groups: f32,
+    pub textures: f32,
+    /// Render and compute pipelines and shader modules.
+    pub pipelines: f32,
+    pub writes: f32,
+    /// What the buffer and texture writes carried, bytes.
+    pub write_bytes: f32,
+    /// Frames of the window that created any object.
+    pub frames_creating: u64,
+}
+
+impl GpuCallsPerFrame {
+    /// Every object created a frame.
+    pub(crate) fn created(&self) -> f32 {
+        self.buffers + self.bind_groups + self.textures + self.pipelines
+    }
+
+    /// The calls between two of the renderer's running totals, per frame.
+    pub(crate) fn per_frame(
+        now: &flint_render::gpu_counts::GpuCalls,
+        then: &flint_render::gpu_counts::GpuCalls,
+        frames: u64,
+        frames_creating: u64,
+    ) -> Option<Self> {
+        if frames == 0 {
+            return None;
+        }
+        let d = now.since(then);
+        let n = frames as f32;
+        Some(Self {
+            buffers: d.buffers as f32 / n,
+            bind_groups: d.bind_groups as f32 / n,
+            textures: d.textures as f32 / n,
+            pipelines: (d.pipelines + d.shader_modules) as f32 / n,
+            writes: (d.writes + d.texture_writes) as f32 / n,
+            write_bytes: (d.write_bytes + d.texture_write_bytes) as f32 / n,
+            frames_creating,
+        })
+    }
+}
+
+/// The renderer's running reading as a readout keeps it (#1091): the
+/// totals, the frames submitted and the frames that created any by then.
+pub(crate) type GpuCallsReading = (flint_render::gpu_counts::GpuCalls, u64, u64);
+
+/// The window from `then` to `now`, per frame (`None` at the first
+/// readout); `then` becomes `now`.
+pub(crate) fn gpu_calls_since(
+    then: &mut Option<GpuCallsReading>,
+    now: GpuCallsReading,
+) -> Option<GpuCallsPerFrame> {
+    let per_frame = then.as_ref().and_then(|(totals, frames, creating)| {
+        GpuCallsPerFrame::per_frame(
+            &now.0,
+            totals,
+            now.1.saturating_sub(*frames),
+            now.2.saturating_sub(*creating),
+        )
+    });
+    *then = Some(now);
+    per_frame
+}
+
+fn mb(bytes: u64) -> f64 {
+    bytes as f64 / (1024.0 * 1024.0)
+}
+
+/// `gpu/frame create 0.0 (buffer 0.0 bindgroup 0.0 texture 0.0 pipeline
+/// 0.0) in 0 frames write 15.0 (4.0 KB)`, the copied line's part (#1091).
+fn gpu_calls_part(g: &GpuCallsPerFrame) -> String {
+    format!(
+        "gpu/frame create {:.1} (buffer {:.1} bindgroup {:.1} texture {:.1} pipeline {:.1}) in {} frames write {:.1} ({:.1} KB)",
+        g.created(),
+        g.buffers,
+        g.bind_groups,
+        g.textures,
+        g.pipelines,
+        g.frames_creating,
+        g.writes,
+        g.write_bytes / 1024.0
+    )
+}
+
+/// `gpu mem textures 84.2 MB (scene 40.1 style 8.0 shadow 16.0 model 20.1
+/// glyph 0.0) meshes 3.1 MB device 12.0/96.3 MB`.
+pub(crate) fn gpu_memory_part(
+    m: &flint_render::gpu_counts::GpuMemory,
+    device: Option<(u64, u64)>,
+) -> String {
+    let mut part = format!(
+        "gpu mem textures {:.1} MB (scene {:.1} style {:.1} shadow {:.1} model {:.1} glyph {:.1}) meshes {:.1} MB",
+        mb(m.textures()),
+        mb(m.scene_targets),
+        mb(m.style_targets),
+        mb(m.shadow_maps),
+        mb(m.model_textures),
+        mb(m.glyph_atlases),
+        mb(m.mesh_buffers)
+    );
+    if let Some((buffers, textures)) = device {
+        part.push_str(&format!(
+            " device {:.1}/{:.1} MB",
+            mb(buffers),
+            mb(textures)
+        ));
+    }
+    part
+}
+
 /// Where the GPU's own times come from, said on the readout.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) enum GpuSource {
@@ -426,6 +658,10 @@ pub(crate) enum GpuSource {
         passes: Vec<(&'static str, f32)>,
         frame_ms: f32,
     },
+    /// Timestamp queries whose later scopes all read zero (#1316, the
+    /// Pixel 8 Pro's Mali): said, never listed. `why` is
+    /// [`flint_render::TimestampHealth::why`].
+    Unusable { why: String },
 }
 
 /// Under vsync, a GPU busy for less than this share of the wall clock
@@ -437,7 +673,7 @@ pub(crate) enum GpuSource {
 const IDLE_CLOCK_SHARE: f32 = 0.75;
 
 /// What the readout calls a present mode: wgpu's name, lower case.
-fn present_name(mode: wgpu::PresentMode) -> &'static str {
+pub(super) fn present_name(mode: wgpu::PresentMode) -> &'static str {
     use wgpu::PresentMode as P;
     match mode {
         P::Fifo | P::AutoVsync => "fifo",
@@ -449,7 +685,7 @@ fn present_name(mode: wgpu::PresentMode) -> &'static str {
 
 /// True when each frame waits for a vblank: the frame rate is the
 /// display's and the GPU rests in whatever the frame leaves over.
-fn under_vsync(mode: wgpu::PresentMode) -> bool {
+pub(super) fn under_vsync(mode: wgpu::PresentMode) -> bool {
     use wgpu::PresentMode as P;
     matches!(mode, P::Fifo | P::FifoRelaxed | P::AutoVsync)
 }
@@ -463,6 +699,84 @@ fn mean_frame_ms(s: &PerfSummary) -> f32 {
         return 0.0;
     }
     (s.secs * 1000.0 / s.frames.frames as f64) as f32
+}
+
+/// Frames this many refreshes apart or more, on average, don't hold the
+/// refresh: something other than the display decides when each is drawn.
+/// Under it, a frame is the display's, however light the rest (#1318).
+const MISSES_REFRESH: f32 = 1.15;
+
+/// The player's own work under this share of the frame interval leaves
+/// the frame waiting on something else (#1318).
+const LIGHT_WORK_SHARE: f32 = 0.5;
+
+/// The window's throughput (#1318): its frames and the mean time a frame,
+/// which, unlike one frame's time, doesn't snap to whole refreshes. When the
+/// GPU is what holds the frames back, this is the GPU's time a frame (#568
+/// found it by counting submissions, `tools/phone-perf/submits.mjs`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Throughput {
+    /// The mean time between frames, ms: the window's span over its frames.
+    pub ms: f32,
+    /// Set when the frames look GPU-bound, with what the guess was made from.
+    pub gpu_bound: Option<GpuBound>,
+}
+
+/// Why a window reads as GPU-bound: unpaced (no `?fps=` pacer), the
+/// player's own work (its phases but the swapchain's waits) under half the
+/// frame, and under vsync the frames missing the refresh. A guess from the
+/// CPU side alone: the compositor or the browser's own main-thread work can
+/// hold frames too, so the readout prints these beside it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct GpuBound {
+    /// The mean frame's own work, ms.
+    pub work_ms: f32,
+    /// The refresh the frames missed, ms; `None` without vsync, where the
+    /// display holds nothing.
+    pub refresh_ms: Option<f32>,
+}
+
+impl GpuBound {
+    /// `unpaced, player 2.10 ms, refresh 8.33 ms`: the inputs.
+    fn inputs(&self) -> String {
+        let display = match self.refresh_ms {
+            Some(r) => format!("refresh {r:.2} ms"),
+            None => "no vsync".to_string(),
+        };
+        format!("unpaced, player {:.2} ms, {display}", self.work_ms)
+    }
+}
+
+/// The window's throughput, and whether the GPU looks to be what holds it.
+pub(crate) fn throughput(s: &PerfSummary, c: &PerfContext) -> Option<Throughput> {
+    let ms = mean_frame_ms(s);
+    if !(ms > 0.0 && ms.is_finite()) {
+        return None;
+    }
+    let work_ms: f32 = s
+        .phases
+        .iter()
+        .filter(|p| !p.phase.is_wait())
+        .map(|p| p.mean)
+        .sum();
+    // A display that waits for vblank holds frames at its refresh; one that
+    // doesn't (immediate, mailbox) holds nothing
+    let vsync = c.present.is_none_or(under_vsync);
+    let display_free = match (vsync, c.refresh_ms) {
+        (false, _) => Some(None),
+        (true, Some(r)) if r > 0.0 && ms >= r * MISSES_REFRESH => Some(Some(r)),
+        (true, _) => None,
+    };
+    let gpu_bound = match display_free {
+        Some(refresh_ms) if c.pacing.is_none() && work_ms < ms * LIGHT_WORK_SHARE => {
+            Some(GpuBound {
+                work_ms,
+                refresh_ms,
+            })
+        }
+        _ => None,
+    };
+    Some(Throughput { ms, gpu_bound })
 }
 
 /// The share of the wall clock the GPU was busy, when its times were
@@ -530,6 +844,10 @@ fn count(n: u32) -> String {
     flint_render::format_count(n)
 }
 
+/// What the readout and the copied line say in place of pass times that
+/// read zero (#1316).
+const UNAVAILABLE: &str = flint_render::TIMESTAMPS_UNAVAILABLE;
+
 /// The readout, a line per row; the page sets it as the panel's text.
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub(crate) fn readout(s: &PerfSummary, c: &PerfContext) -> String {
@@ -547,6 +865,17 @@ pub(crate) fn readout(s: &PerfSummary, c: &PerfContext) -> String {
         "       {} frames in {:.0} s, {} over 1.5x p50",
         f.frames, s.secs, f.lumps
     ));
+    // The mean frame, which doesn't snap to refreshes, and whether it's the
+    // GPU's (#1318)
+    if let Some(t) = throughput(s, c) {
+        match t.gpu_bound {
+            Some(g) => {
+                line(format!("mean   {:.2} ms a frame: GPU-bound, a guess", t.ms));
+                line(format!("       from {}", g.inputs()));
+            }
+            None => line(format!("mean   {:.2} ms a frame", t.ms)),
+        }
+    }
     if let Some(pacing) = &c.pacing {
         line(format!("pace   {pacing}"));
     }
@@ -591,6 +920,43 @@ pub(crate) fn readout(s: &PerfSummary, c: &PerfContext) -> String {
             w.buffers
         ));
     }
+    // The renderer's own count (#1091): objects made a frame, and writes
+    if let Some(g) = &c.gpu_calls {
+        line(format!(
+            "alloc  {:.1} objects a frame ({:.1} buffers, {:.1} bind groups, {:.1} textures, {:.1} pipelines), in {} frames",
+            g.created(),
+            g.buffers,
+            g.bind_groups,
+            g.textures,
+            g.pipelines,
+            g.frames_creating
+        ));
+        line(format!(
+            "       {:.1} writes ({:.1} KB) a frame",
+            g.writes,
+            g.write_bytes / 1024.0
+        ));
+    }
+    if let Some((m, device)) = &c.gpu_memory {
+        line(format!(
+            "memory {:.1} MB textures: scene {:.1}, style {:.1}, shadow {:.1}, model {:.1}, glyph {:.1}",
+            mb(m.textures()),
+            mb(m.scene_targets),
+            mb(m.style_targets),
+            mb(m.shadow_maps),
+            mb(m.model_textures),
+            mb(m.glyph_atlases)
+        ));
+        let mut meshes = format!("       {:.1} MB meshes", mb(m.mesh_buffers));
+        if let Some((buffers, textures)) = device {
+            meshes.push_str(&format!(
+                "; device {:.1} MB buffers, {:.1} MB textures",
+                mb(*buffers),
+                mb(*textures)
+            ));
+        }
+        line(meshes);
+    }
     line(match c.audio {
         Some((late, buffers, buffer_ms, mix_ms)) => format!(
             "audio  {late} late of {buffers} ({buffer_ms:.0} ms buffers), mix {mix_ms:.2} ms"
@@ -627,6 +993,10 @@ pub(crate) fn readout(s: &PerfSummary, c: &PerfContext) -> String {
         line("scripts                    mean   max   (worst first)".to_string());
         for sc in &s.scripts {
             line(format!("  {:<24}{:5.2} {:5.1}", sc.name, sc.mean, sc.max));
+            // Where its worst frame went (#1100)
+            if let Some(f) = &sc.worst_fn {
+                line(format!("    in {}", f.part()));
+            }
         }
     }
     line(String::new());
@@ -634,6 +1004,10 @@ pub(crate) fn readout(s: &PerfSummary, c: &PerfContext) -> String {
         GpuSource::Off => line("gpu ms   off (?perf=cpu)".to_string()),
         GpuSource::Unsupported => {
             line("gpu ms   no timestamp-query here: cpu phases only".to_string())
+        }
+        GpuSource::Unusable { why } => {
+            line(format!("gpu ms   {UNAVAILABLE}"));
+            line(format!("  ({why})"));
         }
         GpuSource::Timed { passes, frame_ms } => {
             let vsync = if c.present.is_some_and(under_vsync) {
@@ -692,8 +1066,22 @@ pub(crate) fn summary_line(s: &PerfSummary, c: &PerfContext) -> String {
                 .join(", ")
         ),
     ];
+    // After the frame times: their mean, and whether it's the GPU's (#1318)
+    if let Some(t) = throughput(s, c) {
+        parts.insert(
+            5,
+            match t.gpu_bound {
+                Some(g) => format!(
+                    "mean {:.2} ms a frame, GPU-bound (guess: {})",
+                    t.ms,
+                    g.inputs()
+                ),
+                None => format!("mean {:.2} ms a frame", t.ms),
+            },
+        );
+    }
     if let Some(pacing) = &c.pacing {
-        parts.insert(5, format!("pace {pacing}"));
+        parts.insert(parts.len() - 1, format!("pace {pacing}"));
     }
     // Beside the frame times: how many of them stood out, and why (#1079)
     if let Some(h) = &c.hitches {
@@ -708,7 +1096,11 @@ pub(crate) fn summary_line(s: &PerfSummary, c: &PerfContext) -> String {
             "worst scripts: {}",
             s.scripts
                 .iter()
-                .map(|sc| format!("{} {:.2}/{:.1}", sc.name, sc.mean, sc.max))
+                .map(|sc| match &sc.worst_fn {
+                    // The callback's slowest function in a frame (#1100)
+                    Some(f) => format!("{} {:.2}/{:.1} ({})", sc.name, sc.mean, sc.max, f.part()),
+                    None => format!("{} {:.2}/{:.1}", sc.name, sc.mean, sc.max),
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -716,6 +1108,7 @@ pub(crate) fn summary_line(s: &PerfSummary, c: &PerfContext) -> String {
     match &c.gpu {
         GpuSource::Off => parts.push("gpu off".into()),
         GpuSource::Unsupported => parts.push("gpu untimed".into()),
+        GpuSource::Unusable { why } => parts.push(format!("{UNAVAILABLE} ({why})")),
         GpuSource::Timed { passes, frame_ms } => parts.push(format!(
             "gpu {frame_ms:.2} ms{}: {}",
             gpu_vsync_note(c.present, *frame_ms, mean_frame_ms(s)),
@@ -742,6 +1135,13 @@ pub(crate) fn summary_line(s: &PerfSummary, c: &PerfContext) -> String {
             w.buffers
         ));
     }
+    // What the renderer counted itself (#1091), on every platform
+    if let Some(g) = &c.gpu_calls {
+        parts.push(gpu_calls_part(g));
+    }
+    if let Some((m, device)) = &c.gpu_memory {
+        parts.push(gpu_memory_part(m, *device));
+    }
     if let Some((late, buffers, _, mix_ms)) = c.audio {
         parts.push(format!("audio {late}/{buffers} late mix {mix_ms:.2} ms"));
     }
@@ -766,6 +1166,8 @@ impl super::PlayerApp {
     /// submissions a frame, so `?perf=cpu` leaves it off.
     pub fn enable_perf(&mut self, gpu: bool) {
         self.stats.perf.show_readout(gpu);
+        // Each load says where its time went too (#1092)
+        self.launch.load_report = true;
         self.core.script.set_timing(true);
     }
 
@@ -792,6 +1194,25 @@ impl super::PlayerApp {
         true
     }
 
+    /// Take the first reading as soon as there is a renderer, so the first
+    /// readout's window has one before it (every frame until then; one
+    /// `is_some` after).
+    pub(super) fn seed_gpu_calls(&mut self) {
+        if self.stats.gpu_calls_then.is_none() {
+            if let Some(r) = &self.scene_renderer {
+                self.stats.gpu_calls_then = Some(r.gpu_calls_reading());
+            }
+        }
+    }
+
+    /// The renderer's GPU objects and writes a frame since the last
+    /// readout (#1091), from the first frame for the first.
+    pub(super) fn window_gpu_calls(&mut self) -> Option<GpuCallsPerFrame> {
+        self.seed_gpu_calls();
+        let now = self.scene_renderer.as_ref()?.gpu_calls_reading();
+        gpu_calls_since(&mut self.stats.gpu_calls_then, now)
+    }
+
     /// The window's frames and everything else the readout shows, with the
     /// browser and adapter as the platform names them.
     pub(super) fn perf_snapshot(
@@ -811,6 +1232,8 @@ impl super::PlayerApp {
             GpuSource::Off
         } else if !renderer.gpu_timing() {
             GpuSource::Unsupported
+        } else if let Some(why) = stats.gpu_timestamps.why() {
+            GpuSource::Unusable { why }
         } else {
             GpuSource::Timed {
                 passes: stats.gpu_passes.iter().map(|p| (p.label, p.ms)).collect(),
@@ -821,6 +1244,9 @@ impl super::PlayerApp {
             .file_name()
             .and_then(|n| n.to_str())
             .map(|n| n.split('.').next().unwrap_or(n).to_string())
+            .unwrap_or_default();
+        let meter = flint_package::sound::of(&self.core.resources)
+            .map(|sound| sound.meter())
             .unwrap_or_default();
         Some((
             summary,
@@ -835,21 +1261,30 @@ impl super::PlayerApp {
                 draw_calls: stats.draw_calls,
                 triangles: stats.triangles,
                 game_time: self.core.clock.total_time,
-                audio: self
-                    .audio
-                    .engine
-                    .buffer_stats()
-                    .map(|b| (b.late, b.buffers, b.buffer_ms, b.mix_mean_ms)),
-                mix: self.audio.mix_counts(),
+                audio: meter.buffers,
+                mix: meter.mix,
                 gpu,
                 present: Some(context.present_mode_in_use()),
                 pacing: self.frame_rate_line(),
                 webgpu: None,
+                // The window's calls are the caller's, which keeps the
+                // reading before it (`gpu_calls_since`)
+                gpu_calls: None,
+                gpu_memory: Some((
+                    stats.gpu_memory,
+                    flint_render::gpu_counts::device_memory(&context.device),
+                )),
                 hitches: Some(super::hitch_watch::HitchReadout::of(
                     &self.stats.hitches,
                     perf,
                     WINDOW_SECS,
                 )),
+                // The monitor's under vsync (desktop), the pacer's (web)
+                refresh_ms: self
+                    .core
+                    .clock
+                    .vsync_period()
+                    .map(|secs| (secs * 1000.0) as f32),
             },
         ))
     }
@@ -858,6 +1293,7 @@ impl super::PlayerApp {
     /// every ten seconds, so the desktop can be set beside the browser.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn print_perf(&mut self) {
+        self.seed_gpu_calls();
         if !self.perf_due(WINDOW_SECS) {
             return;
         }
@@ -869,7 +1305,8 @@ impl super::PlayerApp {
                 flint_render::gpu_select::adapter_short(&c.adapter.get_info())
             })
             .unwrap_or_default();
-        if let Some((summary, context)) = self.perf_snapshot("native".into(), adapter) {
+        if let Some((summary, mut context)) = self.perf_snapshot("native".into(), adapter) {
+            context.gpu_calls = self.window_gpu_calls();
             // A window that began before the first readout is short; skip it.
             if summary.secs >= WINDOW_SECS * 0.9 {
                 let line = summary_line(&summary, &context);
@@ -1081,7 +1518,7 @@ mod tests {
             triangles: 1_234_567,
             game_time: 812.4,
             audio: Some((3, 1200, 46.4, 2.5)),
-            mix: Some(flint_audio::MixCounts {
+            mix: Some(flint_core::sound::MixCounts {
                 voices: 18,
                 paused_voices: 11,
                 tracks: 9,
@@ -1109,8 +1546,201 @@ mod tests {
                 run: 5,
                 worst: Some((84.2, "script whale.rhai:on_update 80.1 ms".into())),
             }),
+            refresh_ms: Some(1000.0 / 60.0),
+            gpu_calls: Some(GpuCallsPerFrame {
+                buffers: 0.0,
+                bind_groups: 0.5,
+                textures: 0.0,
+                pipelines: 0.0,
+                writes: 15.0,
+                write_bytes: 4096.0,
+                frames_creating: 2,
+            }),
+            gpu_memory: Some((
+                flint_render::gpu_counts::GpuMemory {
+                    scene_targets: 40 << 20,
+                    style_targets: 8 << 20,
+                    shadow_maps: 16 << 20,
+                    model_textures: 20 << 20,
+                    glyph_atlases: 0,
+                    mesh_buffers: 3 << 20,
+                },
+                Some((12 << 20, 96 << 20)),
+            )),
         };
         (rec.summary().unwrap(), c)
+    }
+
+    /// 10 s of frames `frame_ms` apart, each with `work_ms` of the player's
+    /// own work and `acquire_ms` waiting for a swapchain image.
+    fn window_of(frame_ms: f64, work_ms: f64, acquire_ms: f64) -> PerfSummary {
+        let mut rec = PerfRecorder::new(false);
+        let mut t = rec.start;
+        let frames = (10_000.0 / frame_ms) as usize;
+        for _ in 0..frames {
+            rec.begin_frame_at(t);
+            rec.mark_at(Phase::Input, t + ms(work_ms / 2.0));
+            rec.mark_at(Phase::Acquire, t + ms(work_ms / 2.0 + acquire_ms));
+            rec.mark_at(Phase::Render, t + ms(work_ms + acquire_ms));
+            t += ms(frame_ms);
+        }
+        rec.begin_frame_at(t);
+        rec.summary().unwrap()
+    }
+
+    /// The phone #568 measured: unpaced (`fps=native`) at 120 Hz, the ASCII
+    /// page 340 frames in 10 s (29.4 ms a frame), 2 ms of the player's work.
+    fn phone() -> PerfContext {
+        PerfContext {
+            present: Some(wgpu::PresentMode::Fifo),
+            refresh_ms: Some(1000.0 / 120.0),
+            ..PerfContext::default()
+        }
+    }
+
+    /// #1318: unpaced, light on the CPU and missing the refresh, the mean
+    /// frame is the GPU's, and the line says what the guess was made from.
+    #[test]
+    fn an_unpaced_frame_light_on_the_cpu_reads_gpu_bound() {
+        let s = window_of(29.4, 2.0, 0.0);
+        let c = phone();
+        let t = throughput(&s, &c).unwrap();
+        assert!((t.ms - 29.4).abs() < 0.05, "{t:?}");
+        let g = t.gpu_bound.expect("GPU-bound");
+        assert!((g.work_ms - 2.0).abs() < 0.01);
+        let line = summary_line(&s, &c);
+        assert!(
+            line.contains(
+                " | mean 29.40 ms a frame, GPU-bound (guess: unpaced, player 2.00 ms, refresh 8.33 ms) | "
+            ),
+            "{line}"
+        );
+        let text = readout(&s, &c);
+        assert!(
+            text.contains(
+                "mean   29.40 ms a frame: GPU-bound, a guess\n       from unpaced, player 2.00 ms, refresh 8.33 ms"
+            ),
+            "{text}"
+        );
+    }
+
+    /// The desktop's GPU-bound frame waits in `acquire` for a free image: a
+    /// wait, not the player's work, so it doesn't make the frame CPU-bound.
+    /// Without vsync no refresh holds anything, so none is needed.
+    #[test]
+    fn a_wait_for_a_swapchain_image_is_not_the_players_work() {
+        let s = window_of(12.0, 1.0, 9.0);
+        let c = PerfContext {
+            present: Some(wgpu::PresentMode::Immediate),
+            ..PerfContext::default()
+        };
+        let line = summary_line(&s, &c);
+        assert!(
+            line.contains(
+                "mean 12.00 ms a frame, GPU-bound (guess: unpaced, player 1.00 ms, no vsync)"
+            ),
+            "{line}"
+        );
+    }
+
+    /// The flag is absent on a CPU-bound frame, a paced one, one that holds
+    /// the refresh, and under vsync with no refresh known; the mean stays.
+    #[test]
+    fn a_cpu_bound_paced_or_refresh_held_frame_has_no_flag() {
+        let bare = |s: &PerfSummary, c: &PerfContext| {
+            let line = summary_line(s, c);
+            assert!(!line.contains("GPU-bound"), "{line}");
+            assert!(!readout(s, c).contains("GPU-bound"));
+            line
+        };
+        // CPU-bound: 20 of the frame's 29.4 ms is the player's
+        let line = bare(&window_of(29.4, 20.0, 0.0), &phone());
+        assert!(line.contains(" | mean 29.40 ms a frame | "), "{line}");
+        // Paced (`?fps=auto` or a fixed rate) at 30 fps
+        let mut paced = phone();
+        paced.pacing = Some("30 fps, 1 in 4 of 120 Hz (auto)".into());
+        bare(&window_of(33.3, 2.0, 0.0), &paced);
+        // Holds 60 Hz: the display's frame, however light the GPU
+        let mut sixty = phone();
+        sixty.refresh_ms = Some(1000.0 / 60.0);
+        let line = bare(&window_of(1000.0 / 60.0, 2.0, 0.0), &sixty);
+        assert!(line.contains(" | mean 16.67 ms a frame | "), "{line}");
+        // Under vsync with the refresh unknown, there's nothing to judge by
+        let mut unknown = phone();
+        unknown.refresh_ms = None;
+        bare(&window_of(29.4, 2.0, 0.0), &unknown);
+    }
+
+    /// #1091: the renderer's own count beside the page's, in the copied
+    /// line and the readout, and the memory by class.
+    #[test]
+    fn the_line_and_the_readout_carry_the_renderers_gpu_count_and_memory() {
+        let (s, c) = sample();
+        let line = summary_line(&s, &c);
+        assert!(
+            line.contains(
+                " | gpu/frame create 0.5 (buffer 0.0 bindgroup 0.5 texture 0.0 pipeline 0.0) in 2 frames write 15.0 (4.0 KB) | "
+            ),
+            "{line}"
+        );
+        assert!(
+            line.contains(
+                " | gpu mem textures 84.0 MB (scene 40.0 style 8.0 shadow 16.0 model 20.0 glyph 0.0) meshes 3.0 MB device 12.0/96.0 MB | "
+            ),
+            "{line}"
+        );
+        let rows = readout(&s, &c);
+        assert!(
+            rows.contains("alloc  0.5 objects a frame (0.0 buffers, 0.5 bind groups"),
+            "{rows}"
+        );
+        assert!(
+            rows.contains("memory 84.0 MB textures: scene 40.0, style 8.0"),
+            "{rows}"
+        );
+        assert!(
+            rows.contains("; device 12.0 MB buffers, 96.0 MB textures"),
+            "{rows}"
+        );
+    }
+
+    /// #1091: a window is the difference of two renderer readings, and
+    /// the first readout has none before it.
+    #[test]
+    fn a_readouts_gpu_calls_are_the_window_since_the_last() {
+        use flint_render::gpu_counts::GpuCalls;
+        let mut then = None;
+        let at = |buffers, bind_groups, writes| GpuCalls {
+            buffers,
+            bind_groups,
+            writes,
+            ..Default::default()
+        };
+        assert!(gpu_calls_since(&mut then, (at(10, 30, 100), 50, 3)).is_none());
+        let w = gpu_calls_since(&mut then, (at(10, 32, 400), 70, 4)).unwrap();
+        assert_eq!(w.bind_groups, 0.1, "2 bind groups over 20 frames");
+        assert_eq!(w.buffers, 0.0);
+        assert_eq!(w.writes, 15.0);
+        assert_eq!(w.frames_creating, 1);
+        // No frame between two readings is no window
+        assert!(gpu_calls_since(&mut then, (at(10, 32, 400), 70, 4)).is_none());
+    }
+
+    /// #1091: reading the counts, a frame's difference and a window cost no
+    /// allocation, so a steady frame's count is free of the cliff it guards.
+    #[test]
+    fn counting_allocates_nothing() {
+        use flint_render::gpu_counts::{totals, GpuCalls};
+        let mut then = Some((totals(), 1, 0));
+        let ((), allocations) = super::super::alloc_count::allocations_in(|| {
+            let now = totals();
+            let frame = now.since(&GpuCalls::default());
+            let mut sum = GpuCalls::default();
+            sum += frame;
+            std::hint::black_box((frame.created(), sum));
+            std::hint::black_box(gpu_calls_since(&mut then, (now, 2, 0)));
+        });
+        assert_eq!(allocations, 0);
     }
 
     /// #1079: the copied line and the readout carry the hitches, so
@@ -1193,6 +1823,50 @@ mod tests {
         assert!((s.scripts[0].max - 40.0).abs() < 0.01);
         assert_eq!(s.scripts[1].name, "weather.rhai:on_update");
         assert!((s.scripts[1].mean - 0.75).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_slow_script_names_its_slowest_function() {
+        let fn_time = |function, calls, total_ms| flint_script::FnTime {
+            callback: "scripts/whale.rhai:on_update".to_string(),
+            function,
+            calls,
+            total_ms,
+            worst_ms: total_ms,
+        };
+        let mut rec = PerfRecorder::new(false);
+        let mut t = rec.start;
+        let now = Instant::now();
+        for i in 0..10 {
+            rec.begin_frame_at(t);
+            let spike = if i == 4 { 40.0 } else { 0.1 };
+            rec.record_scripts(&[("scripts/whale.rhai:on_update".to_string(), spike + 3.0)]);
+            rec.record_functions_at(
+                &[
+                    fn_time("scripts/whale.rhai:sing()", 1, spike),
+                    fn_time("raycast()", 400, 3.0),
+                ],
+                now,
+            );
+            t += ms(16.0);
+        }
+        rec.begin_frame_at(t);
+        let s = rec.summary().unwrap();
+        let worst = s.scripts[0].worst_fn.as_ref().unwrap();
+        assert_eq!(worst.name, "sing()", "named without its own file");
+        assert!((worst.ms - 40.0).abs() < 0.01);
+        let c = PerfContext::default();
+        let line = summary_line(&s, &c);
+        assert!(
+            line.contains("worst scripts: whale.rhai:on_update 7.09/43.0 (sing() 40.0)"),
+            "{line}"
+        );
+
+        // Once the window has passed it, the next frame's slowest is named
+        let later = now + std::time::Duration::from_secs_f64(WINDOW_SECS + 1.0);
+        rec.record_functions_at(&[fn_time("raycast()", 400, 3.0)], later);
+        let w = rec.worst_fn("scripts/whale.rhai:on_update", later).unwrap();
+        assert_eq!(w.part(), "raycast() x400 3.0");
     }
 
     #[test]
@@ -1319,6 +1993,45 @@ mod tests {
         };
         let line = summary_line(&s, &c);
         assert!(line.contains("at idle clocks (25% busy"), "{line}");
+    }
+
+    /// The Pixel 8 Pro (#1316): every pass after Scene read 0.00, and #378
+    /// read the list as an answer. Both forms say the times are missing
+    /// and list none of them.
+    #[test]
+    fn unusable_timestamps_are_said_not_listed() {
+        let (s, mut c) = sample();
+        let real_line = summary_line(&s, &c);
+        let real_text = readout(&s, &c);
+        c.gpu = GpuSource::Unusable {
+            why: flint_render::TimestampHealth::Unusable { zero: 5, scopes: 7 }
+                .why()
+                .unwrap(),
+        };
+        let line = summary_line(&s, &c);
+        assert!(
+            line.contains(
+                "| GPU pass times unavailable on this adapter (5 of 7 scopes read 0 ticks for 60 frames) |"
+            ),
+            "{line}"
+        );
+        assert!(
+            !line.contains("Scene 3.10") && !line.contains("gpu 3.90"),
+            "{line}"
+        );
+        let text = readout(&s, &c);
+        assert!(
+            text.contains("gpu ms   GPU pass times unavailable on this adapter\n  (5 of 7"),
+            "{text}"
+        );
+        assert!(!text.contains("timestamp-query ("), "{text}");
+        // Real times are as they were
+        assert!(real_line.contains("gpu 3.90 ms under vsync"), "{real_line}");
+        assert!(real_line.contains("Scene 3.10, SSAO 0.80"), "{real_line}");
+        assert!(
+            real_text.contains("timestamp-query (3.90 a frame, vsync)"),
+            "{real_text}"
+        );
     }
 
     #[test]

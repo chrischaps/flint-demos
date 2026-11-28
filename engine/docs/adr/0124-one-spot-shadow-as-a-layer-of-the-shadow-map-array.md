@@ -73,7 +73,8 @@ grass, volumetric, ocean).
   `SpotLight` would do it; the issue asked for one, and one keeps the cost
   of a scene that asks to one depth pass.
 - **Point lights (cube maps).** Six faces, a cube or six-layer view and a
-  different lookup; a later step (#1112).
+  different lookup; a later step (#1112), taken in ADR 0132 as a six-face
+  atlas in one more layer.
 
 ## Consequences
 
@@ -84,7 +85,7 @@ grass, volumetric, ocean).
   default 2048, 4 MB at 1024).
 - A scene whose spot casts draws one more depth pass over the casters in its
   view and filters the pixels the spot lights (skipped outside the cone and
-  past `range`, where the light adds nothing). `examples/spot_shadow` at
+  past `range`, where the light adds nothing). `flint-examples/spot_shadow.scene.toml` at
   1920 x 1080 on an RTX 4070, debug, p50 of `--gpu-time 240`: depth pass
   0.024 ms; scene pass 0.075 ms without, 0.316 ms with (0.43 ms before the
   skip). About 0.26 ms a frame.

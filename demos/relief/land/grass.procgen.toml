@@ -1,0 +1,66 @@
+# Relief's grass layer. Turf: green in the hollows going to seed and straw on top, broken fine so it reads under the blades.
+#
+#   flint gen demos/relief/land/grass.procgen.toml -o demos/relief/land/grass.png
+
+generator = "texture_v1"
+
+[meta]
+name = "relief_grass"
+version = "1.0.0"
+tags = ["texture", "terrain", "grass", "relief"]
+
+[seed]
+mode = "fixed"
+value = 31
+
+[params]
+pattern = "pipeline"
+width = 1024
+height = 1024
+output_maps = ["albedo"]
+
+[[params.ops]]
+type = "noise_layer"
+output = "base"
+noise_type = "perlin"
+frequency = 24.0
+octaves = 6
+
+[[params.ops]]
+type = "noise_layer"
+output = "fine"
+noise_type = "simplex"
+frequency = 96.0
+octaves = 3
+
+[[params.ops]]
+type = "blend"
+source = "fine"
+target = "base"
+mode = "overlay"
+strength = 0.2
+
+[[params.ops]]
+type = "color_ramp"
+input = "base"
+interpolation = "ease"
+
+[[params.ops.stops]]
+position = 0.25
+color = "#24391A"                 # roots in shade
+
+[[params.ops.stops]]
+position = 0.45
+color = "#3E5A22"                 # turf
+
+[[params.ops.stops]]
+position = 0.6
+color = "#5C7A2C"                 # turf in light
+
+[[params.ops.stops]]
+position = 0.75
+color = "#7F8A3C"                 # seed heads
+
+[[params.ops.stops]]
+position = 0.9
+color = "#9C9150"                 # straw

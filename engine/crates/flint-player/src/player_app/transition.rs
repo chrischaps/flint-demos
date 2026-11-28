@@ -18,8 +18,13 @@ pub(super) enum TransitionPhase {
     Idle,
     /// Playing exit transition — scripts draw fade-out visuals
     Exiting { target_scene: String, elapsed: f32 },
-    /// Loading the new scene (synchronous, happens in one frame)
-    Loading { target_scene: String },
+    /// Loading the new scene (synchronous, happens in one frame).
+    /// `covered`: a script ended the Exiting phase with
+    /// `complete_transition()`, so the load's long frame is drawn under its
+    /// fade and its hitch is counted as `loading` (#1125). A transition no
+    /// script covers (it goes straight through) or one the timeout ended
+    /// is not: the player may see the stall.
+    Loading { target_scene: String, covered: bool },
     /// Playing enter transition — scripts draw fade-in visuals
     Entering { elapsed: f32 },
 }
@@ -71,8 +76,11 @@ impl PlayerApp {
                 if over {
                     // Loaded this frame, as a script's complete_transition
                     // last frame would have it
+                    // No cover: nothing drew one, or nothing said it was
+                    // drawn
                     self.transition_phase = TransitionPhase::Loading {
                         target_scene: target,
+                        covered: false,
                     };
                     self.advance_transition();
                 } else {
@@ -82,8 +90,14 @@ impl PlayerApp {
                     };
                 }
             }
-            TransitionPhase::Loading { target_scene } => {
+            TransitionPhase::Loading {
+                target_scene,
+                covered,
+            } => {
                 let target = target_scene.clone();
+                if *covered {
+                    self.stats.perf.loading_behind_cover();
+                }
                 // Either way the scripts fade back in: over the new scene,
                 // or over this one when the next didn't load (#723)
                 self.execute_scene_transition(&target);
@@ -121,6 +135,12 @@ impl PlayerApp {
             return;
         }
         flint_core::scope!("load_chunk", chunk_id);
+        // A chunk streamed in has a table of its own, unless it arrives
+        // inside another load (a scene's on_init), which it is part of
+        let own_report = self.launch.load_report && !flint_core::load_report::recording();
+        if own_report {
+            self.begin_load_report(flint_core::load_report::LoadKind::Chunk, chunk_id);
+        }
         let _note =
             flint_core::frame_notes::begin(flint_core::frame_notes::NoteKind::ChunkLoad, || {
                 format!("{chunk_id} ({path})")
@@ -150,12 +170,14 @@ impl PlayerApp {
 
         // The registry the scene was loaded with, for archetype defaults:
         // kept on the app, never re-read for a chunk (#683)
-        let registry = self.schemas.held_or_read(&self.schema_dirs.dirs);
-        // What is wrong with the chunk's entities, said once (ADR 0115)
-        flint_core::diagnostic::log_summary(
-            &flint_core::project::shown(&chunk_path),
-            &flint_scene::diagnose_scene(&scene_file, Some(&chunk_path), &registry),
-        );
+        let registry = self
+            .schemas
+            .held_or_read(&self.schema_dirs.dirs, self.schema_dirs.packages.as_ref());
+        // What is wrong with the chunk's entities, said once (ADR 0115), a
+        // left-out package's in `flint check`'s words (#1528)
+        let mut found = flint_scene::diagnose_scene(&scene_file, Some(&chunk_path), &registry);
+        flint_scene::name_unlisted(&registry, &mut found);
+        flint_core::diagnostic::log_summary(&flint_core::project::shown(&chunk_path), &found);
 
         let mut spawned_ids = Vec::new();
 
@@ -225,16 +247,16 @@ impl PlayerApp {
             }
         }
 
-        // Re-sync physics for new entities, the chunk's mesh colliders
-        // given their models' triangles first (#729)
-        let collider_meshes: Vec<_> = super::collider_meshes::requests(&self.core.world)
-            .into_iter()
-            .filter(|(id, _)| spawned_ids.contains(id))
-            .collect();
-        self.prepare_physics(&collider_meshes);
-        self.core
-            .physics
-            .sync_new_entities(&mut self.core.world, &spawned_ids);
+        // What a package reads of the chunk before its models load (the
+        // physics package's mesh colliders, #729, #1617)
+        self.read_scene_for_packages(Some(&spawned_ids));
+        // The chunk's models (#1107), after the colliders have asked for
+        // their triangles (a model of several nodes leaves its parent with
+        // no `model`) and inside the chunk's note and load report
+        self.load_late_models();
+        // Each subsystem takes the chunk's entities in: physics their mesh
+        // colliders' triangles, then their bodies
+        self.subsystems_chunk_loaded(&spawned_ids);
 
         // Re-sync scripts for new entities: each found by the project's one
         // rule (`AssetKind::Scripts`), searched for from the chunk's folder
@@ -300,14 +322,19 @@ impl PlayerApp {
             offset_y
         );
         self.loaded_chunks.insert(chunk_id.to_string(), spawned_ids);
+        if own_report {
+            flint_core::load_report::set_name(chunk_id);
+            flint_core::load_report::bring_up_done();
+        }
     }
 
     /// Unload a previously loaded chunk by despawning all its entities.
     pub(super) fn unload_chunk(&mut self, chunk_id: &str) {
         if let Some(entity_ids) = self.loaded_chunks.remove(chunk_id) {
             let count = entity_ids.len();
+            // Each subsystem lets the chunk's entities go (physics' bodies)
+            self.subsystems_chunk_unloading(&entity_ids);
             for id in &entity_ids {
-                self.core.physics.remove_entity(*id);
                 self.core.script.remove_entity(*id);
                 let _ = self.core.world.despawn(*id);
             }
@@ -323,6 +350,8 @@ impl PlayerApp {
     /// (`run_failure`, #723). Returns whether the new scene was entered.
     pub(super) fn execute_scene_transition(&mut self, target_scene: &str) -> bool {
         flint_core::scope!("scene_transition", target_scene);
+        // Its load report, to the new scene's first frame (#1092)
+        self.begin_load_report(flint_core::load_report::LoadKind::Transition, target_scene);
         // One frame does all of it: a frame note (#1077), with the models,
         // textures, scripts and pipelines it loaded noted inside it
         let _note = flint_core::frame_notes::begin(
@@ -331,13 +360,21 @@ impl PlayerApp {
         );
         // The new scene's load summary counts from here (#716)
         self.begin_load_count();
-        let next = match self.read_scene(target_scene) {
+        let read =
+            flint_core::frame_notes::begin(flint_core::frame_notes::NoteKind::SceneRead, || {
+                target_scene.to_string()
+            });
+        let next = self.read_scene(target_scene);
+        drop(read);
+        let next = match next {
             Ok(next) => next,
             Err(e) => {
                 tracing::error!(target: "transition", "{e}; staying in {}", self.core.scene_path);
                 if self.outcome.scene_failure.is_none() {
                     self.outcome.scene_failure = Some(e);
                 }
+                // Nothing was loaded: no table for it
+                flint_core::load_report::abandon();
                 return false;
             }
         };
@@ -345,7 +382,11 @@ impl PlayerApp {
         // Teardown: scripts told, subsystems let go (the music's stems stop
         // BEFORE audio.clear(), ADR 0017's producer→handles→device order),
         // systems/world/terrain/transient render state cleared.
-        self.teardown_current_scene();
+        flint_core::frame_notes::timed(
+            flint_core::frame_notes::NoteKind::SceneTeardown,
+            String::new,
+            || self.teardown_current_scene(),
+        );
 
         // The outgoing scene's on_scene_exit has run: persist whatever it
         // (and the scene before it) stored, before the path changes.
@@ -369,7 +410,7 @@ impl PlayerApp {
             let _state_scope = self.core.script.state_scope(
                 &mut self.core.state_machine,
                 &mut self.core.store,
-                &self.core.physics,
+                &self.core.resources,
             );
             self.core.script.call_scene_exits(&mut self.core.world);
         }
@@ -383,26 +424,34 @@ impl PlayerApp {
         self.post.mode_shim.forget();
         // A look's fade eases toward this scene's config, not the next's
         self.style.look_fade = None;
+        // Its looks as read at its entry (#1159): the next scene reads its own
+        self.style.preloaded_looks.clear();
 
         // Clear all systems
+        // The sound forgot the scene at its subsystem's `scene_unloading`,
+        // after the music's (#1619)
         self.core.script.clear();
-        self.audio.clear();
-        self.core.physics.clear();
+        // Physics cleared itself as its subsystem heard the scene go (#1617),
+        // and the sound as audio's did, after the music's (#1619)
+        self.core.forget_player_view();
         // The old scene's contacts name entities that are going; a script's
         // or an extension's own events go on to the next scene's scripts
         // (#727: they used to be lost with physics' queue).
         self.core.events.retain(|event| !event.is_contact());
-        self.core.animation.clear();
-        self.core.particles.clear();
-        #[cfg(feature = "procgen")]
-        self.core.procgen_resolver.clear_queue();
+
+        // What the asset makers queued for the scene going (procgen's)
+        for maker in self.core.asset_makers() {
+            maker.scene_gone(&mut self.core.resources);
+        }
 
         // Clear world, keeping its ids: nothing spawned before the next
         // scene's world is installed reuses one
         self.core.world = FlintWorld::after(&self.core.world);
 
-        // Clear terrain
-        self.terrain = None;
+        // Clear terrain: its ground goes with it (#1623)
+        self.core
+            .resources
+            .remove::<flint_geometry::ground::SceneGround>();
         if let Some(renderer) = &mut self.scene_renderer {
             renderer.clear_terrain();
             // Entity ids are never reused, so the old scene's bones are garbage.
@@ -411,15 +460,14 @@ impl PlayerApp {
         }
 
         // Clear transient rendering state
-        self.skeletal_entity_assets.clear();
+        self.scene_models = None;
         self.hud.textures.clear();
         self.hud.draw_commands.clear();
         self.hud.world_texts.clear();
         self.loaded_chunks.clear();
-        // Style tweens name the old scene's entities (#370), as field
-        // tweens do (#734)
+        // Style tweens name the old scene's entities (#370); the field
+        // tweens (#734) go with the animation subsystem, which is the scene's
         self.core.style_tweens.clear();
-        self.core.field_tweens.clear();
     }
 
     /// The registry for `scene`, after asking the one resolver (ADR 0114)
@@ -434,10 +482,13 @@ impl PlayerApp {
     /// was, so the scene never loads with an empty registry.
     fn schemas_for_scene(&mut self, scene: &str) -> std::sync::Arc<flint_schema::SchemaRegistry> {
         match self.schema_dirs.for_scene(Path::new(scene)) {
-            Ok(dirs) => self.schema_dirs = dirs,
+            // A host list brings its engine's packages again: only those
+            // this player has (#1529)
+            Ok(dirs) => self.schema_dirs = crate::packages::built_schema_dirs(dirs),
             Err(e) => tracing::error!("{e}; keeping the schema directories already loaded"),
         }
-        self.schemas.for_dirs(&self.schema_dirs.dirs)
+        self.schemas
+            .for_dirs(&self.schema_dirs.dirs, self.schema_dirs.packages.as_ref())
     }
 
     /// Resolve and load `target_scene` without touching the scene playing.
@@ -454,17 +505,15 @@ impl PlayerApp {
         let schema_dirs = self.schema_dirs.clone();
         let registry = self.schemas_for_scene(&path);
 
-        // Living props' tables are checked and their preset filled in, as at
-        // the first load (#686): a scene that won't settle doesn't load.
+        // The packages' tables are settled, as at the first load (#686,
+        // #1558: living's checked and its preset filled in): a scene that
+        // won't settle doesn't load.
         // Its ids start past the scene playing's (#688), so an id a script
         // kept (a persistent value, an event that outlives the scene) names
         // nothing in the next one, as it did under the old global counter
         let loaded = flint_scene::load_scene_after(&path, &registry, &self.core.world).and_then(
             |(world, mut file)| {
-                #[cfg(feature = "living")]
-                flint_procgen::settle_scene(&mut file, Path::new(&path))?;
-                #[cfg(not(feature = "living"))]
-                let _ = &mut file;
+                crate::settle_scene(&mut file, Path::new(&path))?;
                 Ok((world, file))
             },
         );

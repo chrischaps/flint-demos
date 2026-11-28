@@ -44,23 +44,51 @@ impl ScriptEngine {
             return true;
         }
         let script = self.scripts.get_mut(&entity).unwrap();
+        let recording = flint_core::profile::recording();
         // The callback's own site, `<source>:<callback>` (#1097), found
         // before the borrow `script::call`'s detail holds; nothing unless
         // the recorder records
-        let named = flint_core::profile::recording().then(|| script.trace_site(callback));
-        // Each script's call, by file: one a script a callback, never one
-        // per function the script calls (#1096)
+        let named = recording.then(|| script.trace_site(callback));
+        // Inside it, each function the callback calls (#1100), while its
+        // time is taken or the recorder records
+        let profiling = self.times.is_some() || recording;
+        // A callback called from inside another's call is the outer one's
+        let counting = profiling && crate::fn_times::begin(recording);
+        if profiling {
+            script.make_profiled(&self.engine);
+        }
+        let calls = match &script.profiled {
+            Some(Some(timed)) if profiling => timed,
+            _ => &script.calls,
+        };
+        // Each script's call, by file: one a script a callback (#1096)
         flint_core::scope!("script::call", script.file.as_str());
         // ... and inside it the callback by name, as its time is named,
         // so a trace reads `stall.rhai:on_update` under `script::call`
         let _named = named.map(flint_core::profile::Scope::enter);
+        // A timed function is two calls deep (its wrapper, then its body):
+        // twice the levels, so a recursion fails at the depth it would untimed
+        let levels = self.engine.max_call_levels();
+        if profiling {
+            self.engine.set_max_call_levels(levels.saturating_mul(2));
+        }
         let began = self.times.is_some().then(web_time::Instant::now);
-        let result =
-            self.engine
-                .call_fn::<rhai::Dynamic>(&mut script.scope, &script.calls, callback, args);
+        let result = self
+            .engine
+            .call_fn::<rhai::Dynamic>(&mut script.scope, calls, callback, args);
+        if profiling {
+            self.engine.set_max_call_levels(levels);
+        }
         if let (Some(times), Some(began)) = (&mut self.times, began) {
             let ms = began.elapsed().as_secs_f32() * 1000.0;
             times.callback(&script.source_path, callback, ms);
+        }
+        if counting {
+            crate::fn_times::end(&mut self.fn_took);
+            match &mut self.times {
+                Some(times) => times.functions(&script.source_path, callback, &mut self.fn_took),
+                None => self.fn_took.clear(),
+            }
         }
         match result {
             Ok(_) => true,
@@ -277,7 +305,8 @@ impl ScriptEngine {
             if action == "interact" && self.defines(entity_id, |s| s.defines(Callback::Interact)) {
                 // Read range from interactable component, fall back to 3.0
                 let (range, enabled) = get_interactable_config(entity_id, world);
-                if enabled && is_near_player(entity_id, world, range) {
+                let player = crate::lock_or_recover(&self.ctx).player;
+                if enabled && is_near_player(entity_id, world, range, player) {
                     self.call(entity_id, cb::ON_INTERACT, ());
                 }
             }
@@ -351,7 +380,7 @@ impl ScriptEngine {
     pub fn call_sequence_cues(
         &mut self,
         world: &mut FlintWorld,
-        cues: &[flint_animation::SequenceCueEvent],
+        cues: &[(EntityId, String, String)],
     ) {
         if cues.is_empty() {
             return;
@@ -360,37 +389,30 @@ impl ScriptEngine {
         flint_core::scope!("script::on_sequence_cue", cues.len());
         let _world_scope = self.lend(world);
 
-        for cue in cues {
-            if self.defines(cue.entity_id, |s| s.defines(Callback::SequenceCue)) {
+        for (entity, sequence, cue) in cues {
+            if self.defines(*entity, |s| s.defines(Callback::SequenceCue)) {
                 self.call(
-                    cue.entity_id,
+                    *entity,
                     cb::ON_SEQUENCE_CUE,
-                    (cue.sequence.clone(), cue.cue.clone()),
+                    (sequence.clone(), cue.clone()),
                 );
             }
         }
     }
 
-    /// Call on_animation_end(clip_name) for entities whose sprite animation completed.
-    pub fn call_sprite_anim_ends(
-        &mut self,
-        world: &mut FlintWorld,
-        events: &[flint_animation::sprite_sync::SpriteAnimEndEvent],
-    ) {
-        if events.is_empty() {
+    /// Call on_animation_end(clip_name) for each `(entity, clip)` one-shot
+    /// that ended, of any kind of clip (ADR 0139 section 8).
+    pub fn call_animation_ends(&mut self, world: &mut FlintWorld, ends: &[(EntityId, String)]) {
+        if ends.is_empty() {
             return;
         }
 
-        flint_core::scope!("script::on_animation_end", events.len());
+        flint_core::scope!("script::on_animation_end", ends.len());
         let _world_scope = self.lend(world);
 
-        for event in events {
-            if self.defines(event.entity_id, |s| s.defines(Callback::AnimationEnd)) {
-                self.call(
-                    event.entity_id,
-                    cb::ON_ANIMATION_END,
-                    (event.clip_name.clone(),),
-                );
+        for (entity, clip) in ends {
+            if self.defines(*entity, |s| s.defines(Callback::AnimationEnd)) {
+                self.call(*entity, cb::ON_ANIMATION_END, (clip.clone(),));
             }
         }
     }
