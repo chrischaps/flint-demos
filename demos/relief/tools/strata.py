@@ -1,8 +1,10 @@
 """Write the strata: the land's recipe cut after each height layer.
 
 strata/N_<op>.terrain.toml keeps the first N height layers of
-land/relief.terrain.toml (and all its splat rules), so baking them in order
-shows what each step of the recipe adds. Run from the repo root:
+land/relief.terrain.toml (and all its splat rules), so loading them in order
+shows what each step of the recipe adds. Each scene names its stratum's spec,
+so the engine bakes it as the scene loads; nothing here is baked by hand.
+Run from the repo root:
 
     python demos/relief/tools/strata.py
 """
@@ -22,25 +24,32 @@ for n in range(1, len(layers) + 1):
     kind = re.search(r'kind = "(\w+)"', layers[n - 1])
     if kind:
         tag = kind.group(1)
+    elif op == "falloff":
+        tag = "island"
     elif op == "noise":
         tag = "region" if 'blend = "multiply"' in layers[n - 1] else re.search(r'noise_type = "(\w+)"', layers[n - 1]).group(1)
     else:
         tag = op
     name = f"{n}_{tag}"
     body = prefix.replace('name = "relief"', f'name = "relief_{name}"')
+    # The textures are the island's, from this folder; the grass is left out
+    # (the strata are seen from 175 m up, where no blade is drawn)
+    body = re.sub(r'(?m)^path = "(\w+\.png)"', r'path = "../land/\1"', body)
+    body = re.sub(r"(?ms)^\[grass\]\n.*?\n\n", "", body)
+    body = body.replace("The land's look and its grass live", "The land's look lives")
     body = re.sub(r"(?m)^# Relief:.*?\n(#.*\n)*", f"# Relief, stratum {n}: the land's recipe up to its height layer {n} ({tag}).\n# Written by tools/strata.py from land/relief.terrain.toml; don't edit.\n", body, count=1)
     text = body + "".join(layers[:n]) + "".join(rules)
     (out / f"{name}.terrain.toml").write_text(text, encoding="utf-8", newline="\n")
     print(out / f"{name}.terrain.toml")
 
 # ...and a scene for each: the same sea, sky and sun as the island, its
-# stratum's maps in place of the island's, and scripts/strata.rhai to show
+# stratum's recipe in place of the island's, and scripts/strata.rhai to show
 # the layer it added and step through them.
 names = sorted(p.stem.replace(".terrain", "") for p in out.glob("*.terrain.toml"))
 for i, name in enumerate(names):
     scene = f'''# Relief, stratum {i + 1} of {len(names)}: the island's recipe up to height layer {i + 1}.
-# Written by tools/strata.py; bake the maps first:
-#   flint gen demos/relief/strata/{name}.terrain.toml -o demos/relief/strata/{name}.png
+# Written by tools/strata.py. The terrain names its stratum's recipe, which
+# the engine bakes as the scene loads.
 # Left and right step through the strata; Escape goes back to the island.
 # scripts/strata.rhai knows which stratum this is from the scene's file name.
 
@@ -93,18 +102,7 @@ archetype = "terrain"
 [entities.island.transform]
 position = [-256.0, -51.0, -256.0]
 [entities.island.terrain]
-heightmap = "{name}_height.png"
-splat_map = "{name}_splat.png"
-layer0_texture = "land/grass_color.png"
-layer1_texture = "land/earth_color.png"
-layer2_texture = "land/rock_color.png"
-layer3_texture = "land/sand_color.png"
-width = 512.0
-depth = 512.0
-height_scale = 100.0
-chunk_resolution = 64
-texture_tile = 18.0
-roughness = 0.9
+spec = "{name}.terrain.toml"
 
 [entities.director]
 [entities.director.script]

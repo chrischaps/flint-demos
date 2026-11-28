@@ -15,16 +15,17 @@ fn gloss(op, layer) {
         if layer.blend == "max" { return "ridged noise kept where it rises above the hills: the spine"; }
         return "fractal noise added: the bones of the land";
     }
+    if op == "falloff" { return "an island falloff: the land kept whole in the middle, sunk to the sea floor at the border"; }
     if op == "flatten" { return "everything under the level pulled toward it: the sea floor laid flat"; }
     if op == "erosion" {
-        if layer.kind == "hydraulic" { return "raindrops run downhill, carrying earth: the gullies"; }
+        if layer.kind == "hydraulic" { return "a droplet of rain for every texel runs downhill, carrying earth: the gullies"; }
         return "slopes steeper than the talus angle slump: the scree settles";
     }
     op
 }
 
 // The strata in order, as tools/strata.py names them
-fn names() { ["1_perlin", "2_ridged", "3_region", "4_flatten", "5_hydraulic", "6_thermal"] }
+fn names() { ["1_perlin", "2_ridged", "3_region", "4_island", "5_flatten", "6_hydraulic", "7_thermal"] }
 fn scene_of(name) { `demos/relief/strata/${name}.scene.toml` }
 
 fn describe(layer) {
@@ -93,7 +94,7 @@ fn on_draw_ui() {
         let a = if k == i { 1.0 } else if done { 0.6 } else { 0.25 };
         let label = if k < layers.len() {
             let l = layers[k];
-            let what = if l.op == "erosion" { `${l.op} ${l.kind}` } else if l.op == "noise" { `${l.op} ${l.noise_type} (${l.blend})` } else { `${l.op} ${l.mode}` };
+            let what = if l.op == "erosion" { `${l.op} ${l.kind}` } else if l.op == "noise" { `${l.op} ${l.noise_type} (${l.blend})` } else if l.op == "falloff" { `${l.op} ${l.shape}` } else { `${l.op} ${l.mode}` };
             `${k + 1}  ${what}`
         } else { `${k + 1}` };
         let c = if k == i { [0.95, 0.78, 0.52] } else { ink };
@@ -119,6 +120,6 @@ fn on_draw_ui() {
         draw_text(34.0, yy, line, 12.0, #{ color: [ink[0], ink[1], ink[2], 0.85], font: "monospace", layer: 6 });
     }
 
-    draw_text(w - 34.0, h - 30.0, "Left, Right  strata  ·  Esc  back to the island  ·  H words", 11.0,
+    draw_text(w - 34.0, h - 30.0, "← →  strata  ·  Esc  back to the island  ·  H words", 11.0,
         #{ color: [ink[0], ink[1], ink[2], 0.55], align: "right", layer: 6, shadow: [0.0, 1.0, 0.0, 0.0, 0.0, 0.4] });
 }

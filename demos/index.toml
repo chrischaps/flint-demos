@@ -47,19 +47,24 @@ topic = "bench"
 purpose = "Relief's recipe after height layer 3, the region: a slow swell multiplied in"
 
 [[example]]
-scene = "relief/strata/4_flatten.scene.toml"
+scene = "relief/strata/4_island.scene.toml"
 topic = "bench"
-purpose = "Relief's recipe after height layer 4, the floor: the sea bed pulled level"
+purpose = "Relief's recipe after height layer 4, the island: a falloff sinks the border to the sea floor"
 
 [[example]]
-scene = "relief/strata/5_hydraulic.scene.toml"
+scene = "relief/strata/5_flatten.scene.toml"
 topic = "bench"
-purpose = "Relief's recipe after height layer 5, the rain: hydraulic erosion"
+purpose = "Relief's recipe after height layer 5, the floor: the sea bed pulled level"
 
 [[example]]
-scene = "relief/strata/6_thermal.scene.toml"
+scene = "relief/strata/6_hydraulic.scene.toml"
 topic = "bench"
-purpose = "Relief's recipe after height layer 6, the scree: thermal erosion, the whole recipe"
+purpose = "Relief's recipe after height layer 6, the rain: droplet erosion carves the gullies"
+
+[[example]]
+scene = "relief/strata/7_thermal.scene.toml"
+topic = "bench"
+purpose = "Relief's recipe after height layer 7, the scree: thermal erosion, the whole recipe"
 
 [[example]]
 scene = "kindling/props_check.scene.toml"

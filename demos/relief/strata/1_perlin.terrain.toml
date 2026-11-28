@@ -3,11 +3,12 @@
 
 [meta]
 name = "relief_1_perlin"
-version = "1.0.0"
+version = "2.0.0"
 
 [seed]
 mode = "fixed"
-value = 70
+value = 70           # any seed makes an island now (the falloff, layer 4);
+                     # 70 is the one the tour's cameras were framed on
 
 [geometry]
 width = 512.0
@@ -15,6 +16,20 @@ depth = 512.0
 height_scale = 100.0
 resolution = 513
 chunk_resolution = 64
+
+# The land's look lives here with it, not in the scene.
+# Texture paths are from this file's folder.
+[textures]
+texture_tile = 18.0
+roughness = 0.9
+[textures.layers.layer0]
+path = "../land/grass_color.png"
+[textures.layers.layer1]
+path = "../land/earth_color.png"
+[textures.layers.layer2]
+path = "../land/rock_color.png"
+[textures.layers.layer3]
+path = "../land/sand_color.png"
 
 # 1. The bones: broad perlin hills.
 [[height_layers]]
@@ -31,27 +46,33 @@ blend = "add"
 [[splat_rules]]
 layer = 0
 height_min = 0.51
-height_max = 0.82
-slope_max = 1.0
+height_max = 0.84
+slope_max = 1.6
 noise_amount = 0.35
 noise_scale = 7.0
 
-# Earth (G): the middle heights, and wherever grass can't hold on.
+# Earth (G): the gully walls and the middle slopes, too steep for grass.
 [[splat_rules]]
 layer = 1
-height_min = 0.66
+height_min = 0.58
 height_max = 0.95
-slope_max = 1.6
+slope_min = 0.7
+slope_max = 3.0
 noise_amount = 0.4
 noise_scale = 5.0
 
-# Rock (B): the heights. (No rule can ask for steep and only steep: a rule
-# has a slope_max but no slope_min.)
+# Rock (B): every cliff steeper than about 60 degrees, at any height...
 [[splat_rules]]
 layer = 2
-height_min = 0.84
-height_max = 1.0
-slope_max = 4.0
+height_min = 0.53
+slope_min = 1.8
+noise_amount = 0.3
+noise_scale = 9.0
+
+# ...and the summit.
+[[splat_rules]]
+layer = 2
+height_min = 0.86
 noise_amount = 0.3
 noise_scale = 9.0
 
@@ -59,15 +80,12 @@ noise_scale = 9.0
 [[splat_rules]]
 layer = 3
 height_min = 0.44
-height_max = 0.55
-slope_max = 0.7
+height_max = 0.545
+slope_max = 0.9
 noise_amount = 0.3
 noise_scale = 3.0
 
-# Sand (A) again: the sea bed. A texel no rule covers is painted layer 0
-# (grass) at full weight, and would grow blades under the water.
-[[splat_rules]]
-layer = 3
-height_min = 0.0
-height_max = 0.5
-slope_max = 10.0
+# Everything no rule covers, which is the sea bed, is sand, so no grass grows
+# under the water.
+[splat]
+fallback = 3

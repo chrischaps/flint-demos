@@ -52,40 +52,15 @@ shore_foam_width = 0.5
 shore_foam_reach = 1.5
 shore_foam_strength = 0.8
 
-# The island. Its corner is at (-256, -51, -256): the sea is at 0.51 of the
-# recipe's 100 m, 2 m over the highest point of the map's border, so the land
-# never meets the edge of the heightmap.
+# The island: everything about it, its size, its textures and its grass, is
+# in its recipe, which the engine bakes when the scene loads. Its corner is
+# at (-256, -51, -256), so the sea stands at 0.51 of the recipe's 100 m.
 [entities.island]
 archetype = "terrain"
 [entities.island.transform]
 position = [-256.0, -51.0, -256.0]
 [entities.island.terrain]
-heightmap = "land/relief_height.png"
-splat_map = "land/relief_splat.png"
-layer0_texture = "land/grass_color.png"
-layer1_texture = "land/earth_color.png"
-layer2_texture = "land/rock_color.png"
-layer3_texture = "land/sand_color.png"
-width = 512.0
-depth = 512.0
-height_scale = 100.0
-chunk_resolution = 64
-texture_tile = 18.0
-roughness = 0.9
-"grass.enabled" = true
-"grass.density" = 45.0
-"grass.max_distance" = 90.0
-"grass.fade_start" = 60.0
-"grass.blade_width" = 0.09
-"grass.blade_height" = 0.32
-"grass.height_variation" = 0.35
-"grass.color_base" = [0.10, 0.30, 0.07]
-"grass.color_tip" = [0.42, 0.62, 0.20]
-"grass.color_dry" = [0.62, 0.55, 0.28]
-"grass.dry_amount" = 0.25
-"grass.wind_direction" = [0.8, 0.0, 0.5]
-"grass.wind_strength" = 0.14
-"grass.density_threshold" = 0.15
+spec = "land/relief.terrain.toml"
 
 # The tour: scripts/relief.rhai flies the camera between the stations in
 # tour.toml, and hands it to the player when you walk (Tab).

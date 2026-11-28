@@ -1,6 +1,6 @@
-# Relief, stratum 3 of 6: the island's recipe up to height layer 3.
-# Written by tools/strata.py; bake the maps first:
-#   flint gen demos/relief/strata/3_region.terrain.toml -o demos/relief/strata/3_region.png
+# Relief, stratum 3 of 7: the island's recipe up to height layer 3.
+# Written by tools/strata.py. The terrain names its stratum's recipe, which
+# the engine bakes as the scene loads.
 # Left and right step through the strata; Escape goes back to the island.
 # scripts/strata.rhai knows which stratum this is from the scene's file name.
 
@@ -53,18 +53,7 @@ archetype = "terrain"
 [entities.island.transform]
 position = [-256.0, -51.0, -256.0]
 [entities.island.terrain]
-heightmap = "3_region_height.png"
-splat_map = "3_region_splat.png"
-layer0_texture = "land/grass_color.png"
-layer1_texture = "land/earth_color.png"
-layer2_texture = "land/rock_color.png"
-layer3_texture = "land/sand_color.png"
-width = 512.0
-depth = 512.0
-height_scale = 100.0
-chunk_resolution = 64
-texture_tile = 18.0
-roughness = 0.9
+spec = "3_region.terrain.toml"
 
 [entities.director]
 [entities.director.script]

@@ -8,28 +8,14 @@
 //
 // Rhai functions see no script-level variables, so every helper below is
 // pure: what it needs comes in as arguments.
-//
-// One thing the engine doesn't do yet, worked round here: terrain_height
-// reads the heightmap from its corner and takes no notice of the terrain's
-// transform (Flint#1691), so `gnd` adds the island's corner back itself.
 
 // ---------------------------------------------------------------------
 //  The island
 // ---------------------------------------------------------------------
 
-// The terrain entity's transform.position, which terrain_height ignores
-fn corner_x() { -256.0 }
-fn corner_y() { -51.0 }
-fn corner_z() { -256.0 }
-
-// The ground's height at world (x, z)
-fn gnd(x, z) {
-    terrain_height(x - corner_x(), z - corner_z()) + corner_y()
-}
-
 // The ground or the sea, whichever is higher
 fn surface(x, z) {
-    let g = gnd(x, z);
+    let g = terrain_height(x, z);
     if g < 0.0 { 0.0 } else { g }
 }
 
@@ -182,6 +168,8 @@ let auto_t = 0.0;         // autoplay's own clock: it stops while you drive
 let walking = false;
 let captions = true;
 let sun = -1;
+let island = -1;
+let wind = 0.14;          // the grass's wind strength this frame (the gust)
 let player = -1;
 let sun_now = ();
 let sun_pick = "";        // T's choice over the station's ("" = the station's)
@@ -194,12 +182,29 @@ let boulders = [];
 let next_boulder = 0.0;
 let boulder_n = 0;
 let readout = "";
+let land_m2 = 0.0;        // measured once at the start, by asking the ground
+let peak = 0.0;
 
 fn on_init() {
     tour = load_data("demos/relief/tour.toml");
     stations = tour.station;
     sun = get_entity("sun");
+    island = get_entity("island");
     player = get_entity("player");
+
+    // How much land there is and how high it goes, asked of the ground on a
+    // 4 m grid, so the first station's numbers are the land's own
+    let x = -254.0;
+    while x < 256.0 {
+        let z = -254.0;
+        while z < 256.0 {
+            let g = terrain_height(x, z);
+            if g > 0.0 { land_m2 += 16.0; }
+            if g > peak { peak = g; }
+            z += 4.0;
+        }
+        x += 4.0;
+    }
     sun_now = sun_target(tour, "day", 0.0);
 
     // Build the looks now, on worker threads, so the frame that shows one
@@ -216,7 +221,7 @@ fn on_init() {
         let side = if i % 2 == 0 { 5.0 } else { -5.0 };
         let x = p[0] + side;
         let z = p[1] - side * 0.6;
-        let y = gnd(x, z);
+        let y = terrain_height(x, z);
         let l = spawn_entity(`lantern_${i}`);
         set_field(l, "transform", "position", [x, y, z]);
         set_field(l, "transform", "scale", [0.075, 0.075, 0.075]);
@@ -251,7 +256,7 @@ fn make_boulder(n) {
     let z = -83.0 + sin(f * 2.7) * 5.0;
     let x = 4.0 + sin(f * 1.3) * 2.0;
     let s = 1.1 + 0.6 * (0.5 + 0.5 * sin(f * 4.1));
-    set_field(b, "transform", "position", [x, gnd(x, z) + s + 0.5, z]);
+    set_field(b, "transform", "position", [x, terrain_height(x, z) + s + 0.5, z]);
     set_field(b, "transform", "scale", [s, s, s]);
     set_field(b, "model", "asset", "Sphere");
     set_field(b, "material", "color", [0.46, 0.44, 0.41, 1.0]);
@@ -289,8 +294,8 @@ fn on_update() {
             let c = last_pose.p;
             let x = c[0];
             let z = c[2];
-            if gnd(x, z) < 1.0 { x = 18.0; z = -116.0; }
-            set_position(player, x, gnd(x, z) + 1.2, z);
+            if terrain_height(x, z) < 1.0 { x = 18.0; z = -116.0; }
+            set_position(player, x, terrain_height(x, z) + 1.2, z);
             set_cursor_captured(true);
         } else {
             set_cursor_captured(false);
@@ -372,6 +377,14 @@ fn on_update() {
     set_field(sun, "light", "intensity", sun_now.intensity);
     set_post("fog_color", sun_now.fog);
 
+    // --- The grass: a gust crosses the grass station, rising for 2.5 s,
+    // swinging the wind round towards the sea, and dying away by 13 s ---
+    let gust = if st.id == "grass" { ease((u - 4.0) / 2.5) * (1.0 - ease((u - 10.0) / 3.0)) } else { 0.0 };
+    wind = lerp(0.14, 0.62, gust);
+    set_field(island, "terrain", "grass.wind_strength", wind);
+    set_field(island, "terrain", "grass.wind_speed", lerp(1.0, 1.9, gust));
+    set_field(island, "terrain", "grass.wind_direction", lerp3([0.8, 0.0, 0.5], [0.15, 0.0, 1.0], gust));
+
     // --- Looks: the looks station turns through its list ---
     if st.id == "looks" && look_pick < 0 && u > flight * 0.5 {
         let list = st.looks;
@@ -414,14 +427,15 @@ fn on_update() {
     // --- The live readout ---
     readout = "";
     if st.id == "island" {
-        readout = "513 x 513 heights  ·  8 x 8 chunks  ·  34,180 sq m above the sea  ·  peak 49.0 m";
+        let km = (land_m2 / 1000.0).round().to_int();
+        readout = `513 x 513 heights  ·  8 x 8 chunks  ·  ${km},000 sq m above the sea  ·  peak ${fmt1(peak)} m`;
     } else if st.id == "recipe" {
-        readout = "seed 70  ·  6 height layers  ·  5 splat rules  ·  100 m from height 0 to 1";
+        readout = "seed 70  ·  7 height layers  ·  5 splat rules and a fallback  ·  100 m from height 0 to 1";
     } else if st.id == "layers" {
-        readout = "of the land:  grass 67%  ·  earth 23%  ·  rock 5%  ·  sand 5%";
+        readout = "of the land:  grass 51%  ·  earth 29%  ·  rock 15%  ·  sand 5%";
     } else if st.id == "grass" {
         let c = last_pose.p;
-        readout = `ground under the lens  ${fmt1(gnd(c[0], c[2]))} m  ·  lens ${fmt1(c[1] - gnd(c[0], c[2]))} m above it`;
+        readout = `ground under the lens  ${fmt1(terrain_height(c[0], c[2]))} m  ·  lens ${fmt1(c[1] - terrain_height(c[0], c[2]))} m above it  ·  wind ${fmt2(wind)} m`;
     } else if st.id == "underfoot" {
         let rolling = 0;
         let lowest = 999.0;
@@ -432,7 +446,7 @@ fn on_update() {
         }
         readout = if boulders.len() == 0 { "a heightfield collider: one height a vertex" } else { `${boulders.len()} boulders  ·  ${rolling} above the waterline  ·  lowest at ${fmt1(lowest)} m` };
     } else if st.id == "height" {
-        let g = gnd(w[0], w[2]);
+        let g = terrain_height(w[0], w[2]);
         readout = if g < 0.0 { `terrain_height under the wisp  =  ${fmt2(g)} m: the sea bed, so it rides the water` }
             else { `terrain_height under the wisp  =  ${fmt2(g)} m` };
     } else if st.id == "light" {
@@ -506,6 +520,6 @@ fn on_draw_ui() {
 
     // The keys, bottom right
     let keys = if walking { "WASD  mouse  Shift  Space  ·  Tab tour  ·  H words" }
-        else { "Left, Right  stations  ·  Tab walk  ·  T sun  ·  L look  ·  B boulders  ·  R recipe  ·  H words" };
+        else { "← →  stations  ·  Tab walk  ·  T sun  ·  L look  ·  B boulders  ·  R recipe  ·  H words" };
     draw_text(w - 34.0, h - 30.0, keys, 11.0, #{ color: [ink[0], ink[1], ink[2], 0.55], align: "right", layer: 6, shadow: [0.0, 1.0, 0.0, 0.0, 0.0, 0.4] });
 }
