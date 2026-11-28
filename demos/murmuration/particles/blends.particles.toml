@@ -1,0 +1,48 @@
+# Four blends: one puff of warm smoke four times, rising from the dark half
+# of the screen behind it into the pale half. Only `blend_mode` differs: the
+# other three `extends` alpha and write where they stand and how they blend.
+# All four draw the engine's own soft disc.
+#
+#   alpha         covers what is behind it by its alpha, drawn far to near (sort = back_to_front)
+#   premultiplied its colour carries its alpha: the same puff, but a fading colour fades its light too
+#   additive      adds light, never darkens, needs no order: bright on the dark, washed out on the pale
+#   multiply      darkens what is behind it by its colour, never brightens: a stain on the pale, nothing on the dark
+
+name = "blends"
+seed = 77
+prewarm = true
+
+[[emitters]]
+name = "alpha"
+emission_rate = 9.0
+max_particles = 80
+lifetime = [4.4, 5.2]
+speed = [0.6, 0.75]
+spread = 8.0
+gravity = [0.0, 0.0, 0.0]
+blend_mode = "alpha"
+sort = "back_to_front"
+shape = { kind = "sphere", radius = 0.15 }
+shape_offset = [-2.1, 0.0, 0.0]
+size = { keys = [ { t = 0.0, v = 0.25 }, { t = 1.0, v = 0.75 } ], interp = "smooth" }
+color = { keys = [ { t = 0.0, v = [1.0, 0.62, 0.28, 0.0] }, { t = 0.15, v = [1.0, 0.55, 0.25, 0.75] }, { t = 0.7, v = [0.75, 0.32, 0.45, 0.55] }, { t = 1.0, v = [0.5, 0.3, 0.6, 0.0] } ] }
+angular_velocity = [-20, 20]
+forces = [ { kind = "noise", strength = 0.25, frequency = 0.9, speed = 0.3 } ]
+
+[[emitters]]
+name = "premultiplied"
+extends = "alpha"
+blend_mode = "premultiplied"
+shape_offset = [-0.7, 0.0, 0.0]
+
+[[emitters]]
+name = "additive"
+extends = "alpha"
+blend_mode = "additive"
+shape_offset = [0.7, 0.0, 0.0]
+
+[[emitters]]
+name = "multiply"
+extends = "alpha"
+blend_mode = "multiply"
+shape_offset = [2.1, 0.0, 0.0]

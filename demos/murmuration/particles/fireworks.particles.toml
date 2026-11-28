@@ -1,0 +1,164 @@
+# Sub-emitters: fireworks, three chains in one effect.
+#
+# A rocket is a single particle launched by a burst. While it climbs,
+# `on_life` drops sparks into `rocket_trail` by the metre, so it draws its
+# own path up. When it dies at the top of its climb, `on_death` hands its
+# place and a little of its velocity to a bloom emitter, which has no rate
+# of its own: it only ever emits what dying rockets give it. The gold bloom
+# is a willow: each of its motes trails glitter (`on_life` by the second)
+# and, dying, gives one `crackle`. At launch `on_birth` throws a puff of
+# `flash` at the plinth. Chains go one hop a frame, under the effect's
+# budget, so nothing can run away.
+#
+# The rose and teal rockets `extends` the gold one: they write only their
+# timing, their lean, their colour and which bloom they open into.
+
+name = "fireworks"
+seed = 1605
+prewarm = 3.6
+budget = 6000
+
+# --- the rockets ----------------------------------------------------------
+
+[[emitters]]
+name = "rocket_gold"
+brightness = 2.5
+emission_rate = 0.0
+max_particles = 8
+lifetime = [1.25, 1.4]
+speed = [15.0, 16.5]
+spread = 6.0
+gravity = [0.0, -9.81, 0.0]
+blend_mode = "additive"
+stretch = 0.025
+size = 0.15
+color = [1.0, 0.86, 0.6, 1.0]
+bursts = [ { time = 0.3, count = 1, cycles = 0, interval = 3.6 } ]
+on_life = { emitter = "rocket_trail", per_meter = 12 }
+on_death = { emitter = "bloom_gold", count = [180, 220], inherit_velocity = 0.15 }
+on_birth = { emitter = "flash", count = 14 }
+
+[[emitters]]
+name = "rocket_rose"
+extends = "rocket_gold"
+lifetime = [1.1, 1.2]
+speed = [14.0, 15.0]
+spread = 8.0
+direction = [-0.18, 1.0, 0.0]
+color = [1.0, 0.8, 0.85, 1.0]
+bursts = [ { time = 1.5, count = 1, cycles = 0, interval = 3.6 } ]
+on_death = { emitter = "bloom_rose", count = [150, 180] }
+
+[[emitters]]
+name = "rocket_teal"
+extends = "rocket_gold"
+lifetime = [1.3, 1.35]
+speed = [15.5, 16.0]
+spread = 5.0
+direction = [0.16, 1.0, 0.0]
+color = [0.8, 1.0, 0.95, 1.0]
+bursts = [ { time = 2.6, count = 1, cycles = 0, interval = 3.6 } ]
+on_death = { emitter = "bloom_teal", count = [160, 190], inherit_velocity = 0.1 }
+
+[[emitters]]
+name = "rocket_trail"
+emission_rate = 0.0
+max_particles = 600
+lifetime = [0.35, 0.8]
+speed = [0.0, 0.5]
+spread = 180.0
+gravity = [0.0, -2.5, 0.0]
+damping = 1.5
+blend_mode = "additive"
+size = { start = 0.12, end = 0.0 }
+color = { start = [1.0, 0.85, 0.6, 1.0], end = [1.0, 0.4, 0.12, 0.0] }
+brightness = [1.2, 2.2]
+
+# --- the blooms -----------------------------------------------------------
+
+[[emitters]]
+name = "bloom_gold"
+emission_rate = 0.0
+max_particles = 1200
+lifetime = [1.4, 2.2]
+speed = [5.0, 6.5]
+spread = 180.0
+gravity = [0.0, -2.6, 0.0]
+damping = 1.4
+blend_mode = "additive"
+stretch = 0.02
+size = { start = 0.175, end = 0.075 }
+color = { keys = [ { t = 0.0, v = [1.0, 0.95, 0.75, 1.0] }, { t = 0.3, v = [1.0, 0.72, 0.25, 1.0] }, { t = 1.0, v = [0.9, 0.3, 0.05, 0.0] } ] }
+brightness = [1.6, 3.0]
+on_life = { emitter = "glitter", rate = 5 }
+on_death = { emitter = "crackle", count = 1 }
+
+[[emitters]]
+name = "bloom_rose"
+emission_rate = 0.0
+max_particles = 1000
+lifetime = [1.2, 1.8]
+speed = [4.0, 4.6]
+spread = 180.0
+gravity = [0.0, -2.0, 0.0]
+damping = 1.1
+blend_mode = "additive"
+size = { start = 0.225, end = 0.05 }
+color = { keys = [ { t = 0.0, v = [1.0, 0.9, 0.95, 1.0] }, { t = 0.25, v = [1.0, 0.4, 0.62, 1.0] }, { t = 1.0, v = [0.55, 0.12, 0.6, 0.0] } ] }
+brightness = [1.6, 2.6]
+
+[[emitters]]
+name = "bloom_teal"
+brightness = [1.6, 2.6]
+emission_rate = 0.0
+max_particles = 1000
+lifetime = [1.6, 2.0]
+speed = [5.5, 5.8]
+direction = [0.0, 1.0, 0.0]
+spread = 90.0
+gravity = [0.0, -1.2, 0.0]
+damping = 1.3
+blend_mode = "additive"
+stretch = 0.03
+size = { start = 0.15, end = 0.05 }
+color = { keys = [ { t = 0.0, v = [0.85, 1.0, 1.0, 1.0] }, { t = 0.3, v = [0.25, 0.95, 0.85, 1.0] }, { t = 1.0, v = [0.1, 0.35, 0.8, 0.0] } ] }
+
+[[emitters]]
+name = "glitter"
+emission_rate = 0.0
+max_particles = 1800
+lifetime = [0.3, 0.7]
+speed = 0.0
+gravity = [0.0, -1.2, 0.0]
+blend_mode = "additive"
+size = { start = 0.09, end = 0.0 }
+color = { start = [1.0, 0.85, 0.5, 1.0], end = [1.0, 0.45, 0.1, 0.0] }
+brightness = [1.2, 2.6]
+
+# --- shared ----------------------------------------------------------------
+
+[[emitters]]
+name = "crackle"
+emission_rate = 0.0
+max_particles = 1500
+lifetime = [0.08, 0.22]
+speed = [0.0, 0.4]
+spread = 180.0
+gravity = [0.0, 0.0, 0.0]
+blend_mode = "additive"
+size = { start = 0.325, end = 0.0 }
+color = [1.0, 0.98, 0.9, 1.0]
+brightness = [2.0, 4.0]
+
+[[emitters]]
+name = "flash"
+emission_rate = 0.0
+max_particles = 120
+lifetime = [0.3, 0.6]
+speed = [0.8, 2.2]
+spread = 70.0
+gravity = [0.0, -3.0, 0.0]
+damping = 2.0
+blend_mode = "additive"
+size = { start = 0.2, end = 0.0 }
+color = { start = [1.0, 0.9, 0.7, 1.0], end = [1.0, 0.5, 0.2, 0.0] }

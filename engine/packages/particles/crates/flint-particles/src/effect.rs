@@ -29,10 +29,59 @@
 
 use crate::curves::{Curve, Interp, Lerp};
 use crate::emitter::{
-    Burst, EmissionShape, EmitterConfig, Force, ParticleBlendMode, SortMode, SubEmitter,
+    Burst, EmissionShape, EmitterConfig, Force, LifeEmitter, ParticleBlendMode, SortMode,
+    SubEmitter,
 };
 use crate::rand::ParticleRng;
 use serde::{Deserialize, Serialize};
+
+/// The longest `prewarm` a key gives, in seconds: a prewarm runs before the
+/// first frame, so this bounds the hitch a typo can cause (#1728).
+pub const MAX_PREWARM: f32 = 120.0;
+
+/// `prewarm`: how long an emitter has already run when it first appears
+/// (#1728): a number of seconds, `true` for the longest lifetime, or
+/// `false` for none. The seconds are simulated at the fixed
+/// [`PREWARM_DT`](crate::sync::PREWARM_DT) before the instance's first
+/// frame, through the same step as play, so a prewarmed effect is where
+/// that many seconds of play would have left it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum PrewarmDef {
+    /// `true`: the longest lifetime; `false`: none.
+    Longest(bool),
+    /// Seconds, 0 to [`MAX_PREWARM`].
+    Seconds(f32),
+}
+
+impl PrewarmDef {
+    /// The seconds this asks for, `longest` being what `true` means where
+    /// it was written (the emitter's longest lifetime, or the effect's).
+    pub fn seconds(self, longest: f32) -> f32 {
+        let s = match self {
+            PrewarmDef::Longest(true) => longest,
+            PrewarmDef::Longest(false) => 0.0,
+            PrewarmDef::Seconds(s) => s,
+        };
+        if s.is_finite() {
+            s.clamp(0.0, MAX_PREWARM)
+        } else {
+            0.0
+        }
+    }
+
+    /// Why a written value can't be used, for the error at its key.
+    pub fn check(self) -> Result<(), String> {
+        match self {
+            PrewarmDef::Seconds(s) if !s.is_finite() || !(0.0..=MAX_PREWARM).contains(&s) => {
+                Err(format!(
+                    "{s} is not a prewarm: seconds from 0 to {MAX_PREWARM}, or true for the longest lifetime"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
 
 /// A scalar or a `[min, max]` pair.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -139,6 +188,53 @@ impl<T: Lerp> CurveDef<T> {
             },
         }
     }
+}
+
+impl<T> CurveDef<T> {
+    /// The same curve over other values: each constant, end and key's `v`.
+    pub fn map<U>(self, f: impl Fn(T) -> U) -> CurveDef<U> {
+        match self {
+            CurveDef::Const(v) => CurveDef::Const(f(v)),
+            CurveDef::StartEnd { start, end } => CurveDef::StartEnd {
+                start: f(start),
+                end: f(end),
+            },
+            CurveDef::Keys { keys, interp } => CurveDef::Keys {
+                keys: keys
+                    .into_iter()
+                    .map(|k| Key { t: k.t, v: f(k.v) })
+                    .collect(),
+                interp,
+            },
+        }
+    }
+}
+
+/// A size as authored: `[w, h]`, or a number `v` meaning `[v, v]` (#1723).
+/// Read wherever a size value goes (the constant, a ramp's ends, a key's
+/// `v`); a size is always saved as `[w, h]`.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(untagged)]
+enum SizeValue {
+    Square(f32),
+    Axes([f32; 2]),
+}
+
+impl From<SizeValue> for [f32; 2] {
+    fn from(v: SizeValue) -> Self {
+        match v {
+            SizeValue::Square(v) => [v, v],
+            SizeValue::Axes(wh) => wh,
+        }
+    }
+}
+
+/// `EmitterDef::size`'s reader: a size curve whose values may be numbers.
+fn size_curve<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<CurveDef<[f32; 2]>>, D::Error> {
+    let def = Option::<CurveDef<SizeValue>>::deserialize(d)?;
+    Ok(def.map(|c| c.map(<[f32; 2]>::from)))
 }
 
 /// Emission shape as authored.
@@ -350,6 +446,41 @@ impl SubEmitterDef {
     }
 }
 
+/// Spawn into a sibling emitter while a particle lives (#1730):
+/// `on_life = { emitter = "smoke", rate = 30, per_meter = 0, inherit_velocity = 0 }`.
+/// Each live particle spawns `rate` a second and `per_meter` a metre it
+/// travels, at its own position, spread along its path through the step.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LifeEmitterDef {
+    pub emitter: String,
+    #[serde(default)]
+    pub rate: f32,
+    #[serde(default)]
+    pub per_meter: f32,
+    #[serde(default)]
+    pub inherit_velocity: f32,
+}
+
+impl LifeEmitterDef {
+    pub fn resolve(&self) -> LifeEmitter {
+        LifeEmitter {
+            emitter: self.emitter.clone(),
+            rate: self.rate.max(0.0),
+            per_meter: self.per_meter.max(0.0),
+            inherit_velocity: self.inherit_velocity,
+        }
+    }
+}
+
+fn life_to_def(s: &LifeEmitter) -> LifeEmitterDef {
+    LifeEmitterDef {
+        emitter: s.emitter.clone(),
+        rate: s.rate,
+        per_meter: s.per_meter,
+        inherit_velocity: s.inherit_velocity,
+    }
+}
+
 /// Reserved for the ribbon/trail pipeline; parsed so assets stay valid,
 /// currently ignored with a warning.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
@@ -419,13 +550,20 @@ impl EmitterProblem {
             .find_map(|l| l.strip_prefix("in `"))
             .and_then(|rest| rest.strip_suffix('`'))
             .map(str::to_string);
+        // A curve's value is the key's own: a size, a colour or a number
+        let value = match key.as_deref() {
+            Some("size") => "a number, `[w, h]`",
+            Some("color") => "`[r, g, b, a]`",
+            Some("alpha" | "speed_curve") => "a number",
+            _ => "a value",
+        };
+        let curve = format!(
+            "{value}, `{{ start = .., end = .. }}` or `{{ keys = [{{ t = .., v = .. }}, ..] }}`"
+        );
         let forms = [
             ("RangeDef", "a number or `[min, max]`"),
             ("CountDef", "a whole number or `[min, max]`"),
-            (
-                "CurveDef",
-                "a value, `{ start = .., end = .. }` or `{ keys = [{ t = .., v = .. }, ..] }`",
-            ),
+            ("CurveDef", curve.as_str()),
             (
                 "ShapeField",
                 "\"point\", \"sphere\", \"cone\" or \"box\", or a table with `kind`",
@@ -460,6 +598,21 @@ impl std::fmt::Display for EmitterProblem {
             write!(f, " ({hint})")?;
         }
         Ok(())
+    }
+}
+
+/// A problem said at its emitter (#1723): `<origin>: emitter "flash" size:
+/// ..`, or `emitter "flash": ..` when serde couldn't name the key. An empty
+/// `origin` is left out.
+fn at_emitter(origin: &str, emitter: &str, problem: &EmitterProblem) -> String {
+    let file = if origin.is_empty() {
+        String::new()
+    } else {
+        format!("{origin}: ")
+    };
+    match problem.key {
+        Some(_) => format!("{file}{emitter} {problem}"),
+        None => format!("{file}{emitter}: {problem}"),
     }
 }
 
@@ -533,6 +686,12 @@ mod field_names {
 #[serde(default)]
 pub struct EmitterDef {
     pub name: String,
+    /// The emitter of the same effect this one starts from (#1729): its
+    /// keys, with this table's over them (`crate::extends`). Applied when
+    /// the file is read, so every other field already holds the merged
+    /// value; kept so a save writes only what differs from the base.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extends: Option<String>,
 
     // --- Emission ---
     pub emission_rate: f32,
@@ -547,6 +706,10 @@ pub struct EmitterDef {
     pub playing: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bursts: Vec<BurstDef>,
+    /// Seconds this emitter has already run when it first appears, or
+    /// `true` for its longest lifetime (#1728).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prewarm: Option<PrewarmDef>,
 
     // --- Shape ---
     pub shape: ShapeField,
@@ -571,8 +734,11 @@ pub struct EmitterDef {
     pub speed_curve: Option<CurveDef<f32>>,
 
     // --- Over lifetime ---
-    /// Absolute per-axis size over life.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Absolute per-axis size over life; a number `v` reads as `[v, v]`.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "size_curve"
+    )]
     pub size: Option<CurveDef<[f32; 2]>>,
     /// Random per-particle size multiplier.
     pub size_scale: RangeDef,
@@ -608,6 +774,8 @@ pub struct EmitterDef {
     pub on_death: Option<SubEmitterDef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_birth: Option<SubEmitterDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_life: Option<LifeEmitterDef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trail: Option<TrailDef>,
 
@@ -650,6 +818,7 @@ impl Default for EmitterDef {
     fn default() -> Self {
         Self {
             name: String::new(),
+            extends: None,
             emission_rate: 10.0,
             emission_per_meter: 0.0,
             max_particles: 256,
@@ -660,6 +829,7 @@ impl Default for EmitterDef {
             autoplay: true,
             playing: false,
             bursts: Vec::new(),
+            prewarm: None,
             shape: ShapeField::default(),
             shape_offset: [0.0; 3],
             shape_axis_u: [0.0; 3],
@@ -697,6 +867,7 @@ impl Default for EmitterDef {
             stretch: 0.0,
             on_death: None,
             on_birth: None,
+            on_life: None,
             trail: None,
             burst_count: None,
             lifetime_min: None,
@@ -780,26 +951,39 @@ impl EmitterDef {
         found
     }
 
-    /// "emitter 'flames'", or "emitter" for one with no name.
+    /// `emitter "flames"`, or `emitter` for one with no name.
     fn who(&self) -> String {
         if self.name.is_empty() {
             "emitter".to_string()
         } else {
-            format!("emitter '{}'", self.name)
+            format!("emitter \"{}\"", self.name)
         }
     }
 
     /// Build the runtime configuration. Validates ranges and curves; the
     /// error names the emitter and the key so asset load failures are
-    /// actionable.
+    /// actionable: `emitter "flames" lifetime: must be positive`.
     pub fn resolve(&self, ctx: ResolveContext) -> Result<EmitterConfig, String> {
-        self.resolve_keyed(ctx)
-            .map_err(|problem| format!("{}: {problem}", self.who()))
+        self.resolve_keyed(ctx).map_err(|problem| {
+            if self.name.is_empty() {
+                format!("emitter: {problem}")
+            } else {
+                at_emitter("", &self.who(), &problem)
+            }
+        })
     }
 
     /// [`resolve`](Self::resolve), with the problem at its key.
     pub fn resolve_keyed(&self, ctx: ResolveContext) -> Result<EmitterConfig, EmitterProblem> {
         let err = EmitterProblem::at;
+
+        if self.extends.is_some() && !ctx.asset {
+            return Err(err(
+                "extends",
+                "an inline particle_emitter has no other emitter to extend".into(),
+            )
+            .with_hint("write the emitters in a *.particles.toml and use particle_effect"));
+        }
 
         let (lifetime_min, lifetime_max) = match self.lifetime {
             Some(r) => r.pair(),
@@ -930,6 +1114,23 @@ impl EmitterDef {
                 return Err(err("on_birth", "cannot target itself".into()));
             }
         }
+        if let Some(life) = &self.on_life {
+            if life.emitter == self.name {
+                return Err(err("on_life", "cannot target itself".into()));
+            }
+            if !(life.rate > 0.0 || life.per_meter > 0.0) {
+                return Err(err(
+                    "on_life",
+                    format!(
+                        "spawns nothing: rate = {} and per_meter = {}; give either one above 0",
+                        life.rate, life.per_meter
+                    ),
+                ));
+            }
+        }
+        if let Some(p) = self.prewarm {
+            p.check().map_err(|m| err("prewarm", m))?;
+        }
         if self.trail.is_some() {
             tracing::warn!(
                 "{}: `trail` is reserved and not implemented yet",
@@ -950,6 +1151,7 @@ impl EmitterDef {
             autoplay: self.autoplay,
             playing: self.playing,
             bursts,
+            prewarm: self.prewarm,
             shape,
             shape_offset: self.shape_offset,
             shape_axis_u: self.shape_axis_u,
@@ -992,6 +1194,7 @@ impl EmitterDef {
             stretch: self.stretch.max(0.0),
             on_death: self.on_death.as_ref().map(SubEmitterDef::resolve),
             on_birth: self.on_birth.as_ref().map(SubEmitterDef::resolve),
+            on_life: self.on_life.as_ref().map(LifeEmitterDef::resolve),
         })
     }
 
@@ -1033,6 +1236,7 @@ impl EmitterDef {
                     probability: b.probability,
                 })
                 .collect(),
+            prewarm: cfg.prewarm,
             shape: ShapeField::Def(match cfg.shape {
                 EmissionShape::Point => ShapeDef::Point,
                 EmissionShape::Sphere { radius } => ShapeDef::Sphere { radius },
@@ -1078,8 +1282,32 @@ impl EmitterDef {
             stretch: cfg.stretch,
             on_death: cfg.on_death.as_ref().map(sub_to_def),
             on_birth: cfg.on_birth.as_ref().map(sub_to_def),
+            on_life: cfg.on_life.as_ref().map(life_to_def),
             ..Default::default()
         }
+    }
+}
+
+/// The table an emitter serialises to.
+fn emitter_table(def: &EmitterDef) -> Result<toml::Table, String> {
+    match toml::Value::try_from(def).map_err(|e| e.to_string())? {
+        toml::Value::Table(t) => Ok(t),
+        _ => Err("emitter did not serialise to a table".into()),
+    }
+}
+
+/// A table written in the order its keys are listed (toml's own table is
+/// sorted).
+struct Ordered(Vec<(String, toml::Value)>);
+
+impl Serialize for Ordered {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = s.serialize_map(Some(self.0.len()))?;
+        for (k, v) in &self.0 {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
     }
 }
 
@@ -1165,6 +1393,10 @@ pub struct ParticleEffect {
     /// Optional alive-particle cap for this effect instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<u32>,
+    /// Every emitter's `prewarm` that names none of its own; `true` is the
+    /// effect's longest lifetime (#1728).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prewarm: Option<PrewarmDef>,
     #[serde(default)]
     pub emitters: Vec<EmitterDef>,
 }
@@ -1172,25 +1404,52 @@ pub struct ParticleEffect {
 impl ParticleEffect {
     /// Parse from TOML text. Rejects unknown emitter keys and invalid
     /// values; `origin` labels errors (file name).
+    ///
+    /// Each emitter is read on its own first, so a problem is said at its
+    /// emitter and key (#1723): `fx.particles.toml: emitter "flash" size:
+    /// is not a form this key takes (expected ..)`, one line per problem,
+    /// every emitter's. An emitter without a name is `emitters[3]`.
     pub fn from_toml_str(text: &str, origin: &str) -> Result<Self, String> {
-        let value: toml::Value = toml::from_str(text).map_err(|e| format!("{origin}: {e}"))?;
-        // Strict key check per emitter before the lenient serde pass.
-        if let Some(emitters) = value.get("emitters").and_then(|v| v.as_array()) {
-            for (i, em) in emitters.iter().enumerate() {
-                if let Some(t) = em.as_table() {
-                    let unknown = EmitterDef::unknown_keys(t);
-                    if !unknown.is_empty() {
-                        let name = t
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .map(|s| format!("'{s}'"))
-                            .unwrap_or_else(|| format!("#{i}"));
-                        return Err(format!(
-                            "{origin}: emitter {name} has unknown key(s): {}",
-                            unknown.join(", ")
-                        ));
+        let mut value: toml::Value = toml::from_str(text).map_err(|e| format!("{origin}: {e}"))?;
+        let file = |said: &str| format!("{origin}: {said}");
+        let own: Option<Vec<toml::Table>> =
+            value.get("emitters").and_then(|v| v.as_array()).map(|ems| {
+                ems.iter()
+                    .map(|e| e.as_table().cloned().unwrap_or_default())
+                    .collect()
+            });
+        if let Some(own) = &own {
+            // `extends` first (#1729): from here an emitter's table is
+            // whole, its base's keys under its own
+            let merged = crate::extends::resolve_tables(own)
+                .map_err(|said| said.iter().map(|s| file(s)).collect::<Vec<_>>().join("\n"))?;
+            if let Some(ems) = value.get_mut("emitters").and_then(|v| v.as_array_mut()) {
+                for (em, t) in ems.iter_mut().zip(&merged) {
+                    if em.is_table() {
+                        *em = toml::Value::Table(t.clone());
                     }
                 }
+            }
+            // Strict per emitter (an unknown key is an error here, not a
+            // warning), before the whole file's serde pass. An inherited
+            // key's problem is said once, at the emitter that writes it.
+            let mut said = Vec::new();
+            for (i, (own, t)) in own.iter().zip(&merged).enumerate() {
+                let label = crate::extends::label(own, i);
+                let mut problems = EmitterDef::unknown_key_problems(own);
+                if let Err(problem) = EmitterDef::from_component(t) {
+                    let written = |key: &str| {
+                        let key = key.split('[').next().unwrap_or(key);
+                        own.contains_key(key)
+                    };
+                    if problem.key.as_deref().is_none_or(written) {
+                        problems.push(problem);
+                    }
+                }
+                said.extend(problems.iter().map(|p| at_emitter(origin, &label, p)));
+            }
+            if !said.is_empty() {
+                return Err(said.join("\n"));
             }
         }
         if let Some(t) = value.as_table() {
@@ -1206,8 +1465,179 @@ impl ParticleEffect {
     }
 
     /// Serialise to TOML text (pretty, one `[[emitters]]` table per emitter).
+    /// An emitter that extends another is written as what differs from its
+    /// base ([`sparse_table`](Self::sparse_table)), so it reads back as it is.
     pub fn to_toml_string(&self) -> Result<String, String> {
-        toml::to_string_pretty(self).map_err(|e| e.to_string())
+        if self.emitters.iter().all(|e| e.extends.is_none()) {
+            return toml::to_string_pretty(self).map_err(|e| e.to_string());
+        }
+        #[derive(Serialize)]
+        #[serde(untagged)]
+        enum Out<'a> {
+            Whole(&'a EmitterDef),
+            Sparse(Ordered),
+        }
+        #[derive(Serialize)]
+        struct File<'a> {
+            name: &'a str,
+            seed: u32,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            budget: Option<u32>,
+            emitters: Vec<Out<'a>>,
+        }
+        let emitters = (0..self.emitters.len())
+            .map(|i| match self.sparse_table(i)? {
+                Some(t) => Ok(Out::Sparse(Ordered(t))),
+                None => Ok(Out::Whole(&self.emitters[i])),
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let file = File {
+            name: &self.name,
+            seed: self.seed,
+            budget: self.budget,
+            emitters,
+        };
+        toml::to_string_pretty(&file).map_err(|e| e.to_string())
+    }
+
+    /// The table emitter `i` serialises to, every key it has.
+    pub fn emitter_table(&self, i: usize) -> Result<toml::Table, String> {
+        emitter_table(&self.emitters[i])
+    }
+
+    /// The index of the emitter that emitter `i` extends, if it extends one
+    /// that is here.
+    pub fn base_of(&self, i: usize) -> Option<usize> {
+        let base = self.emitters.get(i)?.extends.as_deref()?;
+        self.emitter_index(base).filter(|&b| b != i)
+    }
+
+    /// For an emitter that extends another, what it writes over its base:
+    /// `name`, `extends`, then each key whose value differs from the base's
+    /// (a table, only its differing keys), in the order the struct has
+    /// them. `None` for an emitter that extends nothing, or a base not here.
+    /// A key the base writes and this emitter leaves out can't be said
+    /// (TOML has no null), so the emitter takes the base's.
+    pub fn sparse_table(&self, i: usize) -> Result<Option<Vec<(String, toml::Value)>>, String> {
+        let Some(b) = self.base_of(i) else {
+            return Ok(None);
+        };
+        let child = self.emitter_table(i)?;
+        let base = self.emitter_table(b)?;
+        let mut out = Vec::new();
+        for key in EmitterDef::known_keys() {
+            let Some(c) = child.get(*key) else { continue };
+            let written = if matches!(*key, "name" | crate::extends::KEY) {
+                Some(c.clone())
+            } else {
+                match base.get(*key) {
+                    Some(bv) => crate::extends::diff_value(bv, c),
+                    None => Some(c.clone()),
+                }
+            };
+            if let Some(v) = written {
+                out.push((key.to_string(), v));
+            }
+        }
+        Ok(Some(out))
+    }
+
+    /// The keys emitter `i` writes over its base (`sparse_table` less
+    /// `name` and `extends`): what the editor shows as its own, the rest
+    /// being inherited. `None` for an emitter that extends nothing.
+    pub fn own_keys(&self, i: usize) -> Option<Vec<String>> {
+        let table = self.sparse_table(i).ok()??;
+        Some(
+            table
+                .into_iter()
+                .map(|(k, _)| k)
+                .filter(|k| !matches!(k.as_str(), "name" | crate::extends::KEY))
+                .collect(),
+        )
+    }
+
+    /// Whether emitter `i` may extend emitter `b`: another emitter, and not
+    /// one that (through its bases) extends `i`.
+    pub fn can_extend(&self, i: usize, b: usize) -> bool {
+        let mut at = Some(b);
+        let mut steps = 0;
+        while let Some(x) = at {
+            if x == i || steps > self.emitters.len() {
+                return false;
+            }
+            at = self.base_of(x);
+            steps += 1;
+        }
+        true
+    }
+
+    /// After an edit (`before` is the effect as it was): an emitter whose
+    /// base changed follows it wherever it still had the base's value, so
+    /// a key it inherits stays inherited (`extends::follow_value`) and a
+    /// key it wrote stays its own. An emitter whose base is gone keeps its
+    /// values and extends nothing. Bases go first, so a chain follows
+    /// through.
+    pub fn follow_bases(&mut self, before: &ParticleEffect) {
+        let names: std::collections::HashSet<String> =
+            self.emitters.iter().map(|e| e.name.clone()).collect();
+        for em in &mut self.emitters {
+            if em.extends.as_ref().is_some_and(|b| !names.contains(b)) {
+                em.extends = None;
+            }
+        }
+        for i in self.base_first() {
+            let Some(base) = self.emitters[i].extends.clone() else {
+                continue;
+            };
+            let (Some(now), Some(then)) = (self.emitter_index(&base), before.emitter_index(&base))
+            else {
+                continue;
+            };
+            // Only an emitter that extended this base before follows it
+            let was = before.emitter_index(&self.emitters[i].name);
+            if was.is_none_or(|w| before.emitters[w].extends.as_deref() != Some(base.as_str())) {
+                continue;
+            }
+            if self.emitters[now] == before.emitters[then] {
+                continue;
+            }
+            let (Ok(old), Ok(new), Ok(child)) = (
+                emitter_table(&before.emitters[then]),
+                emitter_table(&self.emitters[now]),
+                emitter_table(&self.emitters[i]),
+            ) else {
+                continue;
+            };
+            let followed =
+                crate::extends::follow_table(&child, &old, &new, &["name", crate::extends::KEY]);
+            if followed != child {
+                if let Ok(def) = toml::Value::Table(followed).try_into::<EmitterDef>() {
+                    self.emitters[i] = def;
+                }
+            }
+        }
+    }
+
+    /// Emitter indices, each after the emitter it extends (one in a cycle
+    /// is left out).
+    fn base_first(&self) -> Vec<usize> {
+        let depth = |i: usize| {
+            let mut d = 0;
+            let mut at = i;
+            while let Some(b) = self.base_of(at) {
+                d += 1;
+                if d > self.emitters.len() {
+                    return None;
+                }
+                at = b;
+            }
+            Some(d)
+        };
+        let mut order: Vec<(usize, usize)> = (0..self.emitters.len())
+            .filter_map(|i| Some((depth(i)?, i)))
+            .collect();
+        order.sort();
+        order.into_iter().map(|(_, i)| i).collect()
     }
 
     /// Cross-emitter checks: names present and unique, sub-emitter targets
@@ -1216,22 +1646,44 @@ impl ParticleEffect {
         if self.emitters.is_empty() {
             return Err("effect has no emitters".into());
         }
+        if let Some(p) = self.prewarm {
+            p.check().map_err(|m| format!("prewarm: {m}"))?;
+        }
         let mut seen = std::collections::HashSet::new();
         for (i, em) in self.emitters.iter().enumerate() {
             if em.name.is_empty() {
-                return Err(format!("emitter #{i} has no name"));
+                return Err(format!("emitters[{i}] has no name"));
             }
             if !seen.insert(em.name.as_str()) {
-                return Err(format!("duplicate emitter name '{}'", em.name));
+                return Err(format!("duplicate emitter name \"{}\"", em.name));
             }
         }
+        // Every `extends` names another emitter here, and none is a cycle
+        let links: Vec<toml::Table> = self
+            .emitters
+            .iter()
+            .map(|em| {
+                let mut t = toml::Table::new();
+                t.insert("name".into(), em.name.clone().into());
+                if let Some(base) = &em.extends {
+                    t.insert(crate::extends::KEY.into(), base.clone().into());
+                }
+                t
+            })
+            .collect();
+        crate::extends::resolve_tables(&links).map_err(|said| said.join("\n"))?;
         for em in &self.emitters {
             em.resolve(ResolveContext::asset())?;
-            for sub in [&em.on_death, &em.on_birth].into_iter().flatten() {
-                if !seen.contains(sub.emitter.as_str()) {
+            let targets = [&em.on_death, &em.on_birth]
+                .into_iter()
+                .flatten()
+                .map(|sub| sub.emitter.as_str())
+                .chain(em.on_life.as_ref().map(|life| life.emitter.as_str()));
+            for target in targets {
+                if !seen.contains(target) {
                     return Err(format!(
-                        "emitter '{}' targets unknown sub-emitter '{}'",
-                        em.name, sub.emitter
+                        "emitter \"{}\" targets unknown sub-emitter \"{}\"",
+                        em.name, target
                     ));
                 }
             }
@@ -1258,6 +1710,7 @@ impl ParticleEffect {
             name: name.to_string(),
             seed: 0,
             budget: None,
+            prewarm: None,
             emitters: vec![emitter],
         }
     }
@@ -1362,6 +1815,50 @@ lifetime = 0.4
         assert!(err.contains("emision_rate"), "{err}");
         let bad_top = "name = \"x\"\nsead = 3\n[[emitters]]\nname = \"a\"\n";
         assert!(ParticleEffect::from_toml_str(bad_top, "t").is_err());
+    }
+
+    fn with_life(life: &str) -> String {
+        format!(
+            "name = \"x\"\n[[emitters]]\nname = \"a\"\non_life = {life}\n[[emitters]]\nname = \"b\"\n"
+        )
+    }
+
+    #[test]
+    fn on_life_reads_and_round_trips() {
+        let src = with_life("{ emitter = \"b\", rate = 30, inherit_velocity = 0.25 }");
+        let fx = ParticleEffect::from_toml_str(&src, "t").unwrap();
+        let cfg = fx.emitters[0].resolve(ResolveContext::asset()).unwrap();
+        let life = cfg.on_life.as_ref().unwrap();
+        assert_eq!(
+            (
+                life.emitter.as_str(),
+                life.rate,
+                life.per_meter,
+                life.inherit_velocity
+            ),
+            ("b", 30.0, 0.0, 0.25)
+        );
+        assert_eq!(
+            EmitterDef::from_config(&cfg).on_life,
+            fx.emitters[0].on_life
+        );
+    }
+
+    #[test]
+    fn on_life_problems_are_named() {
+        let fail = |life: &str| ParticleEffect::from_toml_str(&with_life(life), "t").unwrap_err();
+        let selfref = fail("{ emitter = \"a\", rate = 5 }");
+        assert!(selfref.contains("cannot target itself"), "{selfref}");
+        let unknown = fail("{ emitter = \"nope\", rate = 5 }");
+        assert!(
+            unknown.contains("unknown sub-emitter \"nope\""),
+            "{unknown}"
+        );
+        let idle = fail("{ emitter = \"b\" }");
+        assert!(
+            idle.contains("on_life") && idle.contains("spawns nothing"),
+            "{idle}"
+        );
     }
 
     #[test]
@@ -1522,7 +2019,7 @@ count = 4
         assert_eq!(EmitterDef::unknown_keys(table), Vec::<String>::new());
         assert_eq!(
             field_names::of::<ParticleEffect>(),
-            ["name", "seed", "budget", "emitters"]
+            ["name", "seed", "budget", "prewarm", "emitters"]
         );
 
         let schema = concat!(
@@ -1596,5 +2093,88 @@ count = 4
     fn repeating_burst_requires_interval() {
         let bad = "name = \"x\"\n[[emitters]]\nname = \"a\"\n[[emitters.bursts]]\ncount = 3\ncycles = 0\n";
         assert!(ParticleEffect::from_toml_str(bad, "t").is_err());
+    }
+
+    /// #1723: a number is a size, `v` meaning `[v, v]`, as the constant,
+    /// at each end of a ramp and as a key's `v`, in an effect file and inline.
+    #[test]
+    fn a_number_is_a_square_size() {
+        let fx = ParticleEffect::from_toml_str(
+            r#"
+name = "sizes"
+[[emitters]]
+name = "constant"
+size = 0.06
+[[emitters]]
+name = "ramp"
+size = { start = 0.2, end = [0.1, 0.3] }
+[[emitters]]
+name = "keys"
+size = { keys = [ { t = 0.0, v = 0.5 }, { t = 1.0, v = [0.0, 0.25] } ] }
+"#,
+            "sizes.particles.toml",
+        )
+        .unwrap();
+        let cfgs = fx.resolve_all().unwrap();
+        assert!(cfgs[0].size.is_constant());
+        assert_eq!(cfgs[0].size.keys(), [(0.0, [0.06, 0.06])]);
+        assert_eq!(cfgs[1].size.keys(), [(0.0, [0.2, 0.2]), (1.0, [0.1, 0.3])]);
+        assert_eq!(cfgs[2].size.keys(), [(0.0, [0.5, 0.5]), (1.0, [0.0, 0.25])]);
+
+        // The same reader takes an inline emitter
+        let inline: toml::value::Table = toml::from_str("size = 0.06\n").unwrap();
+        assert!(EmitterDef::problems(&inline).is_empty());
+        let cfg = EmitterDef::from_component(&inline)
+            .unwrap()
+            .resolve(ResolveContext::inline())
+            .unwrap();
+        assert_eq!(cfg.size.keys(), [(0.0, [0.06, 0.06])]);
+
+        // And it saves as `[w, h]`, which reads back the same
+        let back = ParticleEffect::from_toml_str(&fx.to_toml_string().unwrap(), "back").unwrap();
+        assert_eq!(fx, back);
+    }
+
+    /// #1723: a bad value in an effect file is said at its emitter and key,
+    /// with the forms the key takes, not as serde's untagged-enum error.
+    #[test]
+    fn effect_file_problems_name_the_emitter_and_key() {
+        let said = |src: &str| {
+            let err = ParticleEffect::from_toml_str(src, "fireworks.particles.toml").unwrap_err();
+            println!("{err}");
+            err
+        };
+        let two = |second: &str| {
+            format!("name = \"fireworks\"\n[[emitters]]\nname = \"flash\"\n[[emitters]]\n{second}")
+        };
+
+        assert_eq!(
+            said(&two("name = \"rocket_gold\"\nsize = \"big\"\n")),
+            "fireworks.particles.toml: emitter \"rocket_gold\" size: is not a form this key \
+             takes (expected a number, `[w, h]`, `{ start = .., end = .. }` or \
+             `{ keys = [{ t = .., v = .. }, ..] }`)"
+        );
+        assert_eq!(
+            said(&two("name = \"rocket_gold\"\ncolor = 0.5\n")),
+            "fireworks.particles.toml: emitter \"rocket_gold\" color: is not a form this key \
+             takes (expected `[r, g, b, a]`, `{ start = .., end = .. }` or \
+             `{ keys = [{ t = .., v = .. }, ..] }`)"
+        );
+        // An emitter with no name (or no usable one) is its place in the list
+        assert_eq!(
+            said(&two("speed = \"fast\"\n")),
+            "fireworks.particles.toml: emitters[1] speed: is not a form this key takes \
+             (expected a number or `[min, max]`)"
+        );
+        // A typo, and a value that parses but doesn't resolve, are said the same way
+        assert_eq!(
+            said(&two("name = \"rocket_gold\"\nemision_rate = 3.0\n")),
+            "fireworks.particles.toml: emitter \"rocket_gold\" emision_rate: not a key \
+             particle_emitter reads (did you mean `emission_rate`?)"
+        );
+        assert_eq!(
+            said(&two("name = \"rocket_gold\"\nlifetime = 0.0\n")),
+            "fireworks.particles.toml: emitter \"rocket_gold\" lifetime: must be positive"
+        );
     }
 }

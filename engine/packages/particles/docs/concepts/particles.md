@@ -100,7 +100,11 @@ position = [0, 0.15, 0]
 effect = "campfire"
 ```
 
-Unknown keys in an asset are a load error (typos fail loudly). A missing `name` falls back to the file stem.
+Unknown keys in an asset are a load error (typos fail loudly). A missing `name` falls back to the file stem. A load error names the file, the emitter (`emitters[3]` when it has no name) and the key, with the forms the value takes, one line for each problem in the file:
+
+```
+fireworks.particles.toml: emitter "rocket_gold" size: is not a form this key takes (expected a number, `[w, h]`, `{ start = .., end = .. }` or `{ keys = [{ t = .., v = .. }, ..] }`)
+```
 
 An inline `particle_emitter` is held to the same reader by `flint validate` and `flint check`: a key the emitter doesn't read (`emision_rate`) and a value it can't use (`color = "orange"`, a zero `lifetime`, `shape = "donut"`) are `bad-emitter` errors naming the entity and the key, with the nearest key or the forms the value takes as the hint. While the game runs, the same mistakes are a warning naming both, and the emitter is never replaced by a default one: a bad value set at run time leaves it as it was, and one that is bad when the scene loads makes no emitter until the table is fixed. A key it doesn't read is left out and the rest plays.
 
@@ -126,11 +130,11 @@ Asset fields that vary over a particle's life or per particle accept several spe
 |---|---|
 | `lifetime = 1.0` | Constant |
 | `lifetime = [0.5, 1.5]` | Random in the range at birth |
-| `size = 0.2` | Constant over life (per-axis values use `[w, h]`) |
-| `size = { start = [0.1, 0.1], end = [0, 0] }` | Linear ramp |
+| `size = 0.2` | Constant over life, `[0.2, 0.2]` (per-axis values use `[w, h]`) |
+| `size = { start = [0.1, 0.1], end = 0 }` | Linear ramp; either end, like any size, a number or `[w, h]` |
 | `size = { keys = [ { t = 0.0, v = ... }, { t = 0.3, v = ... } ], interp = "smooth" }` | Multi-key curve; `interp` is `linear`, `smooth` or `step` |
 
-Over-lifetime curves: `size` (`[w, h]`), `color` (RGBA), `alpha` (multiplies colour alpha), `speed_curve` (multiplies velocity). Per-particle random ranges: `size_scale`, `brightness`, `rotation` (degrees), `angular_velocity` (degrees per second). Legacy inline keys (`lifetime_min`/`max`, `speed_min`/`max`, scalar `size_start`/`size_end`, `color_start`/`color_end`, `burst_count`) still work and fold into these.
+Over-lifetime curves: `size` (`[w, h]`, or a number `v` for `[v, v]`, as the constant, a ramp's ends or a key's `v`), `color` (RGBA), `alpha` (multiplies colour alpha), `speed_curve` (multiplies velocity). Per-particle random ranges: `size_scale`, `brightness`, `rotation` (degrees), `angular_velocity` (degrees per second). Legacy inline keys (`lifetime_min`/`max`, `speed_min`/`max`, scalar `size_start`/`size_end`, `color_start`/`color_end`, `burst_count`) still work and fold into these.
 
 ## Emission Shapes
 
@@ -143,7 +147,7 @@ Over-lifetime curves: `size` (`[w, h]`), `color` (RGBA), `alpha` (multiplies col
 
 `shape_offset` translates the spawn region relative to the emitter. `shape_axis_u` / `shape_axis_v` orient a box ([ADR 0061](https://github.com/chrischaps/Flint/blob/main/docs/adr/0061-flight-trails-from-script-driven-emitters.md)): `extents.x` runs along `u`, `extents.y` along `v`, `extents.z` along their cross product; zero or parallel axes fall back to axis-aligned.
 
-`local_axes` decides whether `direction`, `shape_offset` and the shape axes rotate with the entity's world rotation (and scale with its scale). Assets default to `true`; inline components default to `false` so existing scripts that drive `shape_axis_u` in world space (the prologue flight trails) keep working.
+`local_axes` decides whether `direction`, `shape_offset`, the shape axes and the [forces](#motion-and-forces) rotate with the entity's world rotation (and scale with its scale). Assets default to `true`; inline components default to `false` so existing scripts that drive `shape_axis_u` in world space (the prologue flight trails) keep working.
 
 ## Motion and Forces
 
@@ -151,32 +155,120 @@ Every particle feels `gravity` and exponential `damping` (frame-rate independent
 
 Asset emitters can add `[[emitters.forces]]`:
 
-| `kind` | Fields | Effect |
-|---|---|---|
-| `wind` | `velocity`, `strength` | Pulls velocity toward `velocity` at `strength` per second |
-| `drag` | `coefficient` | Quadratic drag |
-| `noise` | `strength`, `frequency`, `speed`, `octaves` | Deterministic turbulence field |
-| `vortex` | `center`, `axis`, `strength`, `falloff` | Swirl around an axis through `center` (relative to the emitter) |
-| `attractor` | `position`, `strength`, `radius` | Accelerate toward (or, with negative strength, away from) a point |
+| `kind` | Fields | Effect | Axes |
+|---|---|---|---|
+| `wind` | `velocity`, `strength` | Pulls velocity toward `velocity` at `strength` per second | `velocity`: the emitter's (it turns, never scales) |
+| `drag` | `coefficient` | Quadratic drag | none |
+| `noise` | `strength`, `frequency`, `speed`, `octaves` | Deterministic turbulence field | sampled at each particle's position, in the space its particles simulate in |
+| `vortex` | `center`, `axis`, `strength`, `falloff` | Swirl around an axis through `center` | `center`: a point relative to the emitter, in its axes and scaled with it, like `shape_offset`; `axis`: the emitter's |
+| `attractor` | `position`, `strength`, `radius` | Accelerate toward (or, with negative strength, away from) a point | `position`: a point relative to the emitter, like `shape_offset`; `radius` scales with it |
+
+"The emitter's axes" are the ones `direction` and `shape_offset` use. Under `local_axes` they are the entity's, so a force turns with its emitter: give side-by-side emitters (`shape_offset = [-3, 0, 0]`, `[3, 0, 0]`) a vortex each at the same offset, and the swirls stay on their fountains however the entity faces. Without `local_axes` they are the world's. Distances (`center`, `position`, `radius`) scale with the effect's `scale` either way, and with the entity's scale under `local_axes`, as the shape does; `strength`, `falloff` and the wind's speed are as written. `gravity` is the world's and never turns. A `world_space = false` emitter's particles ride the entity, turned with it under `local_axes`, so its forces turn along with them.
 
 ## Bursts
 
 `[[emitters.bursts]]` entries fire `count` particles (scalar or `[min, max]`) at `time` seconds into the emitter's timeline, then every `interval` for `cycles` repeats (`0` = forever, with `probability` per firing). The timeline restarts when a looping `duration` wraps, so a burst at `time = 0` with `duration = 1.5` is a metronome. `start_delay` holds emission after play begins. The legacy inline `burst_count` is a single burst at `t = 0`.
 
+## Prewarm
+
+An effect starts empty, so one whose particles live for seconds needs those seconds to fill: a flock of motes that live 14 s takes 14 s to gather. `prewarm` places it already that old. `prewarm = 14` on an emitter, on an effect file's top level, or on the `particle_effect` component simulates those seconds before the effect's first frame, so a scene opens on the steady state and `play_effect` of a looping ambience is already there rather than popping in. `prewarm = true` is the longest lifetime (the emitter's own, or the effect's longest), `false` or `0` none.
+
+```toml
+name = "fireflies"
+prewarm = true            # every emitter naming none of its own
+
+[[emitters]]
+name = "motes"
+lifetime = [12.0, 16.0]
+emission_rate = 250.0
+
+[[emitters]]
+name = "intro_flash"      # a one-shot: fires on the first frame, not during the prewarm
+prewarm = 0
+burst_count = 40
+looping = false
+duration = 0.1
+```
+
+Each emitter starts its own seconds before the end, so a one-shot beside a warmed ambience still fires when the effect appears; a sub-emitter's target runs at least as long as the emitter feeding it. The component's `prewarm` stands in for the effect file's (`play_effect(name, x, y, z, prewarm)` likewise), and an emitter that names its own keeps it.
+
+The seconds run at the fixed 1/60 s step through the same step as play, with the per-effect `budget`, the global cap and sub-emitters all binding as they do in play, so a prewarmed effect's first frame is, bit for bit, the frame that many seconds of fixed-step play draw with the same seed, and its noise goes on from there. It is computed when the effect is placed (the scene load, `play_effect`, a restart), so a long prewarm of a dense effect is a load-time cost: 14 s is 840 steps, and Murmuration's flock (3,787 motes by then) took about a second of a debug build's load. An effect that is placed stopped (`autoplay = false`) has nothing to warm, and starting it later doesn't. A prewarm is at most 120 s. The emitter is warmed where it stands: an emitter a script flies is gathered round its first position.
+
 ## Sub-emitters
 
 `on_death = { emitter = "puff", count = 1, inherit_velocity = 0.2 }` spawns into a sibling emitter where each particle dies; `on_birth` does the same at spawn. Targets are resolved by name inside the effect, self-targeting is rejected, and chains are bounded to one hop per frame with the global budget applied, so an effect cannot run away.
+
+`on_life = { emitter = "trail", rate = 0, per_meter = 6, inherit_velocity = 0 }` spawns into a sibling emitter all the while a particle lives: `rate` a second and `per_meter` a metre it travels (either or both; one of them must be above 0). Each spawn lands where along the particle's path through the step it fell due, so a fast rocket's trail is evenly spaced at any frame rate, and each particle starts part-way to its first spawn so a burst's trails don't drop motes in step. It runs under the same one-hop bound and budgets as `on_death`: a thousand trailing particles fill the budget and no more.
+
+```toml
+[[emitters]]
+name = "rocket"
+emission_rate = 0.0
+lifetime = 1.2
+speed = 12.0
+spread = 0.0
+gravity = [0, -6, 0]
+on_life = { emitter = "trail", per_meter = 6 }
+on_death = { emitter = "bloom", count = 40 }
+bursts = [{ time = 0.0, count = 1 }]
+
+[[emitters]]
+name = "trail"           # emits nothing itself; the rocket feeds it
+emission_rate = 0.0
+lifetime = [0.4, 0.8]
+speed = [0.0, 0.3]
+```
+
+## Variations: `extends`
+
+An emitter can start from another emitter of the same effect and write only what it changes. Three columns that read one colour ramp three ways are one emitter and two short ones:
+
+```toml
+[[emitters]]
+name = "linear"
+emission_rate = 70.0
+lifetime = 4.0
+shape = { kind = "sphere", radius = 0.06 }
+shape_offset = [-1.3, 0.0, 0.0]
+color = { keys = [ { t = 0.0, v = [1.0, 0.82, 0.35, 1.0] }, { t = 1.0, v = [0.30, 0.78, 1.0, 1.0] } ], interp = "linear" }
+
+[[emitters]]
+name = "step"
+extends = "linear"
+shape_offset = [1.3, 0.0, 0.0]
+color = { interp = "step" }      # linear's keys, held instead of blended
+```
+
+The emitter's table starts as its base's, and each key it writes goes over it:
+
+- **A table merges key by key**, at every depth: `color = { interp = "step" }` keeps the base's keys, `shape = { radius = 0.2 }` keeps its `kind`, `on_death = { count = 4 }` keeps its target. A table of another form replaces instead: a different `kind` (a cone over a sphere), or a curve written as `keys` over one written as `start`/`end`.
+- **Everything else replaces**: numbers, strings and every array. `forces`, `bursts` and a curve's `keys` are never merged, so to change one force, write the whole list.
+
+A base can itself extend another and can come anywhere in the file; its `name` is never inherited. An emitter can't take away a key its base writes, only write another value. An `extends` that names no emitter in the effect, or a chain that comes back to itself, is a load error naming both: `fx.particles.toml: emitter "step" extends "liner", which is not an emitter in this effect (did you mean `linear`?)`, `emitter "a" extends "b", which extends "a": a cycle`. A mistake in a key the base writes is said once, at the base. `extends` names an emitter of its own file; an inline `particle_emitter` has nothing to extend, so writing it is a problem `flint check` reports.
+
+In the effect editor (`flint edit fx.particles.toml`) an emitter that extends shows `← base` in the list, and its section names its own keys: the rest are the base's and follow an edit of the base. Saving writes an extending emitter as what differs from its base, so `extends` and the short table survive the round trip.
 
 ## Rendering
 
 | Field | Notes |
 |---|---|
-| `blend_mode` | `alpha`, `additive`, `premultiplied`, `multiply` |
+| `blend_mode` | `alpha`, `additive`, `premultiplied`, `multiply`; what each expects of its image is the table below |
 | `sort` | `none`, `back_to_front` (correct alpha), `youngest_first`, `oldest_first` — per emitter, using the camera position |
 | `texture` | Sprite image, by file name: `particles/<name>`, then `<name>` beside the scene, the same beside each directory above it up to the project root, then the engine's ([where the engine looks](assets.md#where-the-engine-looks-for-a-file)). Empty draws a procedural soft disc |
 | `frames_x`, `frames_y`, `animate_frames`, `frame_rate`, `random_start_frame` | Sprite sheets: frames follow lifetime, or run at `frame_rate` fps, optionally from a random start frame |
 | `stretch` | Velocity-aligned billboard stretch in seconds (rain streaks ~0.03) |
 | `soft_distance`, `fade_near`, `fade_far`, `lighting`, `fog` | Parsed and saved now; the soft-particle / fade pass is scheduled with the depth-grab work |
+
+Each blend mode multiplies the image by the particle's colour (its `color` and `alpha` over life) and lays the result over what's behind it. The colour is always straight: an alpha of 0.5 means half there, in every mode.
+
+| `blend_mode` | Image | Untextured | What's behind becomes |
+|---|---|---|---|
+| `alpha` | Straight: rgb is the colour, alpha the coverage | The soft disc | `behind * (1 - a) + rgb * a` |
+| `additive` | Straight | The soft disc | `behind + rgb * a` |
+| `premultiplied` | Premultiplied: rgb already times its own alpha, so a texel with colour and no alpha adds light (a flame's glow beside its smoke) | The soft disc, premultiplied, which draws as `alpha` does | `rgb + behind * (1 - a)`, the colour premultiplied by its alpha first |
+| `multiply` | Straight | The soft disc | `behind * (1 - a + rgb * a)`: toward `behind * rgb` by alpha, never brighter (rgb above 1 counts as 1) |
+
+A straight image under `premultiplied` adds light wherever its alpha is below its colour (a white-cornered sprite draws as a square), so premultiply it, or use `alpha`.
 
 Particles are unlit and draw after transparents, before the wireframe overlay. Emitters whose blend mode is order-dependent are drawn far-to-near by emitter distance; additive emitters last.
 
@@ -195,18 +287,20 @@ The system keeps a global alive cap (default 100 000; the F3 Particles panel exp
 | `scale` | f32 | 1.0 | Multiplies size, speed and shape distances |
 | `emission_scale` | f32 | 1.0 | Multiplies every emitter's rate |
 | `seed` | i32 | 0 | RNG seed override (0 = derive from the effect seed and this entity) |
+| `prewarm` | any | unset | In place of the effect's own [prewarm](#prewarm): seconds already run when placed, or `true` for the effect's longest lifetime |
 
 ### `particle_emitter`
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `name` | string | unset | The emitter's name |
+| `extends` | string | unset | In an effect file, the emitter this one starts from ([Variations](#variations-extends)); an inline emitter has none |
 | `lifetime`, `speed` | any | unset | A number or `[min, max]` ([Ranges and Curves](#ranges-and-curves)); each wins over its legacy `_min` / `_max` pair |
 | `size`, `color`, `alpha`, `speed_curve` | any | unset | Curves over life; `size` and `color` win over `size_start` / `size_end` and `color_start` / `color_end` |
 | `size_scale`, `brightness` | any | 1 | Per-particle multipliers: a number or `[min, max]` |
 | `rotation`, `angular_velocity` | any | [0, 360] / 0 | Initial rotation and spin, degrees (per second): a number or `[min, max]` |
 | `bursts`, `forces` | array of tables | unset | [Bursts](#bursts) and [forces](#motion-and-forces), as in an effect asset |
-| `on_death`, `on_birth` | table | unset | [Sub-emitters](#sub-emitters); `trail` is reserved |
+| `on_death`, `on_birth`, `on_life` | table | unset | [Sub-emitters](#sub-emitters); `trail` is reserved |
 | `lighting` / `fog` | f32 / bool | 0 / false | Scene lighting and fog on the particles |
 | `emission_rate` | f32 | 10.0 | Particles per second (0 = burst-only) |
 | `emission_per_meter` | f32 | 0.0 | Particles per metre of emitter travel |
@@ -237,11 +331,12 @@ The system keeps a global alive cap (default 100 000; the F3 Particles panel exp
 | `shape_extents` | vec3 | [0.5,0.5,0.5] | Box half-extents |
 | `shape_offset` | vec3 | [0,0,0] | Spawn-region translation relative to the emitter |
 | `shape_axis_u` / `shape_axis_v` | vec3 | [0,0,0] | Box orientation (zero = axis-aligned) |
-| `local_axes` | bool | false | Rotate direction and shape axes with the entity |
+| `local_axes` | bool | false | Rotate direction, shape axes and forces with the entity |
 | `world_space` | bool | true | `true`: particles stay where born. `false`: they ride with the emitter |
 | `duration` | f32 | 0.0 | Emitter duration (0 = infinite) |
 | `looping` | bool | true | Loop when duration expires |
 | `start_delay` | f32 | 0.0 | Seconds before emission begins |
+| `prewarm` | any | unset | Seconds the emitter has already run when the scene opens, or `true` for its longest lifetime ([Prewarm](#prewarm)) |
 | `playing` / `autoplay` | bool | false / true | Playback state |
 | `soft_distance`, `fade_near`, `fade_far` | f32 | 0 | Reserved for the soft-particle pass |
 
@@ -257,8 +352,27 @@ The particle system fingerprints each component and re-resolves it only when the
 | `start_emitter(entity_id)` / `stop_emitter(entity_id)` | Set `playing` on the component (works for both component kinds) |
 | `set_emission_rate(entity_id, rate)` | Change an inline emitter's rate |
 | `play_effect(name, x, y, z)` | Spawn a detached one-shot instance of a registered effect; returns a handle |
+| `play_effect(name, x, y, z, prewarm)` | The same, already `prewarm` seconds old (0 for none), in place of the effect's own [prewarm](#prewarm) |
 | `stop_effect(handle)` | Stop emission; particles in flight finish and the instance is removed when empty |
 | `set_effect_param(handle, param, value)` | `emission_scale`, `scale`, `playing` (> 0.5), or `x` / `y` / `z` to move it |
+| `particle_count(entity_id)` | Particles alive across all emitters of the entity's emitter or effect; 0 for none |
+| `effect_count(handle)` | Particles alive across all emitters of a detached effect; 0 once it's gone |
+| `effect_alive(handle)` | `true` from its `play_effect` while it emits or has particles in flight; `false` once it's stopped and empty (and removed), or when its effect was never found |
+
+The counts are the ones the F3 Particles panel shows, read from the same instances. A count read in `on_update` is the world after the last step, so a burst queued this frame shows up next frame. A handle played earlier in the same frame is already alive. A readout can then say what's really there, and a script can drop a handle once it's spent rather than guess how long it lasts:
+
+```rust
+// Rhai: how many lanterns still burn, and how many embers fly
+let lanterns = [];
+fn on_update() {
+    lanterns.retain(|h| effect_alive(h));
+    let embers = 0;
+    for h in lanterns { embers += effect_count(h); }
+    let flock = particle_count(get_entity("flock"));
+    draw_text(20.0, 20.0, `${flock} motes in the flock`, 16.0, 1.0, 1.0, 1.0, 1.0);
+    draw_text(20.0, 44.0, `${lanterns.len()} lanterns burning ${embers} embers`, 16.0, 1.0, 1.0, 1.0, 1.0);
+}
+```
 
 ```rust
 // Rhai: sparks where the hammer lands, a puff of dust that follows the cart
@@ -284,7 +398,7 @@ fn on_update() {
 
 ## Headless Verification
 
-`flint render scene.scene.toml --particle-time 2.0` steps every emitter and effect for two seconds at 1/60 s before capturing, so the frame shows an established effect rather than an empty emitter. Without the flag no particles are simulated and existing snapshots are unchanged. The editor's `flint edit fx.particles.toml --render out.png --anim-time 1.5` does the same for one asset in isolation.
+`flint render scene.scene.toml --particle-time 2.0` steps every emitter and effect for two seconds at 1/60 s before capturing, so the frame shows an established effect rather than an empty emitter. Without the flag no particles are simulated and existing snapshots are unchanged, except that a [prewarmed](#prewarm) effect is warm at load, so `--particle-time 0` shows it in its steady state. The editor's `flint edit fx.particles.toml --render out.png --anim-time 1.5` does the same for one asset in isolation.
 
 ## Architecture
 

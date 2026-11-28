@@ -1,4 +1,5 @@
-//! Per-emitter simulation: spawning, forces, curves, bursts, sub-emitters.
+//! Per-emitter simulation: spawning, forces, curves, bursts, sub-emitters
+//! (at birth, while a particle lives, and at death).
 //!
 //! Everything here operates on one [`EmitterState`] plus a read-only
 //! [`EmitterFrame`] describing where the owning effect is this step. That
@@ -55,7 +56,7 @@ impl Default for EmitterFrame {
 pub const IDENTITY: [[f32; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// A deferred spawn into a sibling emitter, produced by `on_birth` /
-/// `on_death`. Positions are in the *source* emitter's space.
+/// `on_life` / `on_death`. Positions are in the *source* emitter's space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpawnRequest {
     pub target: usize,
@@ -118,6 +119,66 @@ fn length(a: [f32; 3]) -> f32 {
     (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
 }
 
+/// How an emitter's own vectors reach the space its particles simulate in
+/// (#1725): `direction`, `shape_offset`, the shape's axes and every force's
+/// `center`, `position`, `axis` and wind `velocity` all go through one.
+///
+/// - World-space particles under `local_axes` turn with the entity and
+///   their distances scale with it; the rest keep the axes as written.
+/// - Local-space particles are drawn through the entity's rotation
+///   (`ParticleSync::pack_instances`), so they already simulate in its
+///   axes: nothing turns here, or the draw would turn them twice.
+///
+/// Distances always scale by the effect's `scale`, as the shape always has;
+/// `gravity` is the world's and never turns.
+#[derive(Clone, Copy, Debug)]
+struct Placement {
+    turn: Option<[[f32; 3]; 3]>,
+    dist_scale: f32,
+    /// The emitter in the simulation's space: its world position for
+    /// world-space particles, the origin for local-space ones.
+    origin: [f32; 3],
+}
+
+impl Placement {
+    fn of(cfg: &crate::emitter::EmitterConfig, frame: &EmitterFrame) -> Self {
+        Self {
+            turn: (cfg.local_axes && cfg.world_space).then_some(frame.basis),
+            dist_scale: if cfg.local_axes {
+                frame.transform_scale * frame.effect_scale
+            } else {
+                frame.effect_scale
+            },
+            origin: if cfg.world_space {
+                frame.position
+            } else {
+                [0.0; 3]
+            },
+        }
+    }
+
+    /// A direction (or a velocity): turned, never scaled.
+    #[inline]
+    fn turn(&self, v: [f32; 3]) -> [f32; 3] {
+        match &self.turn {
+            Some(b) => mul_basis(b, v),
+            None => v,
+        }
+    }
+
+    /// An offset from the emitter: turned and scaled.
+    #[inline]
+    fn offset(&self, v: [f32; 3]) -> [f32; 3] {
+        scale(self.turn(v), self.dist_scale)
+    }
+
+    /// A point given relative to the emitter, in the simulation's space.
+    #[inline]
+    fn point(&self, v: [f32; 3]) -> [f32; 3] {
+        add(self.origin, self.offset(v))
+    }
+}
+
 /// Orthonormal (u, v, u×v) from two authored axes; `None` when either is
 /// degenerate (zero or parallel), which selects the legacy axis-aligned box.
 pub fn oriented_basis(u: [f32; 3], v: [f32; 3]) -> Option<([f32; 3], [f32; 3], [f32; 3])> {
@@ -147,19 +208,8 @@ pub fn spawn_particle(
     let cfg = &state.config;
     let rng = &mut state.rng;
 
-    let dist_scale = if cfg.local_axes {
-        frame.transform_scale * frame.effect_scale
-    } else {
-        frame.effect_scale
-    };
-    let rotate = |v: [f32; 3]| {
-        if cfg.local_axes {
-            mul_basis(&frame.basis, v)
-        } else {
-            v
-        }
-    };
-    let base_dir = normalize(rotate(cfg.direction));
+    let place = Placement::of(cfg, frame);
+    let base_dir = normalize(place.turn(cfg.direction));
 
     let (position, velocity, age) = match origin {
         SpawnOrigin::Emitter { frac } => {
@@ -180,7 +230,7 @@ pub fn spawn_particle(
                     } else {
                         [0.0; 3]
                     };
-                    // The cone offset is already in world orientation.
+                    // The cone offset is already in the simulation's axes.
                     (offset, Some(dir))
                 }
                 EmissionShape::Box { extents } => {
@@ -193,13 +243,13 @@ pub fn spawn_particle(
                     }
                 }
             };
-            // Cone offsets were built in world orientation (see above); the
+            // Cone offsets were built in the simulation's axes (see above); the
             // other shapes are local and get rotated here.
             let offset = match cfg.shape {
-                EmissionShape::Cone { .. } => scale(local_offset, dist_scale),
-                _ => scale(rotate(local_offset), dist_scale),
+                EmissionShape::Cone { .. } => scale(local_offset, place.dist_scale),
+                _ => place.offset(local_offset),
             };
-            let offset = add(offset, scale(rotate(cfg.shape_offset), dist_scale));
+            let offset = add(offset, place.offset(cfg.shape_offset));
 
             let emitter_pos = if frame.held {
                 frame.position
@@ -283,6 +333,11 @@ pub fn spawn_particle(
     p.frame = frame_offset;
     p.frame_offset = frame_offset;
     p.random = random;
+    // `on_life` starts each particle part-way to its first spawn, so a
+    // burst's trails don't all drop a mote on the same step (#1730). The
+    // phase is the particle's own random: no extra draw, so an effect
+    // without `on_life` keeps its RNG stream.
+    p.life_accum = random;
     p.alive = true;
     *budget_left -= 1;
 
@@ -432,8 +487,9 @@ pub fn step_emitter(
         }
     }
 
-    // --- Integrate ---
-    integrate(state, frame, dt);
+    // --- Integrate (and `on_life` along each particle's path) ---
+    let room = *budget_left;
+    integrate(state, emitter_index, frame, dt, room, requests);
 
     // --- Deaths → sub-emitters ---
     if let (Some(sub), Some(target)) = (&state.config.on_death, state.on_death_target) {
@@ -464,24 +520,42 @@ pub fn step_emitter(
     state.pool.update_and_compact();
 }
 
-/// Apply forces and curves to every alive particle.
-fn integrate(state: &mut EmitterState, frame: &EmitterFrame, dt: f32) {
+/// Apply forces and curves to every alive particle, and spawn `on_life`
+/// requests along each one's path through the step (#1730).
+///
+/// A particle's `life_accum` gains `rate * dt + per_meter * moved`; each
+/// whole unit it crosses is one spawn, placed where along the step the
+/// crossing fell, so a trail's motes are evenly spaced whatever the frame
+/// rate. No more than `room` requests are pushed (the budget at this
+/// emitter's turn; `apply_spawn_requests` enforces it exactly), but every
+/// accumulator still drains, so a starved trail resumes at its rate rather
+/// than in a burst.
+fn integrate(
+    state: &mut EmitterState,
+    emitter_index: usize,
+    frame: &EmitterFrame,
+    dt: f32,
+    room: usize,
+    requests: &mut Vec<SpawnRequest>,
+) {
     let cfg = &state.config;
+    let life = match (&cfg.on_life, state.on_life_target) {
+        (Some(life), Some(target)) if target != emitter_index => Some((life, target)),
+        _ => None,
+    };
+    let mut pushed = 0usize;
     let damping_k = if cfg.damping > 0.0 {
         (-cfg.damping * dt).exp()
     } else {
         1.0
     };
-    let origin = if cfg.world_space {
-        frame.position
-    } else {
-        [0.0; 3]
-    };
+    let place = Placement::of(cfg, frame);
     let size_mul = frame.effect_scale;
     let total_frames = (cfg.frames_x * cfg.frames_y).max(1);
     let noise_seed = 0x5EED ^ (cfg.name.len() as u32);
 
     for p in state.pool.alive_slice_mut() {
+        let from = p.position;
         p.age += dt;
         let t = p.age_ratio();
 
@@ -494,6 +568,7 @@ fn integrate(state: &mut EmitterState, frame: &EmitterFrame, dt: f32) {
         for f in &cfg.forces {
             match *f {
                 Force::Wind { velocity, strength } => {
+                    let velocity = place.turn(velocity);
                     let k = 1.0 - (-strength * dt).exp();
                     p.velocity = add(p.velocity, scale(sub(velocity, p.velocity), k));
                 }
@@ -522,8 +597,8 @@ fn integrate(state: &mut EmitterState, frame: &EmitterFrame, dt: f32) {
                     strength,
                     falloff,
                 } => {
-                    let axis = normalize(axis);
-                    let r = sub(p.position, add(origin, center));
+                    let axis = normalize(place.turn(axis));
+                    let r = sub(p.position, place.point(center));
                     let along = r[0] * axis[0] + r[1] * axis[1] + r[2] * axis[2];
                     let radial = sub(r, scale(axis, along));
                     let dist = length(radial);
@@ -538,8 +613,9 @@ fn integrate(state: &mut EmitterState, frame: &EmitterFrame, dt: f32) {
                     strength,
                     radius,
                 } => {
-                    let d = sub(add(origin, position), p.position);
+                    let d = sub(place.point(position), p.position);
                     let dist = length(d);
+                    let radius = radius * place.dist_scale;
                     if dist > 1e-4 && (radius <= 0.0 || dist <= radius) {
                         p.velocity = add(p.velocity, scale(d, strength * dt / dist));
                     }
@@ -550,6 +626,29 @@ fn integrate(state: &mut EmitterState, frame: &EmitterFrame, dt: f32) {
         let speed_mul = cfg.speed_curve.as_ref().map_or(1.0, |c| c.sample(t));
         p.position = add(p.position, scale(p.velocity, speed_mul * dt));
         p.rotation += p.angular_velocity * dt;
+
+        if let Some((life, target)) = life {
+            let owed = life.rate * dt + life.per_meter * length(sub(p.position, from));
+            let start = p.life_accum;
+            let total = start + owed;
+            let n = total.floor();
+            p.life_accum = total - n;
+            if owed > 0.0 {
+                let velocity = scale(p.velocity, life.inherit_velocity);
+                for k in 1..=(n as usize).min(room.saturating_sub(pushed)) {
+                    // Where along this step the accumulator crossed `k`.
+                    let frac = ((k as f32 - start) / owed).clamp(0.0, 1.0);
+                    requests.push(SpawnRequest {
+                        target,
+                        position: lerp3(from, p.position, frac),
+                        velocity,
+                        count: 1,
+                        source_world_space: cfg.world_space,
+                    });
+                    pushed += 1;
+                }
+            }
+        }
 
         let s = cfg.size.sample(t);
         let m = p.size_scale * size_mul;
@@ -619,7 +718,7 @@ pub fn apply_spawn_requests(
 mod tests {
     use super::*;
     use crate::curves::Curve;
-    use crate::emitter::{Burst, EmitterConfig, SubEmitter};
+    use crate::emitter::{Burst, EmitterConfig, LifeEmitter, SubEmitter};
 
     fn quiet(cfg: EmitterConfig) -> EmitterState {
         EmitterState::with_seed(cfg, 42)
@@ -924,6 +1023,100 @@ mod tests {
         apply_spawn_requests(&mut emitters, &reqs, &frame, 0.1, &mut budget, &mut next);
         assert_eq!(emitters[1].pool.alive_count(), 6);
         assert!(next.is_empty());
+    }
+
+    fn trailing(rate: f32, per_meter: f32, inherit_velocity: f32) -> EmitterConfig {
+        EmitterConfig {
+            name: "rocket".into(),
+            emission_rate: 0.0,
+            max_particles: 1000,
+            lifetime_min: 10.0,
+            lifetime_max: 10.0,
+            on_life: Some(LifeEmitter {
+                emitter: "trail".into(),
+                rate,
+                per_meter,
+                inherit_velocity,
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// One particle at 10 m/s through `on_life = { per_meter = 4 }` leaves
+    /// a mote every 0.25 m, at the same points whatever the step (#1730).
+    #[test]
+    fn on_life_spaces_a_trail_evenly_at_any_frame_rate() {
+        let trail_of = |dt: f32| {
+            let cfg = EmitterConfig {
+                speed_min: 10.0,
+                speed_max: 10.0,
+                direction: [1.0, 0.0, 0.0],
+                spread: 0.0,
+                gravity: [0.0; 3],
+                ..trailing(0.0, 4.0, 0.5)
+            };
+            let mut state = quiet(cfg);
+            state.on_life_target = Some(1);
+            state.pending_burst = 1;
+            let steps = (1.0 / dt).round() as usize;
+            let reqs = run(&mut state, &EmitterFrame::default(), dt, steps);
+            assert!(reqs.iter().all(|r| r.target == 1 && r.count == 1));
+            assert!(reqs.iter().all(|r| (r.velocity[0] - 5.0).abs() < 1e-4));
+            reqs.iter().map(|r| r.position[0]).collect::<Vec<f32>>()
+        };
+        let fine = trail_of(1.0 / 60.0);
+        let coarse = trail_of(1.0 / 6.0);
+        // 10 m at 4 a metre, give or take the phase's one.
+        assert!((39..=41).contains(&fine.len()), "{} motes", fine.len());
+        for w in fine.windows(2) {
+            assert!((w[1] - w[0] - 0.25).abs() < 1e-3, "gap {}", w[1] - w[0]);
+        }
+        let n = fine.len().min(coarse.len());
+        assert!(n >= 39);
+        for (a, b) in fine[..n].iter().zip(&coarse[..n]) {
+            assert!((a - b).abs() < 1e-3, "{a} at 60 fps, {b} at 6 fps");
+        }
+    }
+
+    #[test]
+    fn on_life_at_a_rate_spawns_from_every_live_particle() {
+        let mut state = quiet(trailing(30.0, 0.0, 0.0));
+        state.on_life_target = Some(1);
+        state.pending_burst = 5;
+        let reqs = run(&mut state, &EmitterFrame::default(), 1.0 / 60.0, 60);
+        // 5 particles x 30 a second x 1 s, each within its phase's one.
+        assert!((145..=155).contains(&reqs.len()), "{} spawns", reqs.len());
+
+        // Without a target, or aimed at itself, nothing is asked.
+        for target in [None, Some(0)] {
+            let mut lone = quiet(trailing(30.0, 0.0, 0.0));
+            lone.on_life_target = target;
+            lone.pending_burst = 5;
+            assert!(run(&mut lone, &EmitterFrame::default(), 1.0 / 60.0, 60).is_empty());
+        }
+    }
+
+    #[test]
+    fn on_life_asks_no_more_than_the_budget_has_room_for() {
+        let mut state = quiet(trailing(10_000.0, 0.0, 0.0));
+        state.on_life_target = Some(1);
+        state.pending_burst = 1000;
+        // Room for the thousand sparks and 50 more.
+        let mut budget = 1050;
+        let mut reqs = Vec::new();
+        step_emitter(
+            &mut state,
+            0,
+            &EmitterFrame::default(),
+            0.1,
+            &mut budget,
+            &mut reqs,
+        );
+        assert_eq!(state.pool.alive_count(), 1000);
+        assert_eq!(reqs.len(), 50);
+        // Every accumulator drained all the same: a starved step's worth is
+        // never banked for a burst later.
+        assert!(state.pool.alive_slice().iter().all(|p| p.life_accum < 1.0));
     }
 
     #[test]

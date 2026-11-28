@@ -1,0 +1,53 @@
+# From a script: a sky lantern. The director launches one from the pond
+# with play_effect("lantern", x, y, z), raises it every frame with
+# set_effect_param(handle, "y", ..), dims it with "emission_scale" as it
+# climbs, and lets it go with stop_effect, after which its last embers burn
+# out and the instance is removed.
+
+name = "lantern"
+seed = 600
+
+[[emitters]]
+name = "glow"
+world_space = false
+emission_rate = 26.0
+max_particles = 40
+lifetime = [0.45, 0.6]
+speed = 0.0
+gravity = [0.0, 0.0, 0.0]
+blend_mode = "additive"
+shape = { kind = "box", extents = [0.06, 0.1, 0.06] }
+size = { keys = [ { t = 0.0, v = [0.2, 0.26] }, { t = 0.5, v = [0.3, 0.38] }, { t = 1.0, v = [0.22, 0.28] } ], interp = "smooth" }
+color = { keys = [ { t = 0.0, v = [1.0, 0.7, 0.35, 0.0] }, { t = 0.3, v = [1.0, 0.62, 0.28, 0.55] }, { t = 1.0, v = [1.0, 0.45, 0.15, 0.0] } ] }
+
+[[emitters]]
+name = "halo"
+world_space = false
+emission_rate = 6.0
+max_particles = 12
+lifetime = 1.0
+speed = 0.0
+gravity = [0.0, 0.0, 0.0]
+blend_mode = "additive"
+size = 1.1
+color = { keys = [ { t = 0.0, v = [1.0, 0.55, 0.2, 0.0] }, { t = 0.5, v = [1.0, 0.5, 0.2, 0.09] }, { t = 1.0, v = [1.0, 0.5, 0.2, 0.0] } ] }
+
+[[emitters]]
+name = "embers"
+world_space = true
+emission_rate = 5.0
+max_particles = 60
+lifetime = [1.5, 2.5]
+speed = [0.1, 0.3]
+spread = 180.0
+gravity = [0.0, -0.35, 0.0]
+damping = 0.6
+blend_mode = "additive"
+shape = { kind = "sphere", radius = 0.12 }
+size = { start = 0.035, end = 0.0 }
+color = { start = [1.0, 0.75, 0.35, 1.0], end = [1.0, 0.3, 0.1, 0.0] }
+
+[[emitters.forces]]
+kind = "noise"
+strength = 0.6
+frequency = 1.5
