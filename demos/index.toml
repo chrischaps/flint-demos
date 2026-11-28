@@ -27,6 +27,41 @@ topic = "place"
 purpose = "The Luminarium: a hall of PBR materials, procedural textures, imported models, many coloured lights and cascaded shadows, to walk through"
 
 [[example]]
+scene = "relief/relief.scene.toml"
+topic = "place"
+purpose = "Relief: an island grown from one terrain recipe, toured in nine stations (chunks, splat layers, grass, the heightfield, terrain_height, light, looks) or walked"
+
+[[example]]
+scene = "relief/strata/1_perlin.scene.toml"
+topic = "bench"
+purpose = "Relief's recipe after height layer 1, the bones: perlin hills"
+
+[[example]]
+scene = "relief/strata/2_ridged.scene.toml"
+topic = "bench"
+purpose = "Relief's recipe after height layer 2, the spine: ridged noise kept where it rises"
+
+[[example]]
+scene = "relief/strata/3_region.scene.toml"
+topic = "bench"
+purpose = "Relief's recipe after height layer 3, the region: a slow swell multiplied in"
+
+[[example]]
+scene = "relief/strata/4_flatten.scene.toml"
+topic = "bench"
+purpose = "Relief's recipe after height layer 4, the floor: the sea bed pulled level"
+
+[[example]]
+scene = "relief/strata/5_hydraulic.scene.toml"
+topic = "bench"
+purpose = "Relief's recipe after height layer 5, the rain: hydraulic erosion"
+
+[[example]]
+scene = "relief/strata/6_thermal.scene.toml"
+topic = "bench"
+purpose = "Relief's recipe after height layer 6, the scree: thermal erosion, the whole recipe"
+
+[[example]]
 scene = "kindling/props_check.scene.toml"
 topic = "bench"
 purpose = "Kindling's seven Blender props side by side, carved faces to the camera"

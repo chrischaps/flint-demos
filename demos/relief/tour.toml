@@ -1,0 +1,186 @@
+# Relief's tour: the stations, in order. The director (scripts/relief.rhai)
+# reads this once with load_data, so a station's words, its camera and how
+# long autoplay holds it are all here; edit and press F5 (reload the scene).
+#
+# Cameras, in world metres (the island's corner is at -256, -51, -256):
+#   orbit  round `center` at `radius`, `height` over it, from `start_deg`,
+#          turning `deg_per_s`
+#   dolly  from `from` to `to` over `seconds`, looking from `look_from` to
+#          `look_to`; `ground` lifts both ends to that height over the ground
+#   wisp   behind the wisp that skims the ridge (station "terrain_height")
+#
+# `sun` names a light in [suns] below; the director eases toward it.
+
+[tour]
+hold = 15.0          # seconds autoplay stays at a station
+flight = 4.0         # seconds of each of those spent flying in
+
+[suns.day]
+direction = [0.55, 0.62, 0.30]
+color = [1.0, 0.93, 0.80]
+intensity = 2.6
+fog = [0.72, 0.76, 0.80]
+
+[suns.morning]
+direction = [-0.75, 0.32, 0.45]
+color = [1.0, 0.82, 0.64]
+intensity = 2.2
+fog = [0.80, 0.76, 0.72]
+
+[suns.dusk]
+direction = [0.85, 0.10, -0.30]
+color = [1.0, 0.52, 0.30]
+intensity = 1.6
+fog = [0.62, 0.48, 0.44]
+
+[[station]]
+id = "island"
+title = "Relief"
+lines = [
+    "An island grown from one recipe: the terrain package.",
+    "A 513 x 513 heightmap, made into 8 x 8 chunks of 64 quads each,",
+    "drawn with a four-layer splat map, under a sea and a sky.",
+]
+readout = "island"
+sun = "day"
+camera = "orbit"
+center = [12.0, 0.0, 10.0]
+radius = 290.0
+height = 150.0
+start_deg = 210.0
+deg_per_s = 3.0
+
+[[station]]
+id = "recipe"
+title = "One recipe"
+lines = [
+    "relief.terrain.toml: six height layers run in order, then the splat rules.",
+    "flint gen bakes it to a 16-bit heightmap and an RGBA splat map: 0.1 s,",
+    "the same bytes every run. Press R to watch it built layer by layer.",
+]
+readout = "recipe"
+sun = "day"
+camera = "orbit"
+center = [10.0, 0.0, 5.0]
+radius = 120.0
+height = 230.0
+start_deg = 160.0
+deg_per_s = -2.0
+
+[[station]]
+id = "layers"
+title = "Four layers"
+lines = [
+    "Sand, grass, earth, rock: the splat map's A, R, G and B, each a texture",
+    "tiled by world position, blended per pixel. Rules paint them by height",
+    "and slope, with noise to break the edges.",
+]
+readout = "layers"
+sun = "morning"
+camera = "dolly"
+from = [-70.0, 14.0, 70.0]
+to = [-52.0, 22.0, 52.0]
+look_from = [6.0, 22.0, 12.0]
+look_to = [6.0, 30.0, 8.0]
+seconds = 15.0
+
+[[station]]
+id = "grass"
+title = "Grass"
+lines = [
+    "Forty-five blades a square metre wherever the grass layer is painted:",
+    "a compute pass scatters them round the camera every frame, the wind",
+    "sways them, and they lean away from the camera as it passes.",
+]
+readout = "grass"
+sun = "day"
+camera = "dolly"
+ground = 1.5
+from = [6.0, 0.0, -36.0]
+to = [30.0, 0.0, -48.0]
+look_from = [40.0, 0.0, -44.0]
+look_to = [70.0, -2.0, -60.0]
+seconds = 15.0
+
+[[station]]
+id = "underfoot"
+title = "Underfoot"
+lines = [
+    "The same grid of heights is a physics heightfield, triangle for triangle.",
+    "Boulders roll down it into the sea. Press B to let more go;",
+    "Tab to walk on it yourself.",
+]
+readout = "underfoot"
+sun = "day"
+camera = "dolly"
+ground = 9.0
+from = [26.0, 0.0, -112.0]
+to = [40.0, 0.0, -108.0]
+look_from = [24.0, 6.0, -83.0]
+look_to = [44.0, 0.0, -83.0]
+seconds = 15.0
+
+[[station]]
+id = "height"
+title = "terrain_height(x, z)"
+lines = [
+    "Scripts ask the ground how high it is. The lanterns are placed that way",
+    "when the scene starts, and the wisp asks again every frame",
+    "as it skims the ridge.",
+]
+readout = "height"
+sun = "dusk"
+camera = "wisp"
+
+[[station]]
+id = "light"
+title = "Light and weather"
+lines = [
+    "Terrain is lit as everything else is: the same PBR, cascaded shadows",
+    "cast and received. Turn the sun (T) and the erosion's gullies",
+    "come up out of the slopes.",
+]
+readout = "light"
+sun = "sweep"
+camera = "orbit"
+center = [8.0, 12.0, 8.0]
+radius = 150.0
+height = 45.0
+start_deg = 70.0
+deg_per_s = 1.5
+
+[[station]]
+id = "looks"
+title = "Looks"
+lines = [
+    "Every look in the engine draws the terrain with the rest of the scene:",
+    "the splat map's layers, the grass and the sea, in ink, pencil or paint.",
+    "Press L for the next one.",
+]
+readout = "looks"
+sun = "day"
+camera = "orbit"
+center = [8.0, 8.0, 8.0]
+radius = 175.0
+height = 70.0
+start_deg = 130.0
+deg_per_s = 2.0
+looks = ["watercolor", "ink_wash", "graphite", "coloured_pencil", "blueprint"]
+
+[[station]]
+id = "walk"
+title = "Walk it"
+lines = [
+    "Tab puts you on the island where the camera is: WASD, the mouse, Shift",
+    "and Space. Tab again brings the tour back. Left and right step through",
+    "the stations; P holds autoplay; H hides these words.",
+]
+readout = "walk"
+sun = "day"
+camera = "dolly"
+ground = 1.7
+from = [18.0, 0.0, -120.0]
+to = [16.0, 0.0, -100.0]
+look_from = [10.0, 4.0, 0.0]
+look_to = [8.0, 8.0, 8.0]
+seconds = 15.0

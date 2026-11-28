@@ -1,0 +1,66 @@
+# Relief's rock layer. Granite: grey faces, dark cracks, pale where the weather has had it.
+#
+#   flint gen demos/relief/land/rock.procgen.toml -o demos/relief/land/rock.png
+
+generator = "texture_v1"
+
+[meta]
+name = "relief_rock"
+version = "1.0.0"
+tags = ["texture", "terrain", "rock", "relief"]
+
+[seed]
+mode = "fixed"
+value = 59
+
+[params]
+pattern = "pipeline"
+width = 1024
+height = 1024
+output_maps = ["albedo"]
+
+[[params.ops]]
+type = "noise_layer"
+output = "base"
+noise_type = "perlin"
+frequency = 10.0
+octaves = 8
+
+[[params.ops]]
+type = "noise_layer"
+output = "fine"
+noise_type = "simplex"
+frequency = 64.0
+octaves = 4
+
+[[params.ops]]
+type = "blend"
+source = "fine"
+target = "base"
+mode = "overlay"
+strength = 0.3
+
+[[params.ops]]
+type = "color_ramp"
+input = "base"
+interpolation = "ease"
+
+[[params.ops.stops]]
+position = 0.15
+color = "#3A3A3C"                 # cracks
+
+[[params.ops.stops]]
+position = 0.4
+color = "#5E5D5A"                 # granite
+
+[[params.ops.stops]]
+position = 0.6
+color = "#7C7A74"                 # weathered face
+
+[[params.ops.stops]]
+position = 0.78
+color = "#9A968C"                 # lichen-pale
+
+[[params.ops.stops]]
+position = 0.92
+color = "#B9B3A4"                 # quartz

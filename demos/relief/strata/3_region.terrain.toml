@@ -1,0 +1,96 @@
+# Relief, stratum 3: the land's recipe up to its height layer 3 (region).
+# Written by tools/strata.py from land/relief.terrain.toml; don't edit.
+
+[meta]
+name = "relief_3_region"
+version = "1.0.0"
+
+[seed]
+mode = "fixed"
+value = 70
+
+[geometry]
+width = 512.0
+depth = 512.0
+height_scale = 100.0
+resolution = 513
+chunk_resolution = 64
+
+# 1. The bones: broad perlin hills.
+[[height_layers]]
+op = "noise"
+noise_type = "perlin"
+octaves = 6
+frequency = 1.2
+lacunarity = 2.0
+persistence = 0.5
+amplitude = 1.0
+blend = "add"
+
+# 2. The spine: ridged noise kept only where it rises above the hills.
+[[height_layers]]
+op = "noise"
+noise_type = "ridged"
+octaves = 5
+frequency = 1.9
+lacunarity = 2.1
+persistence = 0.45
+amplitude = 0.65
+blend = "max"
+
+# 3. The region: a slow swell multiplied in, so the mountains gather on one
+#    side and the other side sinks toward the water.
+[[height_layers]]
+op = "noise"
+noise_type = "perlin"
+octaves = 2
+frequency = 0.55
+lacunarity = 2.0
+persistence = 0.5
+amplitude = 1.0
+blend = "multiply"
+
+# 4. The floor: everything low is pulled level, a lake bed and a meadow.
+[[splat_rules]]
+layer = 0
+height_min = 0.51
+height_max = 0.82
+slope_max = 1.0
+noise_amount = 0.35
+noise_scale = 7.0
+
+# Earth (G): the middle heights, and wherever grass can't hold on.
+[[splat_rules]]
+layer = 1
+height_min = 0.66
+height_max = 0.95
+slope_max = 1.6
+noise_amount = 0.4
+noise_scale = 5.0
+
+# Rock (B): the heights. (No rule can ask for steep and only steep: a rule
+# has a slope_max but no slope_min.)
+[[splat_rules]]
+layer = 2
+height_min = 0.84
+height_max = 1.0
+slope_max = 4.0
+noise_amount = 0.3
+noise_scale = 9.0
+
+# Sand (A): the shore, either side of the waterline.
+[[splat_rules]]
+layer = 3
+height_min = 0.44
+height_max = 0.55
+slope_max = 0.7
+noise_amount = 0.3
+noise_scale = 3.0
+
+# Sand (A) again: the sea bed. A texel no rule covers is painted layer 0
+# (grass) at full weight, and would grow blades under the water.
+[[splat_rules]]
+layer = 3
+height_min = 0.0
+height_max = 0.5
+slope_max = 10.0

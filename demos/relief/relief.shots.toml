@@ -1,0 +1,77 @@
+# Relief on film: each station clean (no words, no flight in), and the whole
+# tour as it autoplays with its words. Frames are stepped, so every run draws
+# the same frames:
+#
+#   flint capture demos/relief/relief.shots.toml --encode mp4
+#   flint capture demos/relief/relief.shots.toml --shot tour --scale 0.5
+#
+# Takes land in captures/relief/<shot>/<take>/ (gitignored). The list sits
+# beside the scene: a scene path with .. in it loses its project (Flint#1703).
+
+[capture]
+title = "Relief"
+fps = 30
+width = 1920
+height = 1080
+points_wide = 1280
+out = "../../captures/relief"
+
+[[shot]]
+id = "tour"
+scene = "relief.scene.toml"
+seconds = 135.0
+notes = ["The whole tour, autoplaying, with its words"]
+
+[[shot]]
+id = "01_island"
+scene = "relief.scene.toml"
+seconds = 12.0
+args = ["--expression-timeline", "demos/relief/shots/timelines/1_island.timeline.json"]
+
+[[shot]]
+id = "02_recipe"
+scene = "relief.scene.toml"
+seconds = 12.0
+args = ["--expression-timeline", "demos/relief/shots/timelines/2_recipe.timeline.json"]
+
+[[shot]]
+id = "03_layers"
+scene = "relief.scene.toml"
+seconds = 12.0
+args = ["--expression-timeline", "demos/relief/shots/timelines/3_layers.timeline.json"]
+
+[[shot]]
+id = "04_grass"
+scene = "relief.scene.toml"
+seconds = 12.0
+args = ["--expression-timeline", "demos/relief/shots/timelines/4_grass.timeline.json"]
+
+[[shot]]
+id = "05_underfoot"
+scene = "relief.scene.toml"
+seconds = 12.0
+args = ["--expression-timeline", "demos/relief/shots/timelines/5_underfoot.timeline.json"]
+
+[[shot]]
+id = "06_height"
+scene = "relief.scene.toml"
+seconds = 12.0
+args = ["--expression-timeline", "demos/relief/shots/timelines/6_height.timeline.json"]
+
+[[shot]]
+id = "07_light"
+scene = "relief.scene.toml"
+seconds = 12.0
+args = ["--expression-timeline", "demos/relief/shots/timelines/7_light.timeline.json"]
+
+[[shot]]
+id = "08_looks"
+scene = "relief.scene.toml"
+seconds = 12.0
+args = ["--expression-timeline", "demos/relief/shots/timelines/8_looks.timeline.json"]
+
+[[shot]]
+id = "09_walk"
+scene = "relief.scene.toml"
+seconds = 12.0
+args = ["--expression-timeline", "demos/relief/shots/timelines/9_walk.timeline.json"]

@@ -1,0 +1,66 @@
+# Relief's earth layer. Bare earth: loam, dry crust and grit, where the grass gives out on the slopes.
+#
+#   flint gen demos/relief/land/earth.procgen.toml -o demos/relief/land/earth.png
+
+generator = "texture_v1"
+
+[meta]
+name = "relief_earth"
+version = "1.0.0"
+tags = ["texture", "terrain", "earth", "relief"]
+
+[seed]
+mode = "fixed"
+value = 47
+
+[params]
+pattern = "pipeline"
+width = 1024
+height = 1024
+output_maps = ["albedo"]
+
+[[params.ops]]
+type = "noise_layer"
+output = "base"
+noise_type = "perlin"
+frequency = 20.0
+octaves = 7
+
+[[params.ops]]
+type = "noise_layer"
+output = "fine"
+noise_type = "simplex"
+frequency = 128.0
+octaves = 2
+
+[[params.ops]]
+type = "blend"
+source = "fine"
+target = "base"
+mode = "overlay"
+strength = 0.25
+
+[[params.ops]]
+type = "color_ramp"
+input = "base"
+interpolation = "ease"
+
+[[params.ops.stops]]
+position = 0.2
+color = "#2B2017"                 # wet loam
+
+[[params.ops.stops]]
+position = 0.45
+color = "#4A3624"                 # earth
+
+[[params.ops.stops]]
+position = 0.62
+color = "#68503A"                 # dry earth
+
+[[params.ops.stops]]
+position = 0.8
+color = "#8A7660"                 # grit
+
+[[params.ops.stops]]
+position = 0.95
+color = "#A99B86"                 # pebbles
