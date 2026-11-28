@@ -171,8 +171,8 @@ looks = ["watercolor", "ink_wash", "graphite", "coloured_pencil", "blueprint"]
 id = "walk"
 title = "Walk it"
 lines = [
-    "Tab puts you on the island where the camera is: WASD, the mouse, Shift",
-    "and Space. Tab again brings the tour back. Left and right step through",
+    "Tab puts you on the island at the foot of this path: WASD, the mouse,",
+    "Shift and Space. Tab again brings the tour back. ← → step through",
     "the stations; P holds autoplay; H hides these words.",
 ]
 readout = "walk"

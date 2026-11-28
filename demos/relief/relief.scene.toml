@@ -72,7 +72,7 @@ source = "relief.rhai"
 [entities.player]
 archetype = "player"
 [entities.player.transform]
-position = [18.0, 12.0, -116.0]
+position = [18.0, 30.0, -116.0]
 [entities.player.collider]
 shape = "capsule"
 size = [0.6, 1.8, 0.6]

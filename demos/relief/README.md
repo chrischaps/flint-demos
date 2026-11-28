@@ -17,7 +17,7 @@ number read from the engine. Take over whenever you like:
 |---|---|
 | ← → (or Q, E), 1 to 9 | step through the stations |
 | P | hold autoplay, or play on |
-| Tab | walk the island from where the camera is (WASD, the mouse, Shift, Space); Tab again for the tour |
+| Tab | walk the island from the foot of the walk station's path (WASD, the mouse, Shift, Space); Tab again for the tour |
 | T | the sun: morning, day, dusk, then the station's own |
 | L | the next look: watercolor, ink, graphite, coloured pencil, blueprint, charcoal, none |
 | B | let four more boulders go |
@@ -117,6 +117,22 @@ run there, or anything placed by `terrain_height`, which reads 0 there
 (Flint#1731): the cameras that follow the ground (stations 4, 5 and 9), the
 lanterns and the wisp. Use the player's frames for those.
 
+## The walk, tested
+
+`tests/walk.input.txt` and `tests/walk.rhai` play the walk headless. They go
+to the grass station, press Tab, sprint up the slope and back for ten
+seconds, and measure the player against `terrain_height` on every frame:
+
+```bash
+flint playtest demos/relief/relief.scene.toml --input-script demos/relief/tests/walk.input.txt --test-script demos/relief/tests/walk.rhai --exit-after 16.5
+```
+
+It passes when the player covers more than 10 m, rises and falls more than
+2 m, never sinks below the surface, and is standing on the ground at the end.
+It doesn't check that Tab puts the player under the camera, because a script
+can't move a character yet (Flint#1733). That check is in the file, commented
+out.
+
 ## What it leans on
 
 Terrain (a `terrain` made from its recipe with `spec`, four layers, grass
@@ -130,7 +146,8 @@ foam, `sky`, cascaded shadows, fog, looks with `prepare_look`, `load_data`,
 
 The first build of Relief turned up thirteen things the terrain package and
 its tools couldn't do. Each was filed as a Flint issue and has since been
-fixed, and Relief now uses every fix:
+fixed, and Relief now uses every fix. So does the fix for an older issue,
+Flint#1343, which the walk test needed:
 
 | Issue | Was | Now, in Relief |
 |---|---|---|
@@ -147,11 +164,13 @@ fixed, and Relief now uses every fix:
 | Flint#1701 | the default font had no arrows | the key hints say ← → |
 | Flint#1702 | a shot list's `notes` had to be a list | the tour shot's notes are one line |
 | Flint#1703 | a scene path with `..` lost its project | the shot list lives in `shots/` again |
+| Flint#1343 | `flint playtest` had no terrain collider | `tests/` walks the island headless (above) |
 
 Still open:
 
-- `flint playtest` has no terrain collider (Flint#1343), so the walk (Tab) is
-  checked by playing it.
-- `terrain_height` reads 0 under `flint render --scripts` and `flint
-  playtest` (Flint#1731), found while re-framing the stations for the new
-  island.
+- A script can't move a character: `set_position` lasts one frame
+  (Flint#1733), so Tab walks from where the player stands, not from where
+  the camera is.
+- `terrain_height` reads 0 under `flint render --scripts` (Flint#1731), found
+  while re-framing the stations for the new island. Under `flint playtest`
+  it reads the ground since Flint#1343 was fixed.

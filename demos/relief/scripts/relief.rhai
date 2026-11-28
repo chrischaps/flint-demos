@@ -291,11 +291,11 @@ fn on_update() {
     if is_action_just_pressed("walk") {
         walking = !walking;
         if walking {
-            let c = last_pose.p;
-            let x = c[0];
-            let z = c[2];
-            if terrain_height(x, z) < 1.0 { x = 18.0; z = -116.0; }
-            set_position(player, x, terrain_height(x, z) + 1.2, z);
+            // You walk from where the player stands, at the foot of the walk
+            // station's path. Putting them where the camera is would take
+            // set_position, which a character keeps for one frame only
+            // (Flint#1733); once that's fixed:
+            //   set_position(player, x, terrain_height(x, z) + 1.2, z);
             set_cursor_captured(true);
         } else {
             set_cursor_captured(false);
