@@ -10,8 +10,11 @@
 //! between its marks, the GPU's scopes by the frame that drew them), and at
 //! a save copies the last seconds of all of it on the frame thread
 //! ([`TraceJob`]), then writes Chrome trace-event JSON on a thread of its
-//! own. Hitches and frame notes come from the frame history and the hitch
-//! detector, which keep them anyway.
+//! own. The frame thread copies the scopes' records as they lie in the
+//! rings (`profile::snapshot_records`, a `memcpy` of the window); turning
+//! them into named, timed scopes is the writer's (`TraceJob::read_out`,
+//! #1267). Hitches and frame notes come from the frame history and the
+//! hitch detector, which keep them anyway.
 //!
 //! A save is taken at the frame's end, after `finish_frame`: no scope is
 //! open on the frame thread then, so the frame just ended is whole. A
@@ -31,7 +34,7 @@ use flint_core::profile::{
     chrome::{Arg, ChromeTrace},
     ThreadScopes,
 };
-use flint_render::TracedGpuFrame;
+use flint_render::{TimestampHealth, TracedGpuFrame};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use web_time::Instant;
@@ -41,15 +44,46 @@ pub const DEFAULT_SECONDS: f64 = 5.0;
 
 /// Scopes a second a thread's ring is sized for: 512 a frame at 64 fps, or
 /// 136 a frame at 240 Hz. A frame with more scopes than that shortens what
-/// the ring reaches back to, and the file's header says where it begins.
+/// the ring reaches back to: the file's header says where every frame is
+/// whole (`covered_from_ms`) and the run's line how much that is (#1288).
+/// A script's engine calls are summed, one record a function a scope, so
+/// it is the scopes a frame and the script functions called that count.
 pub const RECORDS_PER_SECOND: usize = 32_768;
 
 /// Bytes a record takes in a ring (ADR 0128).
 pub const RECORD_BYTES: usize = 40;
 
+/// Bytes a ring takes at most for each record it holds: the record and the
+/// text it keeps beside it ([`profile::TEXT_BYTES_PER_RECORD`], #1259; a
+/// thread that records no text detail takes none of that).
+pub const RING_BYTES_PER_RECORD: usize = RECORD_BYTES + profile::TEXT_BYTES_PER_RECORD;
+
+/// How many times its first size a ring may grow to (#1288), doubling
+/// whenever a lap of it spans less than the look-back (by [`LAP_MARGIN`]):
+/// 1 310 720 records, 52 MB of them and 42 MB of text, for the default
+/// 5 s. Float uncapped at 405
+/// fps records about 150 000 scopes a second, which is 4.6 times
+/// [`RECORDS_PER_SECOND`]; a game past even this says so in the run's
+/// line, with the `--trace-seconds` that would hold its window.
+pub const RING_GROWTH: usize = 8;
+
+/// A lap must span this many times the look-back before a ring stops
+/// growing, so a frame rate that wavers still fills the window.
+pub const LAP_MARGIN: f64 = 1.25;
+
 /// Frames a hitch's trace waits for after the hitch, so the file shows
 /// what followed it too (the hitch log's eight).
 const FRAMES_AFTER_HITCH: u32 = 8;
+/// A GPU pass starting this little before the last one ended is a rounding
+/// sliver, not an overlap: it is laid at that end (#1266).
+const SLIVER_NS: u64 = 1_000;
+
+/// Frames a save asked for now (the `save_trace` key, a capture's trace)
+/// waits (#1267): long enough for `profile::warm_copies` to touch the
+/// memory the frame thread's copy writes to, which halves the copy (90 000
+/// records: 0.35 ms warm, 0.7 cold). Two frames are 33 ms at 60 Hz; a save
+/// that comes before the warming is done copies cold, as before.
+const FRAMES_TO_WARM: u32 = 2;
 
 /// The records a thread's ring holds for `seconds` of look-back; 0 (every
 /// record) for a whole session.
@@ -100,6 +134,9 @@ pub(crate) struct Tracks {
     frames: VecDeque<Span>,
     phases: VecDeque<(Phase, Span)>,
     gpu: VecDeque<TracedGpuFrame>,
+    /// Whether the GPU's timestamps read as times (#1316), as of the
+    /// newest frames handed over.
+    gpu_timestamps: TimestampHealth,
     /// The frame under way: when it began, and its index.
     began: Option<(u64, u32)>,
 }
@@ -137,9 +174,11 @@ impl Tracks {
         ));
     }
 
-    /// The GPU's frames read back this frame.
-    pub(crate) fn gpu(&mut self, frames: Vec<TracedGpuFrame>) {
+    /// The GPU's frames read back this frame, and whether the timer's
+    /// timestamps can be read as pass times (#1316).
+    pub(crate) fn gpu(&mut self, frames: Vec<TracedGpuFrame>, timestamps: TimestampHealth) {
         self.gpu.extend(frames);
+        self.gpu_timestamps = timestamps;
     }
 
     fn trim(&mut self, now_ns: u64) {
@@ -302,7 +341,7 @@ pub(crate) struct Header {
     from_ns: Option<u64>,
     to_ns: u64,
     ring_capacity: usize,
-    /// Where git is asked for the engine's commit (desktop only).
+    /// Where git is asked for the project's commit (desktop only).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     project_root: PathBuf,
 }
@@ -311,26 +350,111 @@ pub(crate) struct Header {
 /// so it can be written anywhere.
 pub(crate) struct TraceJob {
     pub(crate) path: PathBuf,
+    /// The scopes as the frame thread copied them, records as they lay in
+    /// the rings (#1267); [`TraceJob::read_out`] turns them into `threads`
+    /// on the thread that writes the file.
+    records: profile::Records,
     threads: Vec<ThreadScopes>,
     frames: Vec<Span>,
     phases: Vec<(Phase, Span)>,
     gpu: Vec<TracedGpuFrame>,
+    /// Why the GPU track holds no passes (#1316): the adapter's timestamps
+    /// read zero. `None` when they read as times.
+    gpu_unavailable: Option<String>,
     hitches: Vec<HitchMark>,
     notes: Vec<NoteMark>,
     header: Header,
 }
 
+/// Where a save's scopes begin, when a ring lost some of its window
+/// (#1288): the latest of the cut threads' [`ThreadScopes::cut_at_ns`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Cut {
+    pub at_ns: u64,
+    /// The threads whose rings wrapped inside the window.
+    pub threads: Vec<String>,
+}
+
 impl TraceJob {
+    /// Turn the copied records into the file's scopes: the conversion a
+    /// save once did on the frame thread (3.6 ms for 90 000 scopes, #1267),
+    /// done by its writer. Everything below reads `threads`, so a writer
+    /// calls this first.
+    pub(crate) fn read_out(&mut self) {
+        let records = std::mem::take(&mut self.records);
+        self.threads.extend(records.scopes());
+    }
+
     /// Scopes in the file, every thread's.
     pub(crate) fn scopes(&self) -> usize {
         self.threads.iter().map(|t| t.scopes.len()).sum()
     }
 
-    /// The file's text. `engine` is the checkout's commit and whether it
-    /// was dirty, `written_at` the time, both found off the frame thread.
+    /// Where the scopes begin, if a ring lost part of the window: a frame
+    /// that began after it has every scope; one before it may lack some.
+    pub(crate) fn cut(&self) -> Option<Cut> {
+        let cut: Vec<(&str, u64)> = self
+            .threads
+            .iter()
+            .filter_map(|t| t.cut_at_ns().map(|at| (t.thread.as_str(), at)))
+            .collect();
+        let at_ns = cut.iter().map(|(_, at)| *at).max()?;
+        Some(Cut {
+            at_ns,
+            threads: cut.iter().map(|(t, _)| t.to_string()).collect(),
+        })
+    }
+
+    /// What the run says of the cut: how much of the look-back the scopes
+    /// cover, the frames, and the `--trace-seconds` that would hold it.
+    pub(crate) fn coverage_line(&self) -> Option<String> {
+        let cut = self.cut()?;
+        let covered: Vec<&Span> = self
+            .frames
+            .iter()
+            .filter(|f| f.start_ns >= cut.at_ns)
+            .collect();
+        let held = self.header.from_ns.map_or(0.0, |from| {
+            self.header.to_ns.saturating_sub(from) as f64 / 1e9
+        });
+        let covered_s = self.header.to_ns.saturating_sub(cut.at_ns) as f64 / 1e9;
+        let frames = match (
+            covered.first(),
+            covered.last(),
+            self.frames.first(),
+            self.frames.last(),
+        ) {
+            (Some(a), Some(b), Some(c), Some(d)) => {
+                format!(
+                    "frames {}..{} of {}..{}",
+                    a.frame, b.frame, c.frame, d.frame
+                )
+            }
+            _ => "no whole frame".to_string(),
+        };
+        // A ring's size, grown or not, is in proportion to `seconds`: this
+        // many seconds of look-back would hold `held` of this game's scopes
+        let enough = (held > 0.0 && covered_s > 0.0)
+            .then(|| (self.header.seconds * held / covered_s).ceil());
+        let mut line = format!(
+            "the {} ring{} wrapped: scopes cover the last {covered_s:.2} s of {held:.0} s ({frames})",
+            cut.threads.join(", "),
+            if cut.threads.len() == 1 { "" } else { "s" },
+        );
+        if let Some(enough) = enough {
+            line.push_str(&format!(
+                "; --trace-seconds {enough:.0} would hold {held:.0} s"
+            ));
+        }
+        Some(line)
+    }
+
+    /// The file's text. `found` is the engine the binary was built from and
+    /// the project's checkout (#1290), `written_at` the time, both found off
+    /// the frame thread.
     pub(crate) fn to_json(
         &self,
-        engine: (Option<String>, Option<bool>),
+        found: &crate::provenance::Provenance,
         written_at: Option<String>,
     ) -> String {
         let mut trace = ChromeTrace::new();
@@ -360,19 +484,54 @@ impl TraceJob {
             );
         }
         let gpu = trace.track("gpu");
-        for g in &self.gpu {
+        if let Some(why) = &self.gpu_unavailable {
+            // Spans of 0 ms would read as passes that cost nothing (#1316):
+            // one mark says why the track is empty
+            let at = self
+                .frames
+                .first()
+                .map_or(self.header.from_ns.unwrap_or(0), |f| f.start_ns);
+            trace.instant(
+                gpu,
+                flint_render::TIMESTAMPS_UNAVAILABLE,
+                at,
+                &[("why", Arg::Str(why))],
+            );
+        }
+        for g in self.gpu.iter().filter(|_| self.gpu_unavailable.is_none()) {
             // The GPU's clock isn't the CPU's: each frame's scopes are laid
             // from its render phase's start, durations as the GPU measured
             let Some(base) = self.render_start(g.tag as u32) else {
                 continue;
             };
             let total: f32 = g.passes.iter().map(|p| p.ms).sum();
+            // The ends of the passes still open around this one (a scope
+            // inside another), so a pass that starts a rounding sliver before
+            // the last one ended is laid at that end: an f32 ms truncated to
+            // ns put Bloom 1 ns inside SSAO, which Perfetto refuses to nest
+            // and counts as an import error (#1266)
+            let mut open: Vec<u64> = Vec::new();
             for p in &g.passes {
+                let mut start = base + (p.start_ms as f64 * 1e6) as u64;
+                let end = start + (p.ms as f64 * 1e6) as u64;
+                while open.last().is_some_and(|&e| e <= start) {
+                    open.pop();
+                }
+                if let Some(&last) = open.last() {
+                    if end > last && last - start < SLIVER_NS {
+                        start = last;
+                        while open.last().is_some_and(|&e| e <= start) {
+                            open.pop();
+                        }
+                    }
+                }
+                let end = end.max(start);
+                open.push(end);
                 trace.complete(
                     gpu,
                     p.label,
-                    base + (p.start_ms as f64 * 1e6) as u64,
-                    (p.ms as f64 * 1e6) as u64,
+                    start,
+                    end - start,
                     &[
                         ("frame", Arg::Int(g.tag as i64)),
                         ("gpu_frame_ms", Arg::Num(total as f64)),
@@ -438,10 +597,14 @@ impl TraceJob {
             features.push("profile");
         }
         let features = features.join(",");
-        let ring_bytes = (h.ring_capacity * RECORD_BYTES) as i64;
-        let commit = engine.0.unwrap_or_default();
+        let ring_bytes = (h.ring_capacity * RING_BYTES_PER_RECORD) as i64;
         let written_at = written_at.unwrap_or_default();
         let ms = |ns: u64| ns as f64 / 1e6;
+        // Only when the GPU track is empty for it (#1316)
+        let gpu_pass_times = self
+            .gpu_unavailable
+            .as_ref()
+            .map(|why| format!("{}: {why}", flint_render::TIMESTAMPS_UNAVAILABLE));
         let mut header = vec![
             ("format", Arg::Str("flint-trace")),
             ("version", Arg::Int(1)),
@@ -455,7 +618,6 @@ impl TraceJob {
             ("driver", Arg::Str(&driver)),
             ("build", Arg::Str(build)),
             ("features", Arg::Str(&features)),
-            ("engine_commit", Arg::Str(&commit)),
             ("seconds", Arg::Num(h.seconds)),
             ("window_to_ms", Arg::Num(ms(h.to_ns))),
             ("scopes", Arg::Int(scopes)),
@@ -473,14 +635,47 @@ impl TraceJob {
                 Arg::Str("names only: scopes, scripts, assets and the scene by name, never their contents"),
             ),
         ];
-        if let Some(dirty) = engine.1 {
+        if let Some(said) = &gpu_pass_times {
+            header.push(("gpu_pass_times", Arg::Str(said)));
+        }
+        // The commit the binary was built from; none when the build didn't
+        // know, which readers say as "unknown" (#1290)
+        if let Some(commit) = &found.engine.commit {
+            header.push(("engine_commit", Arg::Str(commit)));
+        }
+        if let Some(dirty) = found.engine.dirty {
             header.push(("engine_dirty", Arg::Bool(dirty)));
+        }
+        if let Some(subdir) = &found.engine_subdir {
+            header.push(("engine_subdir", Arg::Str(subdir)));
+        }
+        // The checkout the run's project is in: a game's own HEAD
+        if let Some(commit) = &found.project.commit {
+            header.push(("project_commit", Arg::Str(commit)));
+        }
+        if let Some(dirty) = found.project.dirty {
+            header.push(("project_dirty", Arg::Bool(dirty)));
         }
         if let Some(from) = h.from_ns {
             header.push(("window_from_ms", Arg::Num(ms(from))));
         }
         if let Some(earliest) = earliest {
             header.push(("scopes_from_ms", Arg::Num(ms(earliest))));
+        }
+        // Where every frame is whole, when a ring lost part of the window
+        // (#1288): `flint profile` and the flame view read from here.
+        // `cut_threads` is written either way, empty for a whole window, so
+        // a reader knows this writer said, and never guesses
+        let cut = self.cut();
+        let cut_threads = cut.as_ref().map_or(String::new(), |c| c.threads.join(", "));
+        // The largest a ring grew to, when one did (#1288)
+        let grown = self.threads.iter().filter_map(|t| t.capacity).max();
+        if let Some(grown) = grown.filter(|g| *g > h.ring_capacity && h.ring_capacity > 0) {
+            header.push(("ring_grown_to", Arg::Int(grown as i64)));
+        }
+        header.push(("cut_threads", Arg::Str(&cut_threads)));
+        if let Some(cut) = &cut {
+            header.push(("covered_from_ms", Arg::Num(ms(cut.at_ns))));
         }
         trace.finish(&header)
     }
@@ -504,20 +699,26 @@ impl TraceJob {
 /// Write `job` to its path; the line to say, or why not.
 #[cfg(not(target_arch = "wasm32"))]
 #[allow(clippy::disallowed_methods)] // a write path: the trace file the run asked for
-fn write(job: TraceJob) -> Result<String, String> {
-    let engine = super::frame_capture::git_state(&job.header.project_root);
-    let text = job.to_json(engine, Some(super::frame_capture::utc_now()));
+fn write(mut job: TraceJob) -> Result<String, String> {
+    job.read_out();
+    let found = crate::provenance::Provenance::of(&job.header.project_root);
+    let text = job.to_json(&found, Some(super::frame_capture::utc_now()));
     let shown = flint_core::project::shown(&job.path);
     if let Some(dir) = job.path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{shown}: {e}"))?;
     }
     std::fs::write(&job.path, &text).map_err(|e| format!("{shown}: {e}"))?;
-    Ok(format!(
+    let mut line = format!(
         "wrote {shown}: {} scopes over {} frames, {:.1} MB",
         job.scopes(),
         job.frames.len(),
         text.len() as f64 / 1e6
-    ))
+    );
+    if let Some(cut) = job.coverage_line() {
+        line.push_str("; ");
+        line.push_str(&cut);
+    }
+    Ok(line)
 }
 
 impl PlayerApp {
@@ -532,6 +733,14 @@ impl PlayerApp {
         // Before any ring is made: a thread's ring is sized at its first record
         if !profile::recording() {
             profile::set_ring_capacity(ring_records(setup.seconds));
+            // ... and grows, to RING_GROWTH times that, when the game
+            // records more than RECORDS_PER_SECOND (#1288)
+            if setup.seconds > 0.0 {
+                profile::set_ring_growth(
+                    setup.seconds * LAP_MARGIN,
+                    ring_records(setup.seconds) * RING_GROWTH,
+                );
+            }
         }
         profile::set_recording(true);
         self.stats.perf.always_on = true;
@@ -582,6 +791,9 @@ impl PlayerApp {
                 },
                 due: profile::frame() + FRAMES_AFTER_HITCH,
             });
+            // The save is eight frames off: touch the memory its copy
+            // will write to meanwhile, on a thread of its own (#1267)
+            drop(profile::warm_copies());
         }
     }
 
@@ -607,13 +819,14 @@ impl PlayerApp {
         };
         tracer.pending.push(Pending {
             reason: Reason::Key(key.to_string()),
-            due: profile::frame(),
+            due: profile::frame() + FRAMES_TO_WARM,
         });
+        drop(profile::warm_copies());
     }
 
     /// The frame captures just handed to their writers: each gets the
-    /// trace in its folder as `trace.json`, at this frame's end (or now,
-    /// when the run is ending). Desktop only, as captures are.
+    /// trace in its folder as `trace.json`, [`FRAMES_TO_WARM`] frames on
+    /// (or now, when the run is ending). Desktop only, as captures are.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn traces_into_captures(&mut self) {
         if !profile::COMPILED_IN {
@@ -623,12 +836,16 @@ impl PlayerApp {
         let Some(tracer) = self.stats.perf.trace.as_deref_mut() else {
             return;
         };
+        if handed.is_empty() {
+            return;
+        }
         for dir in handed {
             tracer.pending.push(Pending {
                 reason: Reason::Capture(dir),
-                due: profile::frame(),
+                due: profile::frame() + FRAMES_TO_WARM,
             });
         }
+        drop(profile::warm_copies());
     }
 
     /// After `finish_frame`: the saves due by now, and the writers done.
@@ -706,13 +923,25 @@ impl PlayerApp {
             .push((reason, std::thread::spawn(move || write(job))));
         #[cfg(target_arch = "wasm32")]
         {
+            // The web has no writer thread: the download is made here
+            let mut job = job;
+            job.read_out();
             let name = job
                 .path
                 .file_name()
                 .map_or("trace.json".into(), |n| n.to_string_lossy().into_owned());
-            let text = job.to_json((None, None), None);
+            let text = job.to_json(
+                &crate::provenance::Provenance::built(),
+                Some(super::frame_capture::utc_now()),
+            );
             let line = match super::web_page::download_text(&name, &text) {
-                Ok(()) => format!("offered {name} as a download: {} scopes", job.scopes()),
+                Ok(()) => match job.coverage_line() {
+                    Some(cut) => format!(
+                        "offered {name} as a download: {} scopes; {cut}",
+                        job.scopes()
+                    ),
+                    None => format!("offered {name} as a download: {} scopes", job.scopes()),
+                },
                 Err(e) => {
                     tracer.failures.push(e.clone());
                     format!("failed: {e}")
@@ -770,6 +999,7 @@ impl PlayerApp {
             other => other.word().to_string(),
         };
         let tracks = &tracer.tracks;
+        let gpu_unavailable = tracks.gpu_timestamps.why();
         let frames: Vec<Span> = tracks
             .frames
             .iter()
@@ -824,10 +1054,13 @@ impl PlayerApp {
             .collect();
         TraceJob {
             path,
-            threads: profile::snapshot(since),
+            // The records alone, as they lie: the writer reads them out
+            records: profile::snapshot_records(since),
+            threads: Vec::new(),
             frames,
             phases,
             gpu,
+            gpu_unavailable,
             hitches,
             notes,
             header: Header {
@@ -915,7 +1148,12 @@ mod tests {
         assert_eq!(
             ring_records(5.0) * RECORD_BYTES,
             6_553_600,
-            "6.6 MB a thread"
+            "6.6 MB of records a thread"
+        );
+        assert_eq!(
+            ring_records(5.0) * RING_BYTES_PER_RECORD,
+            11_796_480,
+            "and 5.2 MB of text beside them (#1259)"
         );
         assert_eq!(ring_records(0.0), 0, "0 keeps the whole session");
     }
@@ -937,6 +1175,197 @@ mod tests {
             "1 s of look-back and a second of slack, not 3.9 s: {kept}"
         );
         assert!(tracks.phases.len() <= 22, "{}", tracks.phases.len());
+    }
+
+    /// Back-to-back GPU passes stay back to back (#1266): f32 ms truncated
+    /// to ns put Bloom's start 1 ns before SSAO's end in a Chrome trace, and
+    /// Perfetto counted each frame's as an import error. A sliver is laid at
+    /// the end before it; a pass inside another stays inside it.
+    #[test]
+    fn back_to_back_gpu_passes_never_overlap_by_a_rounding_sliver() {
+        let pass = |label, start_ms, ms| flint_render::TracedPass {
+            label,
+            start_ms,
+            ms,
+        };
+        let job = TraceJob {
+            path: PathBuf::new(),
+            records: Default::default(),
+            threads: Vec::new(),
+            frames: vec![Span {
+                start_ns: 1_000_000,
+                end_ns: 17_000_000,
+                frame: 7,
+            }],
+            phases: Vec::new(),
+            gpu: vec![TracedGpuFrame {
+                tag: 7,
+                passes: vec![
+                    pass("SSAO", 1.0, 6.636_544),
+                    // starts a nanosecond short of where SSAO ends
+                    pass("Bloom", 7.636_543, 0.15),
+                    pass("Stylize", 7.786_543, 2.0),
+                    pass("ASCII", 7.9, 1.0),
+                ],
+            }],
+            gpu_unavailable: None,
+            hitches: Vec::new(),
+            notes: Vec::new(),
+            header: Header::default(),
+        };
+        let doc: serde_json::Value =
+            serde_json::from_str(&job.to_json(&Default::default(), None)).expect("JSON");
+        let events = doc["traceEvents"].as_array().expect("traceEvents");
+        let ns = |e: &serde_json::Value, k: &str| (e[k].as_f64().unwrap() * 1000.0).round() as u64;
+        let span = |name: &str| {
+            let e = events
+                .iter()
+                .find(|e| e["ph"] == "X" && e["name"] == name)
+                .unwrap_or_else(|| panic!("{name} on the gpu track"));
+            (ns(e, "ts"), ns(e, "ts") + ns(e, "dur"))
+        };
+        let (ssao, bloom) = (span("SSAO"), span("Bloom"));
+        assert_eq!(
+            bloom.0, ssao.1,
+            "Bloom starts where SSAO ends: {ssao:?} {bloom:?}"
+        );
+        let (stylize, ascii) = (span("Stylize"), span("ASCII"));
+        assert!(
+            ascii.0 > stylize.0 && ascii.1 <= stylize.1,
+            "a pass inside another stays inside: {stylize:?} {ascii:?}"
+        );
+    }
+
+    /// The Pixel 8 Pro's zeros (#1316): a GPU track of 0 ms spans reads as
+    /// passes that cost nothing, so with unusable timestamps the track
+    /// holds one mark saying why and the header says it too. With real
+    /// times the track is as it was.
+    #[test]
+    fn a_gpu_track_of_unusable_timestamps_says_so_instead_of_spans() {
+        let frame = TracedGpuFrame {
+            tag: 7,
+            passes: vec![
+                flint_render::TracedPass {
+                    label: "Scene",
+                    start_ms: 0.0,
+                    ms: 6.0,
+                },
+                flint_render::TracedPass {
+                    label: "Composite",
+                    start_ms: 6.0,
+                    ms: 0.0,
+                },
+            ],
+        };
+        let job = |gpu_unavailable: Option<String>| TraceJob {
+            path: PathBuf::new(),
+            records: Default::default(),
+            threads: Vec::new(),
+            frames: vec![Span {
+                start_ns: 1_000_000,
+                end_ns: 17_000_000,
+                frame: 7,
+            }],
+            phases: Vec::new(),
+            gpu: vec![frame.clone()],
+            gpu_unavailable,
+            hitches: Vec::new(),
+            notes: Vec::new(),
+            header: Header::default(),
+        };
+        let gpu_events = |doc: &serde_json::Value| -> Vec<serde_json::Value> {
+            let events = doc["traceEvents"].as_array().expect("traceEvents");
+            let tid = events
+                .iter()
+                .find(|e| {
+                    e["ph"] == "M" && e["name"] == "thread_name" && e["args"]["name"] == "gpu"
+                })
+                .and_then(|e| e["tid"].as_i64())
+                .expect("a gpu track");
+            events
+                .iter()
+                .filter(|e| e["tid"].as_i64() == Some(tid) && e["ph"] != "M")
+                .cloned()
+                .collect()
+        };
+        let read = |j: &TraceJob| -> serde_json::Value {
+            serde_json::from_str(&j.to_json(&Default::default(), None)).expect("the trace is JSON")
+        };
+
+        let real = read(&job(None));
+        let names: Vec<String> = gpu_events(&real)
+            .iter()
+            .map(|e| e["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["Scene", "Composite"]);
+        assert!(real["otherData"].get("gpu_pass_times").is_none());
+
+        let why = flint_render::TimestampHealth::Unusable { zero: 5, scopes: 7 }.why();
+        let zeros = read(&job(why));
+        let events = gpu_events(&zeros);
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["ph"], "i");
+        assert_eq!(events[0]["name"], flint_render::TIMESTAMPS_UNAVAILABLE);
+        assert_eq!(
+            events[0]["args"]["why"],
+            "5 of 7 scopes read 0 ticks for 60 frames"
+        );
+        assert_eq!(
+            zeros["otherData"]["gpu_pass_times"],
+            "GPU pass times unavailable on this adapter: 5 of 7 scopes read 0 ticks for 60 frames"
+        );
+    }
+
+    /// The header names the engine the binary was built from and the
+    /// project's checkout apart (#1290), and says nothing of a commit it
+    /// doesn't know rather than an empty one.
+    #[test]
+    fn the_header_names_the_engine_built_and_the_project_apart() {
+        let job = TraceJob {
+            path: PathBuf::new(),
+            records: Default::default(),
+            threads: Vec::new(),
+            frames: Vec::new(),
+            phases: Vec::new(),
+            gpu: Vec::new(),
+            gpu_unavailable: None,
+            hitches: Vec::new(),
+            notes: Vec::new(),
+            header: Header::default(),
+        };
+        let header = |found: &crate::provenance::Provenance| {
+            let text = job.to_json(found, None);
+            let doc: serde_json::Value = serde_json::from_str(&text).expect("the trace is JSON");
+            doc["otherData"].clone()
+        };
+        let in_a_game = crate::provenance::Provenance {
+            engine: crate::provenance::Checkout {
+                commit: Some("e".repeat(40)),
+                dirty: Some(false),
+            },
+            engine_subdir: None,
+            project: crate::provenance::Checkout {
+                commit: Some("9".repeat(40)),
+                dirty: Some(true),
+            },
+        };
+        let h = header(&in_a_game);
+        assert_eq!(h["engine_commit"], "e".repeat(40), "{h}");
+        assert_eq!(h["engine_dirty"], false, "{h}");
+        assert_eq!(h["project_commit"], "9".repeat(40), "{h}");
+        assert_eq!(h["project_dirty"], true, "{h}");
+        assert!(h.get("engine_subdir").is_none(), "{h}");
+
+        let subtree = crate::provenance::Provenance {
+            engine_subdir: Some("engine/".into()),
+            ..in_a_game
+        };
+        assert_eq!(header(&subtree)["engine_subdir"], "engine/");
+
+        let unknown = header(&Default::default());
+        for key in ["engine_commit", "engine_dirty", "project_commit"] {
+            assert!(unknown.get(key).is_none(), "{key}: {unknown}");
+        }
     }
 
     /// What recording costs the player each frame beyond its scopes: the
@@ -962,41 +1391,134 @@ mod tests {
             "tracks: {per_frame:.0} ns a frame (a frame and ten phases, Instant reads included)"
         );
 
+        // A ring as the player sizes it, before this thread's first record
+        profile::set_ring_capacity(ring_records(5.0));
         profile::set_recording(true);
         static SITE: flint_core::profile::Site = flint_core::profile::Site {
             name: "bench",
             file: file!(),
             line: line!(),
         };
-        for _ in 0..(5 * 240 * 20) {
+        // #1096's coverage: 300 scopes a frame, 5 s at 60 fps
+        for _ in 0..(5 * 60 * 300) {
             let _s = profile::Scope::enter(&SITE);
         }
+        profile::set_ring_capacity(profile::DEFAULT_RING_CAPACITY);
         let t0 = Instant::now();
-        let threads = profile::snapshot(None);
+        let records = profile::snapshot_records(None);
         let copy = t0.elapsed();
-        let job = TraceJob {
+        let mut job = TraceJob {
             path: PathBuf::new(),
-            threads,
+            records,
+            threads: Vec::new(),
             frames: tracks.frames.iter().copied().collect(),
             phases: tracks.phases.iter().copied().collect(),
             gpu: Vec::new(),
+            gpu_unavailable: None,
             hitches: Vec::new(),
             notes: Vec::new(),
             header: Header::default(),
         };
         let t0 = Instant::now();
-        let text = job.to_json((None, None), None);
+        job.read_out();
+        let read_out = t0.elapsed();
+        let t0 = Instant::now();
+        let text = job.to_json(&Default::default(), None);
         let json = t0.elapsed();
         let events = job.scopes() + job.frames.len() + job.phases.len();
         println!(
-            "save: copy {:.2} ms for {} scopes (frame thread); JSON of {events} events \
-             (scopes, frames, phases) {:.1} ms, {:.1} MB, {:.0} bytes an event (writer)",
+            "save: copy {:.2} ms for {} scopes (frame thread); read-out {:.2} ms and JSON of \
+             {events} events (scopes, frames, phases) {:.1} ms, {:.1} MB, {:.0} bytes an event \
+             (writer)",
             copy.as_secs_f64() * 1e3,
             job.scopes(),
+            read_out.as_secs_f64() * 1e3,
             json.as_secs_f64() * 1e3,
             text.len() as f64 / 1e6,
             text.len() as f64 / events as f64
         );
+    }
+
+    /// A save of 5 s whose main ring lost all but its last second: the
+    /// header and the run's line say where the scopes begin (#1288).
+    #[test]
+    fn a_ring_that_wrapped_inside_the_window_is_said() {
+        let s = 1_000_000_000u64;
+        let scope = |start_ns: u64| profile::TakenScope {
+            name: "tick",
+            file: "",
+            line: 0,
+            start_ns,
+            dur_ns: 10_000_000,
+            frame: 0,
+            depth: 0,
+            detail: None,
+        };
+        let frames: Vec<Span> = (0..50u32)
+            .map(|i| Span {
+                start_ns: 5 * s + i as u64 * 100_000_000,
+                end_ns: 5 * s + (i as u64 + 1) * 100_000_000,
+                frame: 100 + i,
+            })
+            .collect();
+        let main = ThreadScopes {
+            thread: "main".into(),
+            // The ring holds only what began at 9 s
+            scopes: (0..10).map(|i| scope(9 * s + i * 100_000_000)).collect(),
+            held: 10,
+            written: 400,
+            capacity: Some(10),
+        };
+        let worker = ThreadScopes {
+            thread: "loader".into(),
+            scopes: vec![scope(6 * s)],
+            held: 1,
+            written: 1,
+            capacity: Some(10),
+        };
+        let mut job = TraceJob {
+            path: PathBuf::new(),
+            records: Default::default(),
+            threads: vec![main, worker],
+            frames,
+            phases: Vec::new(),
+            gpu: Vec::new(),
+            gpu_unavailable: None,
+            hitches: Vec::new(),
+            notes: Vec::new(),
+            header: Header {
+                seconds: 5.0,
+                from_ns: Some(5 * s),
+                to_ns: 10 * s,
+                ..Header::default()
+            },
+        };
+        let cut = job.cut().expect("the main ring was cut");
+        assert_eq!(
+            cut.threads,
+            vec!["main".to_string()],
+            "the loader's copy is whole"
+        );
+        assert_eq!(cut.at_ns, 9 * s + 10_000_000, "its oldest record's close");
+        let line = job.coverage_line().unwrap();
+        assert!(
+            line.starts_with("the main ring wrapped: scopes cover the last 0.99 s of 5 s"),
+            "{line}"
+        );
+        assert!(line.contains("frames 141..149 of 100..149"), "{line}");
+        assert!(
+            line.ends_with("; --trace-seconds 26 would hold 5 s"),
+            "{line}"
+        );
+        let text = job.to_json(&Default::default(), None);
+        let header: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(header["otherData"]["covered_from_ms"], 9010.0);
+        assert_eq!(header["otherData"]["cut_threads"], "main");
+
+        // A ring that still held records before the window is whole
+        job.threads[0].held = 20;
+        assert_eq!(job.cut(), None);
+        assert_eq!(job.coverage_line(), None);
     }
 
     #[test]

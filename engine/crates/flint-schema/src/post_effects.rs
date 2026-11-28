@@ -54,16 +54,22 @@ pub enum PostValue {
     Rgb([f32; 3]),
 }
 
+/// An f32 as TOML: its shortest decimal, `0.04`, not the
+/// `0.03999999910593033` a widening cast gives. It reads back as the same
+/// f32. The scene's JSON Schema hands a default to an editor, whose
+/// completion inserts it as written (#1062).
+fn float(v: f32) -> toml::Value {
+    toml::Value::Float(v.to_string().parse().unwrap_or(v as f64))
+}
+
 impl PostValue {
     /// The value as TOML, as a scene writes it.
     pub fn to_toml(self) -> toml::Value {
         match self {
             PostValue::Bool(b) => toml::Value::Boolean(b),
-            PostValue::F32(v) => toml::Value::Float(v as f64),
+            PostValue::F32(v) => float(v),
             PostValue::U32(v) => toml::Value::Integer(v as i64),
-            PostValue::Rgb(rgb) => {
-                toml::Value::Array(rgb.iter().map(|&c| toml::Value::Float(c as f64)).collect())
-            }
+            PostValue::Rgb(rgb) => toml::Value::Array(rgb.iter().map(|&c| float(c)).collect()),
         }
     }
 
@@ -143,6 +149,20 @@ impl PostParamMut<'_> {
         }
         Ok(())
     }
+
+    /// Set the field to `value`, exactly, when it is the field's kind
+    /// (what a script's `set_post` checked when it was called, #853).
+    /// `false`, and the field untouched, when it is another kind.
+    pub fn put(self, value: PostValue) -> bool {
+        match (self, value) {
+            (PostParamMut::Bool(b), PostValue::Bool(v)) => *b = v,
+            (PostParamMut::F32(f), PostValue::F32(v)) => *f = v,
+            (PostParamMut::U32(u), PostValue::U32(v)) => *u = v,
+            (PostParamMut::Rgb(rgb), PostValue::Rgb(v)) => *rgb = v,
+            _ => return false,
+        }
+        true
+    }
 }
 
 /// One `[post_process]` key.
@@ -167,6 +187,21 @@ pub struct PostParam {
 }
 
 impl PostParam {
+    /// `value` as this key's kind, or why it isn't one ("is a number"),
+    /// by [`PostParamMut::set`]'s rules: an integer is a number, a whole
+    /// number 0 or more is a count.
+    pub fn value_of(&self, value: &toml::Value) -> Result<PostValue, String> {
+        let mut out = self.default;
+        let slot = match &mut out {
+            PostValue::Bool(b) => PostParamMut::Bool(b),
+            PostValue::F32(f) => PostParamMut::F32(f),
+            PostValue::U32(u) => PostParamMut::U32(u),
+            PostValue::Rgb(rgb) => PostParamMut::Rgb(rgb),
+        };
+        slot.set(value)?;
+        Ok(out)
+    }
+
     /// Why `value` won't draw as the effect is tuned, when a number of it
     /// lies outside `min..=max`: "bloom_intensity=3 is outside its range
     /// 0..1", as a style parameter says it (#355). `None` inside, and for a
@@ -182,9 +217,11 @@ impl PostParam {
                 .collect(),
             v => flint_core::toml_util::toml_f64(v).into_iter().collect(),
         };
+        // As the f32 the reader stores: `0.7` written is 0.7f32, not past a
+        // max of 0.7 that widens to 0.699999988
         let outside = numbers
             .iter()
-            .any(|&n| n < self.min as f64 || n > self.max as f64);
+            .any(|&n| (n as f32) < self.min || (n as f32) > self.max);
         outside.then(|| {
             format!(
                 "{}={value} is outside its range {}..{}",
@@ -241,6 +278,32 @@ pub fn param(key: &str) -> Option<&'static PostParam> {
 /// The effect `name`.
 pub fn effect(name: &str) -> Option<&'static EffectDescriptor> {
     EFFECTS.iter().find(|e| e.name == name)
+}
+
+/// Why `key` is no parameter, and what it might have been: the effect's
+/// own keys when it names an effect (`vignette`), else the closest key, then
+/// every key. What a script's `set_post` and `flint script check` say
+/// (#853).
+pub fn unknown_key(key: &str) -> String {
+    let first = match effect(key) {
+        Some(e) => format!(
+            "`{key}` is an effect, not a [post_process] key: its keys are {}",
+            e.params
+                .iter()
+                .map(|p| p.key)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        None => match flint_core::diagnostic::closest(key, params().map(|p| p.key)) {
+            Some(near) => format!("`{key}` is no [post_process] key; did you mean `{near}`?"),
+            None => format!("`{key}` is no [post_process] key"),
+        },
+    };
+    let stop = if first.ends_with('?') { "" } else { "." };
+    format!(
+        "{first}{stop} The keys: {} (`flint render --list-effects` says what each does)",
+        params().map(|p| p.key).collect::<Vec<_>>().join(", ")
+    )
 }
 
 /// The range warnings of a raw `[post_process]` table: one a key whose
@@ -685,6 +748,36 @@ mod tests {
         );
     }
 
+    /// #1062: a default is the decimal the descriptor wrote, which an
+    /// editor's completion inserts from the JSON Schema, and still the same
+    /// f32; a value written at a bound is inside it.
+    #[test]
+    fn a_default_is_its_shortest_decimal_and_a_bound_is_inside() {
+        let bloom = param("bloom_intensity").unwrap();
+        assert_eq!(bloom.default.to_toml(), toml::Value::Float(0.04));
+        assert_eq!(
+            param("fog_color").unwrap().default.to_toml(),
+            toml::Value::Array(vec![
+                toml::Value::Float(0.7),
+                toml::Value::Float(0.75),
+                toml::Value::Float(0.82),
+            ])
+        );
+        for p in params() {
+            let back = p.value_of(&p.default.to_toml()).unwrap();
+            assert_eq!(back, p.default, "{}: its default reads back", p.key);
+            for bound in [p.min, p.max] {
+                let written: f64 = bound.to_string().parse().unwrap();
+                let at = match p.kind {
+                    PostKind::Bool => continue,
+                    PostKind::Rgb => toml::Value::Array(vec![toml::Value::Float(written); 3]),
+                    _ => toml::Value::Float(written),
+                };
+                assert!(p.range_error(&at).is_none(), "{} = {at}", p.key);
+            }
+        }
+    }
+
     #[test]
     fn a_field_is_set_through_its_kind() {
         let mut n = 0u32;
@@ -709,5 +802,35 @@ mod tests {
         assert!(PostParamMut::Bool(&mut b)
             .set(&toml::Value::Integer(1))
             .is_err());
+    }
+
+    #[test]
+    fn a_value_is_read_as_its_key_kind_and_put_only_into_that_kind() {
+        let samples = param("ssao_samples").unwrap();
+        assert_eq!(
+            samples.value_of(&toml::Value::Float(16.0)),
+            Ok(PostValue::U32(16))
+        );
+        assert!(samples.value_of(&toml::Value::Float(1.5)).is_err());
+        let mut f = 0.0f32;
+        assert!(PostParamMut::F32(&mut f).put(PostValue::F32(0.25)));
+        assert_eq!(f, 0.25);
+        assert!(!PostParamMut::F32(&mut f).put(PostValue::Bool(true)));
+        assert_eq!(f, 0.25, "untouched");
+    }
+
+    #[test]
+    fn an_unknown_key_says_what_it_might_have_been_and_lists_every_key() {
+        let e = unknown_key("fog_desnity");
+        assert!(
+            e.starts_with("`fog_desnity` is no [post_process] key; did you mean `fog_density`?")
+        );
+        for p in params() {
+            assert!(e.contains(p.key), "{}", p.key);
+        }
+        assert!(unknown_key("bloom").starts_with(
+            "`bloom` is an effect, not a [post_process] key: its keys are bloom_enabled, \
+             bloom_intensity, bloom_threshold, bloom_soft_threshold."
+        ));
     }
 }

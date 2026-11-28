@@ -69,6 +69,26 @@ fn main() -> anyhow::Result<()> {
 }
 ```
 
+On Windows a program's main thread gets the stack its exe asks for, 1 MB unless the linker is told otherwise, where Linux and macOS give 8 MB. `flint` and `flint-player` ask for 8 MB in their build scripts, but a build script reaches only its own package's binaries, and the engine's `.cargo/config.toml` is read only by a cargo run inside the engine's checkout. So a game binary asks for itself, in its crate's `build.rs`:
+
+```rust
+// build.rs: an 8 MB main-thread stack on Windows, as flint-player links
+use std::env;
+
+fn main() {
+    let target = |key: &str| env::var(key).unwrap_or_default();
+    if target("CARGO_CFG_TARGET_OS") == "windows" {
+        match target("CARGO_CFG_TARGET_ENV").as_str() {
+            "msvc" => println!("cargo:rustc-link-arg-bins=/STACK:8388608"),
+            "gnu" => println!("cargo:rustc-link-arg-bins=-Wl,--stack,8388608"),
+            _ => {}
+        }
+    }
+}
+```
+
+A debug build's frames are large: a stock `flint-player` playing a `flint init` scene needed 905 KB of a 1 MB stack, and a game's own code, scripts and scenes add to that.
+
 `PlayerApp` is a winit `ApplicationHandler`, so it runs directly with no wrapper. Set the same launch options `flint-player`'s `main.rs` sets for the features your scenes use, on `player.launch` (`window_size`, `msaa_sample_count`, `style_specs`, ...), and `capture` for `--screenshot`-style runs. What the scene's file says is `player.scene` (`SceneSettings`), which `apply_scene_settings` fills in. Pass the engine's `schemas/` yourself, ahead of the game's. The game itself, with no window, is `player.core` (a `GameCore`, [ADR 0117](https://github.com/chrischaps/Flint/blob/main/docs/adr/0117-player-subsystems-and-one-game-step.md)): the world, its clock, scripts, physics, animation and particles are `player.core.world`, `player.core.clock`, `player.core.script` and so on, and each frame runs the core's one frame order, the one `flint render --scripts` runs too.
 
 ### What the player links
@@ -80,18 +100,20 @@ fn main() -> anyhow::Result<()> {
 flint-player = { path = "engine/crates/flint-player", default-features = false, features = ["audio", "gamepad", "music"] }
 ```
 
+A game with a `[packages]` list lets `flint build` choose instead: it builds the game's crate with the player's features from the list ([A game's own binary](building-a-game-project.md#a-games-own-binary)). Then the dependency says `default-features = false` and names no package, and `flint build` refuses a dependency that takes the defaults or pins a package the list leaves out. However the binary was built, `PlayerApp` holds the list to it: when `flint.toml` lists a package the binary lacks, the player refuses to start before its window opens, and `PlayerApp::run_failure()` names the packages and `flint build`. It reads the list from the schemas handed over with `set_schemas`, or else from the scene's project. `PlayerApp::unbuilt_packages()` asks the same question, for a game that wants to say it earlier.
+
 | Feature | What it brings | Without it |
 |---|---|---|
 | `audio` | The sound card (kira's cpal backend) | The game runs silent |
 | `gamepad` | Pads and `rumble()` (gilrs) | No pad is seen; keyboard, mouse and touch still work |
-| `debug-hud` | The F3/F4 debug panels (`flint-debug-ui`) | No debug surface |
+| `debug-hud` | The F3/F4 debug panels (`flint-debug-ui`), and with `living` the `debug` script module (the A/B and `commit_living`) | No debug surface: `compare_living` and the rest are "module not enabled" errors |
 | `music` | A `music_session`'s suite and `music_beat()` (`flint-music`) | The suite doesn't play and the beat reads -1 |
 | `rhythm` | A charted suite judged (`flint-rhythm`, the 1 kHz pad capture); turns on `music` | A charted suite plays as music |
-| `procgen` | Assets made from `*.procgen.toml` specs, and `register_generators` (`flint-procgen`) | Every model and texture name is a file's |
-| `living` | Living props, `[living]`, `[wooze]`, shallow wooze, woozy grass and the `wooze`, `living` and `debug` script modules; turns on `procgen` | The grove stands still |
+| `procgen` | Assets made from `*.procgen.toml` specs, and a game's own generators (the procgen package's crate, `flint-procgen`) | Every model and texture name is a file's |
+| `living` | Living props, `[living]`, `[wooze]`, shallow wooze, woozy grass and the `wooze` and `living` script modules (and `debug` with `debug-hud`), from the living package's crate, `flint-living`; turns on `procgen` | The grove stands still |
 | `profile` | Tracy's frame profiler (off by default) | The scopes compile to nothing |
 
-A scene that uses a part the build left out prints one line when it's entered, naming what won't run, for example ``[living] this player is built without the `living` feature: the scene's living props, [wooze] stand still``. With every default off the player links neither `flint-music` nor `flint-procgen`.
+A scene that uses a part the build left out prints one line when it's entered, naming what won't run and what to build, for example ``[living] this player is built without the `living` package: the scene's living_prop, [wooze] stand still; run `flint build` in the project for a player with it``. The scene's load summary says nothing more of those names: no `unknown-component` for the prop, no `unknown-table` for `[wooze]`. The kernel writes it from the package's manifest: the components and scene tables its `[provides]` lists that the scene uses, and what they do without it, its `[without] does`. A package's own flags go with it too: a player built without `living` has no `--compare` or `--split`. With every default off the player links neither `flint-music` nor `flint-procgen`.
 
 ## The Hooks
 
@@ -99,7 +121,7 @@ A scene that uses a part the build left out prints one line when it's entered, n
 |---|---|---|
 | `register_script_api(&mut rhai::Engine)` | Once, inside `add_extension` | Native functions and types for scripts |
 | `declare_script_api(&mut ScriptApi)` | Once, inside `add_extension`, after `register_script_api` | Functions declared through Flint's API builder: listed with the engine's, integers taken for numbers |
-| `register_generators(&mut GeneratorRegistry)` | Once, inside `add_extension` | The game's own [procgen generators](#procgen-generators) ([ADR 0119](https://github.com/chrischaps/Flint/blob/main/docs/adr/0119-game-generators-through-player-extensions.md)) |
+| `resources(&mut Resources)` | Once, inside `add_extension` | What a package lets a game add to: the game's own [procgen generators](#procgen-generators) ([ADR 0119](https://github.com/chrischaps/Flint/blob/main/docs/adr/0119-game-generators-through-player-extensions.md)) |
 | `pre_update(&mut ExtensionCtx)` | Every frame, before the scripts' `on_update` | Writing the world, firing events, uploading meshes |
 | `update(Stage, &mut ExtensionCtx)` | Every frame, at each [stage](#stages), after the engine's own subsystems | Work that belongs after physics, after the scripts' UI, before the renderer's sync |
 | `scene_loaded(&mut ExtensionCtx)` / `scene_unloading(&mut ExtensionCtx)` | At the end of every scene's entry; before a transition tears the scene down | Per-scene state: what names the scene's entities |
@@ -143,19 +165,19 @@ A declared function is listed with its parameters and doc by `app.core.script.ap
 
 ### Procgen generators
 
-A game can bring generators the engine doesn't ship: a `rock_v1` for a cave game, a `rune_v1` for its signage. Write one as `crates/flint-procgen/CONTRIBUTING.md` describes (a type implementing `flint_procgen::Generator`), then hand it to the player from `register_generators`:
+A game can bring generators the engine doesn't ship: a `rock_v1` for a cave game, a `rune_v1` for its signage. Write one as `packages/procgen/crates/flint-procgen/CONTRIBUTING.md` describes (a type implementing `flint_procgen::Generator`), then add it to the procgen package's registry, which the extension finds in the run's resources:
 
 ```rust
-use flint_procgen::GeneratorRegistry;
-
 impl PlayerExtension for CaveGame {
-    fn register_generators(&mut self, registry: &mut GeneratorRegistry) {
-        registry.register(Box::new(rock::RockGenerator));
+    fn resources(&mut self, resources: &mut flint_package::Resources) {
+        if let Some(generators) = flint_procgen::player::generators_mut(resources) {
+            generators.register(Box::new(rock::RockGenerator));
+        }
     }
 }
 ```
 
-The registry already holds the built-ins, and it's the one the player resolves every scene's `*.procgen.toml` specs through. A spec in the game's `specs/` with `generator = "rock_v1"` then resolves like a tree: generated as the scene loads (or queued, under `--procgen-defer`), cached in memory and on the disk, and uploaded before the model loader looks for a file of that name. A generator registered under a built-in's name replaces the built-in.
+The registry already holds the built-ins, and it's the one the player resolves every scene's `*.procgen.toml` specs through. A player whose launcher doesn't list the procgen package has none, and `generators_mut` answers `None`. Until the procgen package moved into its own folder (#1557) the hook was `register_generators(&mut GeneratorRegistry)`: a game that wrote it moves its body into `resources` as above. A spec in the game's `specs/` with `generator = "rock_v1"` then resolves like a tree: generated as the scene loads (or queued, under `--procgen-defer`), cached in memory and on the disk, and uploaded before the model loader looks for a file of that name. A generator registered under a built-in's name replaces the built-in.
 
 Add the extension before the event loop starts. The first scene's specs are resolved as it loads, and a spec resolved before its generator was registered has already fallen back to a file or a placeholder. Only the game's binary knows these generators. The stock `flint-player` shows a placeholder for such a spec, and `flint gen`, `flint edit` and `flint render` build their registries from the built-ins alone.
 
@@ -175,9 +197,9 @@ impl PlayerExtension for SunPrints {
 }
 ```
 
-`add_extension` registers each one with `flint_render::stylize::register`, and from then on the style is like a built-in: F4's Styles list shows it (tagged `game`), a scene's `[post_process.styles.<name>]` and a `--style <name>:key=value` word switch it on and set it, a style chain orders it, and the player draws it. Add the extension before the event loop starts. The scene's `[post_process]` tables are kept as written and read against the registry when the renderer is made, so a scene loaded before `add_extension` still finds the style; a table naming a style that is never registered is dropped with a warning.
+`add_extension` registers each one in the player's style registry (`app.core.styles`, a `StyleRegistry`), and from then on the style is like a built-in: F4's Styles list shows it (tagged `game`), a scene's `[post_process.styles.<name>]` and a `--style <name>:key=value` word switch it on and set it, a style chain orders it, and the player draws it. Add the extension before the event loop starts. The scene's `[post_process]` tables are kept as written and read against the registry when the renderer is made, so a scene loaded before `add_extension` still finds the style; a table naming a style that is never registered is dropped with a warning.
 
-A name that is taken is refused with an error in the log, and the extension's other styles still register: a built-in's, a user `.shader.toml` style already loaded, or another game style's (as is a per-entity `component` another style takes). A user style can't take a game style's name afterwards, and a hot reload never replaces one. The registry is the process's, so a second `PlayerApp` given the same descriptor changes nothing. A game that doesn't embed `PlayerApp`, or wants a style registered before it reads anything, calls `flint_render::stylize::register(&STYLE)` from `main` itself; it returns the refusal as an `Err`.
+A name that is taken is refused with an error in the log, and the extension's other styles still register: a built-in's, a user `.shader.toml` style already loaded, or another game style's (as is a per-entity `component` another style takes). A user style can't take a game style's name afterwards, and a hot reload never replaces one. Each `PlayerApp` has a registry of its own, so a second one knows only the styles given to it. A game that doesn't embed `PlayerApp` makes a `StyleRegistry`, calls `styles.register(&STYLE)` (it returns the refusal as an `Err`), reads its scenes against it and hands it to its renderer: `SceneBinding::over(scope, &styles)` for `bind_scene`, or `renderer.set_styles(styles.clone())`.
 
 Only the game's binary knows these styles: the stock `flint-player`, `flint render` and the viewer are other programs, and say the style is unknown. A complete game binary with a two-pass style is in the engine: `cargo run -p flint-player --example cyanotype` (`crates/flint-player/examples/cyanotype/`) prints two palms against the sky the way Anna Atkins printed algae, and takes `--style`, `--scene`, `--input-script` and `--screenshot`.
 
@@ -207,11 +229,12 @@ Each frame the player ticks the clock, applies any input script, advances a scen
 | `Input` | The clock has ticked and scripted input is in; before a transition advances and before `pre_update` |
 | `PreScripts` | After `pre_update`, before the scripts' `on_update`: set what a module's functions read here |
 | `Scripts` | After `on_update`, before the fixed physics steps |
-| `Physics` | After the physics steps and the first-person camera |
+| `View` | After the physics steps, where a controller places the frame's eye (`PlayerView::eye`: the first-person one is in, the vehicle package's chase camera writes its own); the camera follows it straight after |
+| `Physics` | After the camera followed the frame's eye |
 | `PostPhysics` | After script commands and camera overrides: the camera is final for the frame |
 | `ScriptUi` | After `on_draw_ui` and the draw commands |
 | `Animation` | After audio triggers, animation and particles |
-| `Procgen` | After the procgen queue and living props |
+| `MadeAssets` | After the asset makers' frame (the procgen queue) and living props |
 | `Sync` | After the renderer's sync, the frame's post overrides and quality; before the frame's input is cleared |
 
 `Stage` is `#[non_exhaustive]`: match the stages you want and let the rest fall through.
@@ -318,15 +341,15 @@ let hp = ctx.world.view(id, "health").i64("max", 100);
 
 | Reader | Takes | With no default |
 |--------|-------|-----------------|
-| `f32(field, default)`, `f64` | an integer or a float | `opt_f32`, `opt_f64` |
-| `i64(field, default)` | an integer, or a float with no fraction (`3.0`) | `opt_i64` |
-| `bool(field, default)` | `true` or `false` | `opt_bool` |
-| `str(field, default)` | a string | `opt_str` |
-| `choice(field, &allowed, default)` | one of `allowed`; returns the entry from that list | `opt_choice` |
-| `vec3(field, default)` | `[x, y, z]`, or a table with any of `x`, `y`, `z` | `opt_vec3` |
-| `vec4(field, default)` | `[a, b, c, d]` | `opt_vec4` |
-| `color(field, default)` | `[r, g, b]` (alpha 1) or `[r, g, b, a]` | `opt_color` |
-| `tables(field)` | an array of tables; each entry is a view of its own, reported as `field[i].key` | (none: missing is no entries) |
+| `view.f32(field, default)`, `f64` | an integer or a float | `opt_f32`, `opt_f64` |
+| `view.i64(field, default)` | an integer, or a float with no fraction (`3.0`) | `opt_i64` |
+| `view.bool(field, default)` | `true` or `false` | `opt_bool` |
+| `view.str(field, default)` | a string | `opt_str` |
+| `view.choice(field, &allowed, default)` | one of `allowed`; returns the entry from that list | `opt_choice` |
+| `view.vec3(field, default)` | `[x, y, z]`, or a table with any of `x`, `y`, `z` | `opt_vec3` |
+| `view.vec4(field, default)` | `[a, b, c, d]` | `opt_vec4` |
+| `view.color(field, default)` | `[r, g, b]` (alpha 1) or `[r, g, b, a]` | `opt_color` |
+| `view.tables(field)` | an array of tables; each entry is a view of its own, reported as `field[i].key` | (none: missing is no entries) |
 
 A field that isn't written reads as the default, and so does every field of a component the entity doesn't have (`exists()` says which); neither is reported. A value of the wrong type, or a string that is none of a `choice`'s values, reads as the default too, and is **reported once** for that entity, component and field: a warning in the log with the entity's name, what was expected and, for a choice, the allowed values and the nearest one.
 
@@ -570,3 +593,57 @@ projector.set_ground(Some(Arc::new(ground)));
 Then `Projector::screen_to_heightfield(x, y)` returns the world point where the ray through a screen point first comes down onto the ground, and `Projector::ground_height(x, z)` reads it; scripts have the same as `screen_to_heightfield(x, y)` and `ground_height(x, z)`. `View::screen_ray` and `View::screen_to_heightfield(x, y, &ground)` do it on a snapshot, and `GroundField::ray(origin, dir)` takes any ray, a camera rig's line to its target say.
 
 The ray is clipped to the field's box (its x/z extent and the range of its heights), then stepped one texel at a time over the ground and the crossing step bisected, so it can start anywhere and a hit lies on the ground. A ray that comes in through the field's side below the ground meets it at the edge. One that starts under the ground is reported where it next comes down onto it from above. A ridge thinner than a texel can be stepped over. `set_ground` again replaces the field (one built off the main thread, say), and `set_ground(None)` clears it. It survives scene changes: it's the game's, not the scene's. The editor's `ray_heightmap_intersect` uses the same march.
+
+## Commands of the Game's Own
+
+A game's tools (a nav-mesh bake, a level exporter, a balance report) can be `flint` commands, beside `render`, `check` and the rest, instead of a separate binary with flags of its own. flint-cli is a library as well as the `flint` binary: a game binary that calls `flint_cli::run_with` with its **CLI extensions** is the whole `flint` CLI plus the commands they add ([ADR 0133](https://github.com/chrischaps/Flint/blob/main/docs/adr/0133-a-game-binary-adds-cli-commands.md)). The engine's packages register their commands the same way: `flint asset generate` and the rest of the ai package's are its extension, under the kernel's `asset`. `run_with` puts the extensions of every package the build has (`flint_cli::stock()`) ahead of yours, so the stock `flint` is `run_with(Vec::new())` and your binary keeps every command it has. A build without a package has none of its commands, and a line asking for one exits 2 naming the package to list in `flint.toml`.
+
+The usual shape is a derived `clap::Subcommand` enum, one variant a command:
+
+```rust
+// src/bin/flint.rs in the game crate, with flint-cli as a dependency
+use flint_cli::extension::{self, Answer};
+
+#[derive(clap::Subcommand)]
+enum GameCommands {
+    /// Bake the level's navigation grid
+    BakeNav(BakeNavArgs),
+    /// Walk the level in a window, showing the grid
+    NavView(BakeNavArgs),
+}
+
+#[derive(clap::Args)]
+struct BakeNavArgs {
+    /// The level to bake
+    scene: String,
+}
+
+fn bake_nav(args: BakeNavArgs) -> anyhow::Result<()> {
+    let tiles = 42; // the game's own work
+    extension::emit(&Answer::new(
+        format!("baked {tiles} tiles of {}", args.scene),
+        serde_json::json!({ "scene": args.scene, "tiles": tiles }),
+    ))
+}
+
+fn main() -> std::process::ExitCode {
+    flint_cli::run_with(vec![extension::subcommands(|cmd: GameCommands| match cmd {
+        GameCommands::BakeNav(args) => bake_nav(args),
+        GameCommands::NavView(args) => todo!("open a window on {}", args.scene),
+    })
+    .opens_window_when(|cmd| matches!(cmd, GameCommands::NavView(_)))])
+}
+```
+
+The game's commands parse with the engine's in one parser, so they behave as the engine's do:
+
+- `flint --help` lists them, and `<command> --help` prints their own help.
+- The global `--json` reaches them. Under it, `extension::emit` prints the answer's JSON side as the one document on stdout. `extension::document(&value)` prints a document you build yourself, and `extension::say(line)` writes a human line (on stderr once stdout is the document). A command that `opens_window_when` says opens a window is refused under `--json`, as `flint play` is.
+- The global `--project` is applied before the command runs: `flint_core::project::Project::current()` returns it.
+- A failure is an `Err`, never `std::process::exit`. A report that is a failure (`Answer::failed_if(true)`) prints, then exits 1. Any other error prints on stderr, and under `--json` as an `{"error": ...}` document. A mistake on the command line is clap's exit 2, with the usage in the error document.
+
+A name the engine already has (`render`, `help`, a hidden command such as `serve`) is refused before anything runs, and so is a name two extensions share: a game's command never replaces the engine's. For anything a derived enum doesn't fit, implement `flint_cli::CliExtension` (`commands`, `under`, `run`, `opens_window`) yourself.
+
+Commands can also go under one of the engine's: `.under(&["asset"])` on the derived extension makes `bake-nav` a subcommand of `asset`, listed after its own, and the names checked against theirs. Its `run` then gets the matches of `asset`, whose chosen subcommand is yours. The trait and the output helpers are `flint_package::cli`'s, and `flint_cli::extension` re-exports them. Code that only adds commands, such as a package's crate, can depend on flint-package alone.
+
+The game's binary links its own 8 MB main-thread stack on Windows, with the `build.rs` in [A Game Binary](#a-game-binary). Each of a command's flags costs the debug parser about 8 KB of stack, so keep an `Args` struct to a dozen or so flags. Since `flint capture` and `flint goldens` run the binary they're in, in a game's binary they run the game's.

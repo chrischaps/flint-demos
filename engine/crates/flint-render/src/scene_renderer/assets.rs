@@ -174,6 +174,27 @@ impl SceneRenderer {
             Some((self.scene_dir.clone(), Arc::new(scope)));
     }
 
+    /// The styles this renderer draws with (#742): what its config's
+    /// `[post_process.styles]` names, the style mask's ids and F4 list.
+    pub fn styles(&self) -> &crate::stylize::StyleRegistry {
+        &self.styles
+    }
+
+    /// The registry to load into or hot-reload
+    /// ([`StyleRegistry::reload_changed_for`](crate::stylize::StyleRegistry::reload_changed_for)):
+    /// the next frame builds whatever changed.
+    pub fn styles_mut(&mut self) -> &mut crate::stylize::StyleRegistry {
+        &mut self.styles
+    }
+
+    /// Draw with `styles` from the next frame on: a host that keeps its own
+    /// registry (the player) hands it over after each change. A style it no
+    /// longer holds, or holds as another install, lets go of its pass at
+    /// the next frame.
+    pub fn set_styles(&mut self, styles: crate::stylize::StyleRegistry) {
+        self.styles = styles;
+    }
+
     /// The project and folder the styles' files are searched from: the
     /// scope the host set, else the project found from `scene_dir`, else
     /// (no scene) the working directory's.
@@ -330,6 +351,7 @@ impl SceneRenderer {
         material: flint_import::ImportedMaterial,
     ) {
         self.ray_meshes.remove(name);
+        self.runtime_mesh_generation += 1;
         self.mesh_cache
             .upload_procedural(device, name, vertices, indices, material);
     }
@@ -347,6 +369,7 @@ impl SceneRenderer {
         )>,
     ) {
         self.ray_meshes.remove(name);
+        self.runtime_mesh_generation += 1;
         self.mesh_cache.upload_procedural_parts(device, name, parts);
     }
 
@@ -403,6 +426,22 @@ impl SceneRenderer {
                 self.ray_meshes.remove(name);
             }
         }
+        self.runtime_mesh_generation += 1;
+    }
+
+    /// The triangles the mesh `name` was made a ray target with, if it is
+    /// one. A `mesh` or `convex` collider on an entity drawing a runtime
+    /// mesh takes these (#1222).
+    pub fn ray_mesh(&self, name: &str) -> Option<&Arc<flint_geometry::ray_mesh::RayMesh>> {
+        self.ray_meshes.get(name)
+    }
+
+    /// A number that changes whenever a runtime mesh is uploaded or
+    /// removed, or made or unmade a ray target: a host that keeps
+    /// something of them (the player's mesh colliders, #1222) looks again
+    /// only when it moves.
+    pub fn runtime_mesh_generation(&self) -> u64 {
+        self.runtime_mesh_generation
     }
 
     /// The ray targets as the last `update_from_world` found them: each
@@ -419,6 +458,7 @@ impl SceneRenderer {
     /// they have one) until a mesh with that name is uploaded again (ADR 0074).
     pub fn remove_mesh(&mut self, name: &str) -> bool {
         self.ray_meshes.remove(name);
+        self.runtime_mesh_generation += 1;
         self.mesh_cache.remove(name)
     }
 

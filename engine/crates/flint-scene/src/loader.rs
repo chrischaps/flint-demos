@@ -34,6 +34,19 @@ pub fn load_scene<P: AsRef<Path>>(
     Ok((world, scene_file))
 }
 
+/// What a host says when the scene at `path` didn't load (#1044):
+/// `Failed to load scene levels/hall.scene.toml`, the error's cause under
+/// it. A load's own errors mostly name entities, not the file (a parent
+/// cycle, a missing prefab), so with a folder of scenes or a sweep of
+/// variants this line is the one that says which file to open. Every
+/// command, the player and the editor word it the same way.
+pub fn load_failed<P: AsRef<Path>>(path: P) -> String {
+    format!(
+        "Failed to load scene {}",
+        flint_core::project::shown(path.as_ref())
+    )
+}
+
 /// [`load_scene`] into a world whose ids start past every id `previous`
 /// gave out ([`FlintWorld::after`]): what a host that goes on loads its
 /// next scene with (a transition, an editor's reload), so no id held across
@@ -121,19 +134,100 @@ fn load_text_into(
 
     // Expand prefab instances into entities before building world
     prefab::expand_prefabs(&mut scene_file, path)?;
-    let found = load_diagnostics(&scene_file, path, registry);
+    let found = load_diagnostics(&scene_file, content, path, registry);
     populate_world(&mut world, &scene_file, registry)?;
     Ok((world, scene_file, found))
 }
 
-/// What a load says of a scene it parsed: [`diagnose_scene_in`], less what
-/// the project allows. Not promoted by `[project] strict` (see
-/// [`load_scene`]).
-fn load_diagnostics(scene: &SceneFile, path: &Path, registry: &SchemaRegistry) -> Vec<Diagnostic> {
+/// What a load says of a scene it parsed from `content`:
+/// [`diagnose_scene_in`], less what the project allows, a scene table's
+/// mistakes placed by line and column (#1061). Not promoted by `[project]
+/// strict` (see [`load_scene`]).
+fn load_diagnostics(
+    scene: &SceneFile,
+    content: &str,
+    path: &Path,
+    registry: &SchemaRegistry,
+) -> Vec<Diagnostic> {
     let project = Project::for_scene(path);
     let mut found = diagnose_scene_in(scene, path, registry, &project);
+    name_unlisted(registry, &mut found);
+    leave_built_without(registry, &mut found);
     diagnostic::drop_allowed(&mut found, &project.allow);
+    leave_user_style_components(&mut found, &project, path);
+    crate::place_table_diagnostics(content, &mut found);
     found
+}
+
+/// Word each `unknown-component`, `unknown-table` and `unknown-archetype`
+/// of a package the project's `[packages]` leaves out as `flint check`
+/// does (#1528): `unlisted-package`, with the line to add, once a file and
+/// item. The registry knows the list it was read under
+/// ([`SchemaRegistry::packages`]); with none, every package is in and
+/// nothing changes. What a host that diagnoses a scene file itself (a
+/// chunk) calls on its list too.
+pub fn name_unlisted(registry: &SchemaRegistry, found: &mut Vec<Diagnostic>) {
+    if let Some(in_use) = registry.packages() {
+        in_use.name_unlisted(found);
+    }
+}
+
+/// Drop each `unknown-component` and `unknown-table` whose name a package
+/// the host was built without provides ([`SchemaRegistry::built_without`],
+/// #1601). Such a host doesn't read the package's schemas, so every one of
+/// its names is unknown here, and the hint is the one for a name nobody has
+/// heard of. The host says what they are itself, once a scene, with what
+/// to build: the player's `[living] this player is built without the
+/// `living` package: ...` line. Runs after [`name_unlisted`], so a package
+/// `[packages]` leaves out keeps its `unlisted-package` and the line to
+/// add. Not for a chunk: no line is said at a chunk's load.
+fn leave_built_without(registry: &SchemaRegistry, found: &mut Vec<Diagnostic>) {
+    let without = registry.built_without();
+    if !without.is_empty() {
+        found.retain(|d| !without.iter().any(|p| p.names(d)));
+    }
+}
+
+/// Drop the `unknown-component` of each `<name>_style` that a user style
+/// the scene can see owns (`styles/<name>.shader.toml`, #414). Such a
+/// component has no schema file. Its schema is made from the style's
+/// `.shader.toml` when the style loads, and that happens after the scene
+/// loads, so the loader can't judge it. The host that draws the scene
+/// judges it once its styles are loaded (`bind_scene`'s
+/// `user_style_component_warnings`, #556), field by field. Saying it here
+/// too called the style's own component unknown, as an error, and asked for
+/// a schema file the book never asks for (#1320). `flint check` and
+/// `flint validate` don't come through here: they load the styles first and
+/// check against the schemas the styles make.
+fn leave_user_style_components(found: &mut Vec<Diagnostic>, project: &Project, path: &Path) {
+    let style_of = |d: &Diagnostic| {
+        (d.code == diagnostic::codes::UNKNOWN_COMPONENT)
+            .then_some(d.component.as_deref())
+            .flatten()
+            .and_then(|component| component.strip_suffix("_style"))
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+    };
+    if !found.iter().any(|d| style_of(d).is_some()) {
+        return;
+    }
+    let scene_dir = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut seen: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    found.retain(|d| {
+        let Some(name) = style_of(d) else {
+            return true;
+        };
+        let owned = *seen.entry(name.clone()).or_insert_with(|| {
+            project
+                .explain(flint_core::project::AssetKind::Styles, &name, scene_dir)
+                .found
+                .is_some()
+        });
+        !owned
+    });
 }
 
 /// Parse a scene's text. A file that isn't TOML, or isn't a scene, is an
@@ -152,7 +246,9 @@ fn parse_scene(content: &str, path: Option<&Path>) -> Result<SceneFile> {
 
 /// What a load from a string logs: there is no file to name.
 fn log_string_diagnostics(scene_file: &SceneFile, registry: &SchemaRegistry) {
-    let found = diagnose_scene(scene_file, None, registry);
+    let mut found = diagnose_scene(scene_file, None, registry);
+    name_unlisted(registry, &mut found);
+    leave_built_without(registry, &mut found);
     diagnostic::log_summary(&format!("scene '{}'", scene_file.scene.name), &found);
 }
 
@@ -232,7 +328,7 @@ pub fn reload_scene<P: AsRef<Path>>(
 
     // Expand prefab instances
     prefab::expand_prefabs(&mut scene_file, path)?;
-    let found = load_diagnostics(&scene_file, path, registry);
+    let found = load_diagnostics(&scene_file, &content, path, registry);
     diagnostic::log_summary(&flint_core::project::shown(path), &found);
 
     // Clear existing world
@@ -376,6 +472,45 @@ position = [5, 0, 0]
         let door_id = world.get_id("door1").unwrap();
         let room_id = world.get_id("room1").unwrap();
         assert_eq!(world.get_parent(door_id), Some(room_id));
+    }
+
+    /// A host built without a package names that package's components and
+    /// tables itself (#1601): the load's summary says no `unknown-*` of
+    /// them, and still says a name no package has.
+    #[test]
+    fn a_hosts_missing_package_is_left_to_its_own_line() {
+        let scene = "[scene]\nname = \"Grove\"\n\n[wooze]\namplitude = 0.5\n\n[breeze]\n\n\
+                     [entities.oak]\nliving_prop = { species = \"oak\" }\nmoss = {}\n";
+        let mut registry = SchemaRegistry::new();
+        registry
+            .load_component_string("[component.transform]\n[component.transform.fields]\n")
+            .unwrap();
+        registry
+            .load_table_string("[table.camera]\n[table.camera.fields]\n")
+            .unwrap();
+        let unknown = |registry: &SchemaRegistry| -> Vec<(&'static str, String)> {
+            let path = Path::new("grove.scene.toml");
+            let (_, _, found) = load_scene_text_diagnosed(scene, path, registry).unwrap();
+            found
+                .iter()
+                .filter(|d| d.code.starts_with("unknown-"))
+                .map(|d| (d.code, d.component.clone().or(d.table.clone()).unwrap()))
+                .collect()
+        };
+        let all = unknown(&registry);
+        assert_eq!(all.len(), 4, "{all:?}");
+        registry.set_built_without(vec![flint_core::package::BuiltWithout {
+            package: "living".into(),
+            components: vec!["living_prop".into(), "shallow_wooze".into()],
+            scene_tables: vec!["living".into(), "wooze".into()],
+        }]);
+        assert_eq!(
+            unknown(&registry),
+            [
+                (diagnostic::codes::UNKNOWN_TABLE, "breeze".to_string()),
+                (diagnostic::codes::UNKNOWN_COMPONENT, "moss".to_string()),
+            ]
+        );
     }
 
     /// Entities written out of name order, as a scene file often is

@@ -1,7 +1,7 @@
 //! `flint render`'s flags (#708): grouped by what they do, so `--help` reads
 //! by heading. The per-effect post flags it had are `--set` and `--style`
-//! now ([`super::render_post`]); they are still parsed, hidden, for a
-//! release, from [`super::render_post::LegacyPostArgs`].
+//! now ([`super::render_post`]); given, each is an error naming its spelling
+//! ([`super::render_retired`], #1144).
 
 use super::render_plan::{self, TimeSpec};
 use crate::commands::common_args::{parse_debug_mode, parse_vec3};
@@ -15,14 +15,13 @@ const TIME: &str = "Time";
 const SEQUENCE: &str = "Sequences";
 const SWEEP: &str = "Sweep and variants";
 const MEASURE: &str = "Measure and report";
-const REFINE: &str = "Refine a look";
 const DEBUG_LISTS: &str = "Debug, lists, GPU and schemas";
 
 /// Every `flint render` flag. Each help heading is its own flattened struct,
 /// and that is for the stack as much as for `--help`: in a debug build a
 /// derived `augment_args` is one frame of about 8 KB a flag, and the
 /// 130-flag struct this was needed 1.3 MB to parse any command line (#708).
-/// Keep a struct to a dozen or so flags; `main.rs`'s `stack_tests` hold the
+/// Keep a struct to a dozen or so flags; `lib.rs`'s `stack_tests` hold the
 /// whole parser to 1 MB.
 #[derive(clap::Args)]
 #[command(group(clap::ArgGroup::new("sequence").multiple(true).args(["frames", "mesh"])))]
@@ -96,6 +95,9 @@ pub struct RenderArgs {
     pub clock: ClockArgs,
 
     #[command(flatten)]
+    pub strip: StripArgs,
+
+    #[command(flatten)]
     pub seq: SequenceArgs,
 
     #[command(flatten)]
@@ -104,15 +106,18 @@ pub struct RenderArgs {
     #[command(flatten)]
     pub measure: MeasureArgs,
 
+    /// The flags packages add to `render` (#1572): the ai package's
+    /// `--ai-refine` group, here so its heading keeps its place in `--help`
+    /// (`flint_package::cli::flags`). A build without the package has none.
     #[command(flatten)]
-    pub refine: RefineArgs,
+    pub packages: flint_package::cli::render::RenderFlags,
 
     #[command(flatten)]
     pub debug: DebugArgs,
 
-    /// The per-effect flags `--set` and `--style` replaced, hidden.
+    /// The deprecated render mode (#746), hidden until #1036.
     #[command(flatten)]
-    pub legacy: super::render_post::LegacyPostArgs,
+    pub render_mode: super::render_post::RenderModeArgs,
 }
 
 /// What a render writes besides -o, and --watch.
@@ -144,7 +149,7 @@ pub struct OutputArgs {
     /// else loads the scene again on the same GPU. One line a render, with
     /// its time and any style error. Ctrl-C stops it
     #[arg(long,
-          conflicts_with_all = ["ai_refine", "list_gpus", "list_styles", "list_effects"])]
+          conflicts_with_all = ["list_gpus", "list_styles", "list_effects"])]
     pub watch: bool,
 }
 
@@ -325,6 +330,55 @@ pub struct ClockArgs {
     pub grain_time: Option<f32>,
 }
 
+/// `--strip` (#574): a span as one contact sheet, for a reviewer that can
+/// open a PNG but sees only a GIF's first frame.
+#[derive(clap::Args)]
+#[command(next_help_heading = TIME)]
+pub struct StripArgs {
+    /// With a --time span or list: write one PNG contact sheet of it to
+    /// --output (#574), a tile every --every seconds, each labelled with
+    /// its time. A span's end is a tile when an --every lands on it (0..8
+    /// --every 1 is 9 tiles). On the GIF's clock (--frame-step), and each
+    /// tile drawn as a first frame, so a tile is the pixels of --time
+    /// <its t> rendered alone at the tile's size. Tiles default to 640x360
+    #[arg(long, requires = "clock",
+          conflicts_with_all = ["sweep", "frames", "mesh", "variant", "variants"])]
+    pub strip: bool,
+
+    /// With --strip and a span: seconds of game time from one tile to the
+    /// next [default: 1]
+    #[arg(long, value_name = "SECONDS", requires = "strip", value_parser = parse_every)]
+    pub every: Option<f64>,
+
+    /// With --strip: tiles a row [default: the fewest that make the sheet
+    /// no taller than it is wide]
+    #[arg(long = "columns", visible_alias = "cols", requires = "strip",
+          value_parser = clap::value_parser!(u32).range(1..))]
+    pub columns: Option<u32>,
+
+    /// With --strip: `off` draws the tiles alone, no title and no times, 4
+    /// pixels apart with no border, so tile (c, r) of WxH starts at
+    /// (c*(W+4), r*(H+4))
+    #[arg(long, requires = "strip", value_enum, default_value_t = StripLabel::On)]
+    pub label: StripLabel,
+}
+
+/// `--label`: whether a strip writes what each tile is.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StripLabel {
+    On,
+    Off,
+}
+
+fn parse_every(text: &str) -> Result<f64, String> {
+    match text.parse::<f64>() {
+        Ok(every) if every.is_finite() && every > 0.0 => Ok(every),
+        _ => Err(format!(
+            "'{text}' isn't a strip's spacing: it's seconds, more than 0"
+        )),
+    }
+}
+
 /// A sequence of frames on one renderer: --frames or --mesh.
 #[derive(clap::Args)]
 #[command(next_help_heading = SEQUENCE)]
@@ -404,7 +458,9 @@ pub struct SweepArgs {
     /// `post.exposure=0.8,1.2` (a [post_process] field; split on `|` to sweep
     /// a vector), `look=ascii_noir,matrix`, or a Living Props knob,
     /// `wooze.glide=0,0.5,1` (#216: .amplitude, .step, .glide, .jitter and
-    /// .preset; it sets the scene's global value, and zones still apply).
+    /// .preset; it sets the scene's global value, and zones still apply), or
+    /// `living.echoes.spread=0,0.9,1.8` (#531: .count, .spread and .alpha,
+    /// each column drawing what the scene would with that `[living] echoes`).
     /// --width/--height size each cell. Give it twice for a grid (#358):
     /// the first key across, the second down
     #[arg(long, value_parser = super::sweep::parse_sweep, action = clap::ArgAction::Append,
@@ -436,13 +492,13 @@ pub struct SweepArgs {
     /// in one process on one GPU device
     #[arg(long, value_parser = super::variants::parse_variant,
           action = clap::ArgAction::Append, allow_hyphen_values = true,
-          conflicts_with_all = ["ai_refine", "frames", "mesh"])]
+          conflicts_with_all = ["frames", "mesh"])]
     pub variant: Vec<super::variants::Variant>,
 
     /// A file of variants (#291): `[[variant]]` tables of `label` and
     /// `flags` (a line, or an array of words), with an optional `title` and
     /// `zoom = ["X0,Y0,X1,Y1@N"]`. Its variants come before any --variant
-    #[arg(long, value_name = "FILE.toml", conflicts_with_all = ["ai_refine", "frames", "mesh"],
+    #[arg(long, value_name = "FILE.toml", conflicts_with_all = ["frames", "mesh"],
           help_heading = SWEEP)]
     pub variants: Option<String>,
 
@@ -514,46 +570,20 @@ pub struct MeasureArgs {
     /// Of a span, the last frame; not with a sweep or a sequence
     #[arg(long)]
     pub frame_capture: Option<String>,
-}
 
-/// `--ai-refine`: a look refined toward a reference.
-#[derive(clap::Args)]
-#[command(next_help_heading = REFINE)]
-pub struct RefineArgs {
-    /// Refine --look toward --reference (#357): an agent proposes edits,
-    /// each is rendered and measured, the best is kept while the distance
-    /// falls. Writes the refined look (--refine-out), a JSON log beside it
-    /// and a sheet of the rounds (-o). Calls go through the cost meter and
-    /// ledger (.flint/procgen_costs.json)
-    #[arg(long, requires_all = ["look", "reference"],
-          conflicts_with_all = ["sweep", "frames", "mesh"])]
-    pub ai_refine: bool,
-
-    /// Most refine rounds
-    #[arg(long, default_value_t = 4)]
-    pub refine_rounds: u32,
-
-    /// Candidates rendered a round
-    #[arg(long, default_value_t = 4)]
-    pub refine_candidates: usize,
-
-    /// Where the refined look goes [default: <look>_refined.look.toml
-    /// beside -o]; its log is the same path with .json
-    #[arg(long, value_name = "FILE.look.toml")]
-    pub refine_out: Option<String>,
-
-    /// Who proposes refine edits: `anthropic` (Claude; ANTHROPIC_API_KEY)
-    /// or `mock` (free, offline: walks the look's tune sweeps)
-    #[arg(long, default_value = "anthropic")]
-    pub ai_provider: String,
-
-    /// The Claude model for --ai-refine
+    /// Time the load (#1092): the scene read, the GPU device, the
+    /// renderer, every model, texture, pipeline and script, up to the first
+    /// capture. Prints a table of each stage's ms, share and count and the
+    /// five slowest assets by name; `--report json` carries it as `load`
     #[arg(long)]
-    pub ai_model: Option<String>,
+    pub load_report: bool,
 
-    /// Refuse any call that could take the run's spend past this (USD)
-    #[arg(long)]
-    pub max_cost: Option<f64>,
+    /// `--skip-pass LABEL` and `--repeat-pass LABEL:N` (#1317): draw a
+    /// part of the frame not at all, or N times, by its `--gpu-time` name,
+    /// so its cost shows on a GPU whose timestamps can't be read; with
+    /// `--gpu-time`, a repeated part's row grows N-fold
+    #[command(flatten)]
+    pub pass_knobs: flint_player::PassKnobArgs,
 }
 
 /// Debug views, the lists, the GPU and the schemas.

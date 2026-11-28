@@ -1,6 +1,8 @@
 # Physics and Runtime
 
-Flint's runtime layer transforms static scenes into interactive, playable experiences. The `flint-runtime` crate provides the game loop infrastructure, and `flint-physics` integrates the Rapier 3D physics engine for collision detection and character movement.
+> **Package:** `engine`: every game has it: the game loop, the events and the input. The physics sections say their own package ([Packages](packages.md)).
+
+Flint's runtime layer transforms static scenes into interactive, playable experiences. The `flint-runtime` crate provides the game loop infrastructure, and `flint-physics` (the physics package's crate, `packages/physics/`) integrates the Rapier 3D physics engine for collision detection and character movement.
 
 ## The Game Loop
 
@@ -17,11 +19,13 @@ The loop structure:
 7. **Run scripts** --- execute Rhai scripts (`on_update`, event callbacks), process deferred commands (audio, events)
 8. **Render** --- draw the frame with the current entity positions, HUD overlay (crosshair, interaction prompts)
 
-Scripts, audio, animation and particles implement the `RuntimeSystem` trait: `initialize()` when a scene is entered and `update()` once a frame. Nothing holds a list of them: the player calls each by its type, in the order above, and skips one the game state pauses (see [Game states](scripting.md#game-state-machine-api)). Physics is stepped at the fixed rate instead, by `PhysicsSystem::fixed_update(world, dt, events)`. Optional parts of the player, such as living props, are its subsystems ([ADR 0117](https://github.com/chrischaps/Flint/blob/main/docs/adr/0117-player-subsystems-and-one-game-step.md)).
+Scripts, audio, animation and particles implement the `RuntimeSystem` trait: `initialize()` when a scene is entered and `update()` once a frame. Nothing holds a list of them: the player calls each by its type, in the order above, and skips one the game state pauses (see [Game states](scripting.md#game-state-machine-api)). Physics is stepped at the fixed rate instead, by `PhysicsSystem::fixed_update(world, dt, events)`; a subsystem that pushes bodies once a step (a raycast vehicle's suspension) runs inside each step, after the sync-in and before Rapier's step, through `PhysicsSystem::fixed_update_in` and `Subsystem::fixed_update`, which finds physics in its context's resources (`flint_physics::of_mut(ctx.resources)`, #1616) ([ADR 0137](https://github.com/chrischaps/Flint/blob/main/docs/adr/0137-the-public-package-api.md), #1551), so it acts the same at 30 frames a second as at 144. Optional parts of the player, such as living props, are its subsystems ([ADR 0117](https://github.com/chrischaps/Flint/blob/main/docs/adr/0117-player-subsystems-and-one-game-step.md)).
 
 The frame's events live in one `EventBus`, which the player owns. Each fixed physics step pushes its collisions and triggers onto it, and player extensions, style changes and scripts' `fire_event` push their own; the frame hands the whole batch to scripts and audio before `on_update`. Clearing physics at a scene transition doesn't touch it: a script's event fired as it leaves reaches the next scene's scripts, and only the old scene's contacts are dropped.
 
 ## Physics with Rapier 3D
+
+> **Package:** `physics`: a standard package, in every game unless its `[packages]` says `physics = false`, and then no body falls, collides or is cast against and the player and CLI link no Rapier ([Packages](packages.md)).
 
 The `flint-physics` crate wraps Rapier 3D and bridges it to Flint's TOML-based component system:
 
@@ -29,7 +33,7 @@ The `flint-physics` crate wraps Rapier 3D and bridges it to Flint's TOML-based c
 - **PhysicsSync** --- reads `rigidbody` and `collider` components from entities and creates corresponding Rapier bodies. Static bodies for world geometry (walls, floors, furniture), kinematic bodies for the player.
 - **CharacterController** --- kinematic first-person movement with gravity, jumping, ground detection, and sprint
 
-## Physics Schemas
+### Physics Schemas
 
 Four component schemas define physics properties:
 
@@ -61,7 +65,17 @@ Four component schemas define physics properties:
 - `start_yaw`: the facing the scene starts with, degrees about +Y (0 faces +Z, 90 faces +X)
 - `look_sensitivity` (0.172 degrees per unit of raw mouse motion) and `pitch_limit` (80 degrees from level)
 - `gravity_scale` (1, times the physics world's gravity), `step_height` (0.5, the tallest ledge walked up; 0 turns it off), `snap_to_ground` (0.2; 0 turns it off)
-- `height` (the eye sits at 0.85 of it), and `radius` and `camera_mode`, which nothing reads yet
+- `height` (the eye sits at 0.85 of it). The capsule is the entity's `collider`, and the camera is first person: the `radius` and `camera_mode` fields went in #1212, and a scene that still writes one is told so (`unknown-field`, with why)
+
+**One player.** The player is the first entity by name with a `character_controller`; another one's controller is never read. A scene with two says so at load and in `flint check`:
+
+```text
+warning[second-player] entity 'zed' component 'character_controller': `hero` is the player (the first entity by name with a `character_controller`), so this one's controller is never read
+```
+
+A character a script walks needs no controller: `move_character(id, dx, dy, dz)` moves any entity's collider and slides it along what it meets.
+
+**The actions it reads** are `move_forward`, `move_backward`, `move_left`, `move_right`, `sprint` and `jump`. A game binds its own keys and pads to them in its input config ([Input Configuration Files](#input-configuration-files)); the names themselves are fixed ([ADR 0134](https://github.com/chrischaps/Flint/blob/main/docs/adr/0134-the-character-controller-stays-in-physics-with-fixed-action-names.md)).
 
 Mouse look and the jump press are taken once a frame, and the walk once a fixed step. So a turn is the same at 30, 60 or 144 frames a second, and a jump pressed on a frame that runs no physics step still jumps at the next one.
 
@@ -75,7 +89,7 @@ WARN warning[needs-component] entity 'wall' component 'collider': a collider wit
 
 **A value the physics cannot read is reported, then defaulted.** An unknown `body_type` makes a static body, an unknown `shape` a box and an unknown joint `type` a hinge, each with one warning naming the entity, the allowed values and the nearest one; a value of the wrong type (`friction = "low"`) takes the field's default the same way. Whole numbers are fine wherever a number is read: `move_speed = 8` is 8. See [Diagnostics while the game runs](schemas.md#diagnostics-while-the-game-runs).
 
-## Adding Physics to a Scene
+### Adding Physics to a Scene
 
 To make a scene playable, add physics components to entities:
 
@@ -112,7 +126,7 @@ Then play the scene:
 flint play my_scene.scene.toml
 ```
 
-## Joints
+### Joints
 
 Joints ([ADR 0069](https://github.com/chrischaps/Flint/blob/main/docs/adr/0069-physics-joints-and-world-space-bodies.md)) connect a **dynamic** body to a parent body so that Rapier
 supplies the secondary motion --- overshoot, settle, bounce --- while scripts
@@ -182,13 +196,13 @@ Rules that follow from the implementation:
 - `flint render` and the scene viewer do not simulate physics; a `joint`
   component is inert there and the authored rest pose is what renders.
 
-`examples/joint_test.scene.toml` is the reference bench: a hinged pendulum, a
+[`flint-examples/joint_test.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/joint_test.scene.toml) is the reference bench: a hinged pendulum, a
 sprung prismatic slider on a yawing kinematic base, a gimballed pod with a
 driven spherical motor, and a cylinder wheel.
 
 ![Joint test bench at rest: pendulum anchor and bob on the left, slider base and block in the middle, gimbal base and pod on the right, wheel on the floor](../images/joint-test-bench.png)
 
-## Scaled colliders
+### Scaled colliders
 
 A collider is the size its entity is drawn: `size` is multiplied by the
 entity's world scale, and so are `offset` and the `bounds` centre (points in
@@ -202,10 +216,15 @@ sphere, a rotated box) the shape takes the nearest it can, the largest axis
 for a sphere, and the engine warns once for the entity. A sheared matrix is
 still placed by its rotation alone, with a warning.
 
-A collider is made when its body is: a script's `set_scale` afterwards does
-not resize it.
+A scale that changes later is heard at the next physics step (#1221): a
+script's `set_scale` on a growing crate, or on a parent of the collider's
+entity, remakes the collider at the new size, its `offset` too, and wakes
+the body, so a ball resting on a crate that doubles is lifted onto its new
+top. A change under a part in a thousand from the size the shape was made
+at keeps the shape, and a `mesh` or `convex` remade at a scale another
+entity of its model already has takes that entity's shape.
 
-## Mesh and convex colliders
+### Mesh and convex colliders
 
 `shape = "mesh"` makes the collider from the triangles of the entity's
 model, from TOML alone:
@@ -234,8 +253,21 @@ Several entities of one model and one scale share one shape.
 - **`collider.model`** names a different model for the triangles, such as a
   low-poly collision model beside a detailed drawn one, or one for an entity
   that draws nothing.
-- **No triangles** (no model, a file that isn't found, a model made at
-  runtime by procgen) is a box of `size`, with a warning naming the entity.
+- **A procgen model** (a `specs/<name>.procgen.toml` names it) gives the
+  triangles its spec generated, the ones it draws, ahead of a file of the
+  same name. One the frame-budgeted queue makes later
+  (`ProcGenMode::Deferred`) is a box of `size` until it is made, without a
+  warning, and its collider is made again from it on the next frame.
+- **A runtime mesh** (`model.runtime = true`, from a game binary's
+  `upload_mesh_with(.., MeshOptions { ray_target: true })`) gives the
+  triangles the renderer keeps for ray targets, so `raycast()`, a body and
+  `raycast_meshes` all meet what draws. The game uploads after the scene's
+  bodies are made, so the collider is a box of `size` until the upload and
+  is made again on the frame after each one. A mesh uploaded without
+  `ray_target` keeps no triangles: the collider stays as it was, with a
+  warning.
+- **No triangles** (no model, a file that isn't found) is a box of `size`,
+  with a warning naming the entity.
 - `collider.offset` and `rotation` move and turn the triangles, and the
   entity's scale stretches them, exactly.
 - `get_collider_extents(id)` gives a mesh's or hull's box:
@@ -244,7 +276,7 @@ Several entities of one model and one scale share one shape.
 Terrain and swept splines make their own triangle colliders and need none of
 this.
 
-## Collision layers
+### Collision layers
 
 A game names its layers once, in its `flint.toml`:
 
@@ -276,12 +308,44 @@ mask = ["world", "enemy"]
 ```
 
 A collider that names no layer is on `default` and meets everything, as
-every collider did before layers. A name that is no layer is reported once
-(with the nearest) and read as `default` in `layer`, or left out of a
-`mask`. Terrain and spline colliders are on `default`, or on the layer their
-entity's `collider` table names. Layers are read when the body is made.
+every collider did before layers. A name that is no layer is read as
+`default` in `layer`, or left out of a `mask`, and is `bad-enum-value` with
+the nearest layer named. `flint check` and `flint validate` find it before
+the game runs, and the player says the same once when the body is made:
 
-`examples/collision_layers.scene.toml` is the bench: a glass tray on `glass`
+```text
+error[bad-enum-value] entity 'hero' collider.layer: "playr" is not a collision layer
+    hint: did you mean `player`?; it is read as `default`
+error[bad-enum-value] entity 'hero' collider.mask[1]: "pikcup" is not a collision layer
+    hint: did you mean `pickup`?; it is left out
+```
+
+A project with no `[project.physics]` has only `default`, so a collider
+naming any other layer is told the line to add to `flint.toml`. Terrain and spline colliders are on `default`, or on the layer their
+entity's `collider` table names.
+
+A layer or mask can change while the game runs, from the next physics
+step (#1221): a power-up that lets the player walk through walls, a corpse
+that stops blocking bullets. `set_collision_layer(id, "ghost")` and
+`set_collision_mask(id, ["world"])` write the collider's `layer` and
+`mask`, and a name that is no layer is a script error at the call; a
+`set_field(id, "collider", "layer", ..)` is heard too, and a bad name in it
+is reported once, as in the scene. A body at rest is woken, so it falls
+through what it no longer meets.
+
+```rhai
+fn on_trigger_enter(other) {
+    // The ghost potion: walls stop holding the player
+    set_collision_mask(get_entity("player"), ["default", "pickup"]);
+}
+```
+
+A step where nothing was written costs less than before: each collider's
+entity, and its ancestors, carry a write stamp (`FlintWorld::write_stamp`),
+and a collider whose stamps haven't moved isn't read at all. A dynamic
+body's own pose, written back each step, doesn't count.
+
+[`flint-examples/collision_layers.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/collision_layers.scene.toml) is the bench: a glass tray on `glass`
 whose mask meets only `default` holds the amber balls while the blue ones, on
 `ghost`, fall through it; beside it, green balls land on a barrel's
 `shape = "mesh"` collider where its staves are drawn and roll off the curve,
@@ -294,7 +358,7 @@ character's collider meets: a player whose mask leaves out `pickup` walks
 through pickups. `move_character(id, dx, dy, dz, mask)` moves against the
 layers of `mask` instead.
 
-## Raycasting
+### Raycasting
 
 The physics system provides raycasting for line-of-sight checks, hitscan weapons, and interaction targeting. `PhysicsSystem::raycast()` casts a ray through the Rapier collision world and returns the first hit, and `raycast_masked()` meets only the colliders on a layer of a `LayerMask` (`PhysicsSystem::layer_mask(&["world", "enemy"])`):
 
@@ -310,6 +374,50 @@ pub struct EntityRaycastHit {
 The function resolves Rapier collider handles back to Flint `EntityId`s through the collider-to-entity map maintained by `PhysicsSync` (a map each way, so a hit or a contact finds its entity at once). An optional `exclude_entity` parameter lets callers exclude a specific entity (typically the shooter) from the results. A ray is on every layer: a collider's own mask doesn't keep it from a ray, only the ray's mask does.
 
 Raycasting is exposed to scripts via the `raycast()` function, whose eighth argument is a mask: a layer's name or an array of names (`raycast(x, y, z, dx, dy, dz, 50.0, ["world", "enemy"])`; an unknown name is a script error naming the nearest). `collision_layers()` lists the names. See [Scripting: Physics API](scripting.md#physics-api) for the script-level interface and examples.
+
+### Navigation
+
+A script can ask for the way from one point of a scene to another and walk it (#969, [ADR 0130](https://github.com/chrischaps/Flint/blob/main/docs/adr/0130-navigation-is-a-lazy-grid-of-floors.md)). `find_path` answers with points on the floor, round walls and up ramps and steps; `move_along_path` walks an entity along them:
+
+```rhai
+let path = [];
+
+fn on_update() {
+    let me = self_entity();
+    if path.is_empty() {
+        let p = get_position(me);
+        let to = get_position(get_entity("lantern"));
+        path = find_path(p.x, p.y, p.z, to.x, to.y, to.z);
+    }
+    let step = move_along_path(me, path, 2.5);   // metres a second
+    if step.arrived {
+        path = [];
+    }
+}
+```
+
+**What is walkable** is read from the fixed colliders: the tops of static bodies, terrain and spline roads that face up no steeper than the agent's slope, with room above them for the agent. The scene is a grid of columns, 0.25 m square by default, and a column holds every floor an agent fits on there, so a deck and the road under it are both walkable. A floor is joined to its neighbour's when the two are within a step of each other. Anything with no collider, or with a kinematic or dynamic body (a door, a lift, a crate that can be pushed, another agent), is not on the grid: a path goes straight through a closed door, and agents don't avoid each other.
+
+**The agent** is 0.8 m across and 1.8 m tall, climbs 0.35 m steps and stands on slopes up to 45 degrees. An opts map as the seventh argument describes another: `find_path(x, y, z, tx, ty, tz, #{ radius: 0.25, height: 1.0 })` for a small creature. Its keys are `radius`, `height`, `step` (metres), `max_slope` (degrees), `cell` (the grid's, which must be under the agent's diameter; left out, it follows a small radius down) and `max_nodes` (how many columns a search may visit, 40 000 by default). Settings that make no grid (a negative radius, a cell as wide as the agent) are a script error; an unknown key is ignored with a warning, as in every opts map.
+
+**Where a point stands**: on the highest floor no more than a step above it and no more than the agent's height below, so an entity's feet, its middle or its eyes all find the floor under it. A point with no floor under it (inside a wall's margin) takes the nearest within about a metre. The path's first point is where `from` stands and its last where `to` does; between them are only the corners, and the foot and top of each ramp, since a straight leg is kept only while the floor under it stays within 0.1 m of its height. `[]` means no way: either point is on no floor, nothing joins them, or the search visited `max_nodes` columns first.
+
+**Walking**: `move_along_path(entity, path, speed)` moves the entity `speed * delta_time()` metres along the path, keeping the height above it the entity started at (an entity whose middle is 0.75 m up stays 0.75 m above the path, up a ramp too). It sets the position and doesn't collide: the path already keeps it off what is fixed. It returns `#{x, y, z, dir_x, dir_z, next, remaining, arrived}`: where it is, the way it went this frame (for turning a model: `atan2(dir_x, dir_z)` is its yaw), the index of the point it walks to (draw the rest of the way from there), the metres left, and whether it is at the end. Hand it a new path and it starts again from that path's second point.
+
+**What it costs**: the grid is baked a 16 x 16 tile at a time, when a search first reaches it, and baked again when a static collider comes or goes. In a release build a room or garden's first search costs a few milliseconds, and later ones well under one; in a debug build the first can take most of a second. A scene that would rather pay at load asks once in `on_init`. A search round a wall hundreds of metres long needs a larger `max_nodes`, or a coarser `cell`.
+
+[`flint-examples/nav_lamplighter.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/nav_lamplighter.scene.toml) is the whole of it: a lamplighter walks round two hedges and up a terrace's ramp to light four lanterns, drawing the way ahead with `draw_world_line`, and passes `flint playtest` when the last is lit.
+
+<!-- script-api:begin module:nav -->
+<!-- Generated by `flint script api --book` from the engine's declarations (crates/flint-script/src/api/, or the ScriptModule of a feature that owns its module): edit the doc there, not here. CI's headless job runs --check-book. -->
+
+| Function | Returns | Description |
+|---|---|---|
+| `find_path(from_x: num, from_y: num, from_z: num, to_x: num, to_y: num, to_z: num)` | `array`: \[`#{x, y, z}`, ...\] on the floor, the first where \`from\` stands and the last where \`to\` does; \[\] when either is on no floor, no way joins them, or there is no physics | The way from one point to another over the floors the scene's fixed colliders make, for an agent 0.8 m across and 1.8 m tall that climbs 0.35 m steps and 45-degree slopes. |
+| `find_path(from_x: num, from_y: num, from_z: num, to_x: num, to_y: num, to_z: num, opts: map)` | `array`: \[`#{x, y, z}`, ...\] on the floor, the first where \`from\` stands and the last where \`to\` does; \[\] when either is on no floor, no way joins them, or there is no physics | \``find_path`\` for the agent \`opts\` describes: \`radius\`, \`height\`, \`step\` (metres), \``max_slope`\` (degrees), \`cell\` (the grid's, metres, under the agent's diameter) and \``max_nodes`\` (the most cells a search visits). |
+| `move_along_path(id: entity, path: array, speed: num)` | `map`: `#{x, y, z, dir_x, dir_z, next, remaining, arrived}`: where it is now, the way it went this frame (0, 0 once arrived), the index of the point it walks to, metres of path left, and whether it is at the end | Walk the entity \`speed\` metres a second along a path from \``find_path`\`, keeping the height above it it started at; a new path starts again from its second point. |
+
+<!-- script-api:end -->
 
 ## Input System
 
@@ -420,7 +528,7 @@ type = "key"
 code = "Escape"
 ```
 
-`examples/showcase_crucible.scene.toml` binds it this way through `examples/input_showcase.toml`, and Escape opens its pause screen. An Escape from `--input-script` never quits the player, bound or not.
+[`flint-examples/showcase_crucible.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/showcase_crucible.scene.toml) binds it this way through [`flint-examples/input_showcase.toml`](https://github.com/chrischaps/flint-examples/blob/main/input_showcase.toml), and Escape opens its pause screen. An Escape from `--input-script` never quits the player, bound or not.
 
 A game that takes Escape takes its player's way out with it, so it offers its own: an EXIT row on the title screen and the pause menu that calls `quit_game()` (#659). The run ends as closing the window ends it, with saves flushed and exit code 0. The crucible's pause screen reads Q for it:
 
@@ -480,6 +588,8 @@ Bindings can be remapped at runtime from Rust (scripts have no rebinding functio
 4. User overrides are automatically saved to `<config>/flint/input_{game_id}.toml`, or back to the project-local `.flint/input.user.toml` if that's the one that was loaded. The user override is looked up once the game default has set `game_id`, so a game's rebinds are found on the next start
 
 ## Runtime Physics Updates
+
+> **Package:** `physics`.
 
 The physics system handles several runtime updates beyond the core simulation:
 

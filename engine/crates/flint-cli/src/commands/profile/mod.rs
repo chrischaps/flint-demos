@@ -18,17 +18,20 @@
 //! Every view answers the global `--json` with one document carrying the
 //! numbers its text shows. Frames are named by the trace's own frame index
 //! (each scope's `frame`, what Perfetto shows in its args).
+//!
+//! The file is read by `commands::trace`, the profiler tab's reader too
+//! (#1287): the same frames, parents, coverage and `hitch`, and `explain`'s
+//! answer is the tab's [`crate::commands::trace::profile::Profile::carrier`].
 
 mod diff;
-mod explain;
+pub(crate) mod explain;
 mod frame_tree;
-pub(crate) mod read;
 pub(crate) mod stats;
 mod top;
 
+use crate::commands::trace::{FrameSpan, Trace};
 use anyhow::{bail, Result};
 use clap::{Args, Subcommand, ValueEnum};
-use read::Trace;
 use std::path::PathBuf;
 
 #[derive(Args)]
@@ -92,8 +95,9 @@ pub enum TopSort {
 pub struct FrameArgs {
     /// The trace
     pub trace: PathBuf,
-    /// The frame: its index, `worst` (the longest) or `hitch` (the last
-    /// hitch the detector found: the one a `--trace-on-hitch` file was saved for)
+    /// The frame: its index, `worst` (the longest) or `hitch` (the one a
+    /// `--trace-on-hitch` file was saved for, else the worst hitch the
+    /// detector found; the profiler tab's default too)
     pub frame: String,
     /// Leave out scopes shorter than this (each parent says how many it
     /// left out and their time)
@@ -143,42 +147,50 @@ pub fn run(args: ProfileArgs) -> Result<()> {
     }
 }
 
-/// Which frame a view asked for, as a position in `trace.frames`.
+/// Which frame a view asked for, as a position in `trace.frames`: always
+/// one the scopes cover.
 pub(crate) fn pick_frame(trace: &Trace, which: &str) -> Result<usize> {
     let worst = || {
-        (0..trace.frames.len())
-            .max_by(|&a, &b| trace.frames[a].dur_ns.cmp(&trace.frames[b].dur_ns))
+        trace
+            .worst_frame()
             .expect("a trace with scopes has a frame")
     };
     let held = || {
+        let f = trace.covered_frames();
         let (a, b) = (
-            trace.frames.first().map_or(0, |f| f.frame),
-            trace.frames.last().map_or(0, |f| f.frame),
+            f.first().map_or(0, |f| f.frame),
+            f.last().map_or(0, |f| f.frame),
         );
         format!("frames {a}..{b}")
     };
     match which {
         "worst" => Ok(worst()),
-        "hitch" => {
-            if let Some(pos) = trace.hitch_frames().into_iter().flatten().next_back() {
-                return Ok(pos);
-            }
+        // The profiler tab's frame too (#1289): the hitch a
+        // `--trace-on-hitch` file was saved for, else the worst, of those
+        // the scopes cover (#1288)
+        "hitch" => trace.meant_hitch_frame().ok_or_else(|| {
             let w = worst();
-            bail!(
+            anyhow::anyhow!(
                 "{} holds no hitch the detector found; its worst frame is {} ({:.1} ms): \
                  ask for `worst`",
                 trace.path,
                 trace.frames[w].frame,
                 trace.frames[w].ms()
             )
-        }
+        }),
         n => {
             let Ok(n) = n.parse::<u32>() else {
                 bail!("`{n}` is not a frame: give a frame index, `worst` or `hitch`");
             };
-            trace.position(n).ok_or_else(|| {
-                anyhow::anyhow!("frame {n} is not in {}: it holds {}", trace.path, held())
-            })
+            match (trace.position(n), &trace.coverage) {
+                (Some(pos), Some(c)) if pos < c.first => bail!(
+                    "frame {n} is in {} but before its scopes begin: {}",
+                    trace.path,
+                    c.line(&trace.frames)
+                ),
+                (Some(pos), _) => Ok(pos),
+                (None, _) => bail!("frame {n} is not in {}: it holds {}", trace.path, held()),
+            }
         }
     }
 }
@@ -229,7 +241,29 @@ pub(crate) fn about(trace: &Trace) -> String {
     if let Some(reason) = trace.header_str("reason") {
         line.push_str(&format!("\n  written for {reason}"));
     }
+    if let Some(c) = &trace.coverage {
+        line.push_str(&format!("\n  {}", c.line(&trace.frames)));
+    }
     line
+}
+
+/// What the scopes cover, for the JSON (`null` when they cover it all).
+pub(crate) fn coverage_json(trace: &Trace) -> serde_json::Value {
+    let Some(c) = &trace.coverage else {
+        return serde_json::Value::Null;
+    };
+    let first = |f: &[FrameSpan]| f.first().map(|f| f.frame);
+    let last = |f: &[FrameSpan]| f.last().map(|f| f.frame);
+    let covered = trace.covered_frames();
+    serde_json::json!({
+        "line": c.line(&trace.frames),
+        "from_ms": stats::round(c.from_ns as f64 / 1e6),
+        "threads": c.threads,
+        "covered_s": stats::round(c.covered_s),
+        "window_s": c.window_s,
+        "frames": { "first": first(covered), "last": last(covered), "count": covered.len() },
+        "in_file": { "first": first(&trace.frames), "last": last(&trace.frames), "count": trace.frames.len() },
+    })
 }
 
 /// The header fields every JSON document carries.
@@ -248,9 +282,11 @@ pub(crate) fn about_json(trace: &Trace) -> serde_json::Value {
         "build": pick("build"),
         "adapter": pick("adapter"),
         "engine_commit": pick("engine_commit"),
-        "frames": trace.frames.len(),
+        "project_commit": pick("project_commit"),
+        "frames": trace.covered().len(),
         "frames_from_scopes": trace.frames_derived,
         "threads": trace.thread_names(),
+        "coverage": coverage_json(trace),
     })
 }
 

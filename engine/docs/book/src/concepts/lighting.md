@@ -1,5 +1,7 @@
 # Lighting
 
+> **Package:** `engine`, the kernel: every game has it ([Packages](packages.md)).
+
 Lights in Flint are ordinary entities with a `light` component. The renderer reads them every frame, sorts them by name so the shadow-casting sun is stable across reloads, and feeds them to the PBR shader alongside a set of scene-wide shading levers authored in the `[environment]` block. This page owns all of that: the light component, cascaded and contact-hardening shadows, area lights, and the "clay look" levers.
 
 ## The Light Component
@@ -32,7 +34,7 @@ source_radius = 0.1
 
 Point and spot lights sit at their entity's world position, so they follow transform hierarchies and animation like any other entity. Directional lights ignore position.
 
-**Direction follows rotation when it isn't written** (#682). A light with no `direction` shines down its entity's own -Y axis, turned by the entity's rotation and every parent's: a spot light under a hand, a car or a swinging lamp turns with it. Unturned, a spot points straight down and a directional light is a sun overhead. A `direction` that is written is world space and stays put whatever the entity does, as it always has. `examples/swinging_lamp.scene.toml` hangs a lamp on an arm a script swings, and its beam sweeps the yard with it.
+**Direction follows rotation when it isn't written** (#682). A light with no `direction` shines down its entity's own -Y axis, turned by the entity's rotation and every parent's: a spot light under a hand, a car or a swinging lamp turns with it. Unturned, a spot points straight down and a directional light is a sun overhead. A `direction` that is written is world space and stays put whatever the entity does, as it always has. [`flint-examples/swinging_lamp.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/swinging_lamp.scene.toml) hangs a lamp on an arm a script swings, and its beam sweeps the yard with it.
 
 ```toml
 [entities.arm.transform]
@@ -63,7 +65,7 @@ outer_angle_deg = 23
 | `outer_angle_deg` | spot | f32 | about 28.6 | Cone edge half-angle, degrees (0 to 90). Wins over `outer_angle` |
 | `inner_angle` | spot | f32 | `0.3` | The older form, radians; read when `inner_angle_deg` is unset |
 | `outer_angle` | spot | f32 | `0.5` | The older form, radians; read when `outer_angle_deg` is unset |
-| `cast_shadows` | spot | bool | `false` | The spot casts a shadow from a shadow map of its own, softened by `source_radius`; one spot casts, the first by name that asks ([Spot light shadows](#spot-light-shadows)) |
+| `cast_shadows` | spot, point | bool | `false` | The light casts a shadow from a shadow map of its own (a cube of six for a point light), softened by `source_radius`; one spot and one point light cast, the first of each by name that asks ([Spot light shadows](#spot-light-shadows), [Point light shadows](#point-light-shadows)) |
 | `volumetric_intensity` | directional | f32 | `0.0` | God-ray strength for this light; see [Post-Processing](post-processing.md#volumetric-lighting-god-rays) |
 | `volumetric_color` | directional | [f32; 3] | light color | Tint of the shafts |
 
@@ -92,6 +94,15 @@ The second line matters most: a scene whose only light is misspelled used to com
 **A light is the `light` table and no other.** Nothing reads `[entities.sun.directional_light]` or `[entities.lamp.point_light]`: a scene whose only lights are spelled that way is lit by the built-in key and fill described below, and looks plausible enough that the mistake can live for a long time (about forty of the engine's own examples carried it until #681). To turn one into a real light, name the table `light`, add `type = "directional"`, and check `direction`: it points *toward* the light, so a sun written as the way its rays travel, `[-0.5, -0.6, -0.3]`, becomes `[0.5, 0.6, 0.3]`.
 
 Limits: the shader takes 4 directional, 16 point and 8 spot lights. Past that, it keeps the strongest directional lights by `intensity`, and the point and spot lights **nearest the camera**, chosen again each frame (and for each [comic panel](comic-panels.md)'s camera), so a street of lamps lights the stretch you're looking at; each light left out is named once a scene (`light-cap`, above). Under the cap every light is drawn in name order, exactly as before. Only one directional light casts cascaded shadows: the one with the highest `intensity`, with entity-name order breaking ties ([ADR 0045](https://github.com/chrischaps/Flint/blob/main/docs/adr/0045-deterministic-shadow-caster-order.md)), so a fill light can never steal the sun's shadows because of how it was named. If no scene light exists at all, the renderer falls back to a built-in warm key light and cool fill, unless the scene says `default_lights = false` in [`[environment]`](#the-environment-block).
+
+### Grass and water
+
+Point and spot lights reach [grass](grass-ground.md) and the [ocean](ocean.md) as they reach meshes and terrain (#1048): a lantern in a meadow lights the blades around it, and a lamp over a harbour lays its light on the water. Before, both shaders read only the sun, so the pool of a lamp stopped at the grass line and the waterline. Each takes the same falloff, `source_radius` distance, cone and casting spot's shadow as a mesh, and shades in its own look:
+
+- **Grass**: a wrapped diffuse (light from low beside a blade still reaches it, as light through a blade would), divided by pi like the ground's, so a pool runs on from the ground into the grass at the brightness it has on the ground, plus the glow of tips with the lamp behind them, as the sun's backlight does.
+- **Water**: the sun's cel glint from each lamp, inside a wider band of the lamp's colour, so its reflection breaks into a streak of hard sparkles on the swell; the lamp's light scattered in the surface (the water's own colour, foam brightest) and glowing through the wave flanks facing the eye. The glint is weighted by Fresnel, as the sun's is, and laid over the sky's reflection.
+
+With no point or spot light in a scene, grass and water draw exactly what they drew before. [`flint-examples/woozy_grove_grass.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/woozy_grove_grass.scene.toml)'s lantern now lights the grass under it.
 
 ## Area Lights
 
@@ -143,15 +154,48 @@ cast_shadows = true
 
 ![A figure and a floating ball under one spot light, each with its own shadow](../images/spot-shadow.png)
 
-*`examples/spot_shadow.scene.toml`: the only light is the spot. The figure's feet meet their shadow; the ball, a metre up, casts a wider and softer one.*
+*[`flint-examples/spot_shadow.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/spot_shadow.scene.toml): the only light is the spot. The figure's feet meet their shadow; the ball, a metre up, casts a wider and softer one.*
 
 - **One spot casts**: the first by entity name that asks. Another spot that asks lights without a shadow and says so once (`shadow-cap`). It must be among the 8 spots the frame draws, and give light.
 - **It works with or without a sun.** The spot's map is the last layer of the cascades' texture, drawn from the light down its axis out to its `range`, and covering its cone up to 80 degrees from the axis. A wider cone is shadowed out to 80 degrees and lit past it.
 - **Softness is `source_radius`**, the size of the lamp in metres, as `angular_size` is the sun's: a blocker search finds how far the caster is from what it shadows, and the penumbra widens with that gap (PCSS). The kernel turns a little each pixel, so its edge is a fine grain rather than rings. `source_radius = 0` is a hard 3x3 PCF shadow.
-- **What it shadows**: meshes, skinned meshes and terrain receive it. Grass and the ocean take no spot light at all yet (#1048), so they take no spot shadow either; grass doesn't cast into it.
+- **What it shadows**: meshes, skinned meshes, terrain, grass and the ocean receive it (grass and water since #1048, [Grass and water](#grass-and-water)); grass doesn't cast into it.
 - **Off** the same ways as every shadow: `--no-shadows`, F4, `[environment] shadows = false`, the quality tier's `shadows`. `material.cast_shadows = false` keeps a mesh out of the spot's map as it does out of the cascades.
-- **Cost**: one more depth pass over the casters in the spot's view, the filter on the pixels the spot lights (it is skipped outside the cone and past `range`), and one more layer of the texture (16 MB at the default 2048 texels, allocated whether or not a scene uses it). `examples/spot_shadow.scene.toml` at 1920 x 1080 on an RTX 4070 (debug build, `--gpu-time 240`, p50): the depth pass 0.024 ms, the scene pass 0.075 ms without the shadow and 0.316 ms with it, so about 0.26 ms a frame. A scene with no spot asking draws exactly what it drew before.
-- **Point lights cast no shadow yet.** A point light with `cast_shadows = true` lights without one and says so; cube shadow maps are #1112. The strongest directional light casts the cascades whatever `cast_shadows` says, and a `false` on it is said once too.
+- **Cost**: one more depth pass over the casters in the spot's view, the filter on the pixels the spot lights (it is skipped outside the cone and past `range`), and one more layer of the texture (16 MB at the default 2048 texels, allocated whether or not a scene uses it). [`flint-examples/spot_shadow.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/spot_shadow.scene.toml) at 1920 x 1080 on an RTX 4070 (debug build, `--gpu-time 240`, p50): the depth pass 0.024 ms, the scene pass 0.075 ms without the shadow and 0.316 ms with it, so about 0.26 ms a frame. A scene with no spot asking draws exactly what it drew before.
+- **Point lights cast too**, from a cube ([Point light shadows](#point-light-shadows), next). The strongest directional light casts the cascades whatever `cast_shadows` says, and a `false` on it is said once.
+
+### Point light shadows
+
+A point light with **`cast_shadows = true`** casts a shadow every way at once (#1112, [ADR 0132](https://github.com/chrischaps/Flint/blob/main/docs/adr/0132-one-point-light-shadow-as-a-cube-atlas-layer.md)): a lantern on a table throws the table's shadow onto the floor on every side of it, and the cup beside the lantern throws its own across the tabletop. A spot can't stand in for that: whatever falls outside its cone goes unlit.
+
+```toml
+[entities.lantern_light.transform]
+position = [0.0, 0.94, 0.0]
+
+[entities.lantern_light.light]
+type = "point"
+color = [1.0, 0.72, 0.42]
+intensity = 9.0
+range = 9.0
+source_radius = 0.03     # a small flame: sharp near what casts, softer further off
+cast_shadows = true
+
+# The lantern's own glass and cap would shadow the whole room: keep them out
+[entities.lantern_cap.material]
+cast_shadows = false
+```
+
+![A lantern on a table, its light thrown onto the floor everywhere but under the table, and a cup's shadow across the top](../images/point-shadow.png)
+
+*A lantern on a table, with and without `cast_shadows`: the table top hides the floor around it on every side; the stool, in the table's shadow line, goes dark; the crate's top, just outside it, stays lit.*
+
+- **One point light casts**: the first by entity name that asks. Another point light that asks lights without a shadow and says so once (`shadow-cap`). It is a budget of its own: one spot and one point light can both cast. It must be among the 16 point lights the frame draws, and give light.
+- **The lamp's own body casts too.** A light inside a mesh (a lantern's glass, a bulb's shade) is shadowed by it everywhere. Give those parts `material.cast_shadows = false`; what's within a few centimetres of the light (its near plane, `range * 0.004`, at least 2 cm) is never drawn into the map.
+- **Six faces in one layer.** The map is a cube, one perspective down each axis out to the light's `range`, laid side by side in one more layer of the shadow texture, each face a third of `shadow_resolution` wide (682 texels at the default 2048). Each face reaches a little past its quarter turn, so a soft shadow that crosses from one face to the next has no seam.
+- **Softness is `source_radius`**, as for a spot: PCSS, the kernel turned a little each pixel; `0` is a hard 3x3 PCF shadow.
+- **What it shadows**: meshes, skinned meshes, terrain, grass and the ocean receive it; grass doesn't cast into it.
+- **Off** the same ways as every shadow: `--no-shadows`, F4, `[environment] shadows = false`, the quality tier's `shadows`.
+- **Cost**: one more pass over the casters near the lamp, each drawn once for each face it falls in, the filter on the pixels inside the light's `range`, and one more layer of the texture (16 MB at the default 2048 texels, allocated whether or not a scene uses it). The lantern above at 1920 x 1080 on an RTX 4070 (debug build, `--gpu-time 240`, p50): the depth pass 0.011 ms, the scene pass 0.089 ms without the shadow and 0.518 ms with it, about 0.43 ms a frame, since every pixel is within the lamp's `range` (a spot's filter runs only inside its cone). A scene with no point light asking draws exactly what it drew before.
 
 ## The `[environment]` Block
 
@@ -203,7 +247,7 @@ emissive_scale = 3.0
 
 ![An ambient-only scene with unlit bars](../images/unlit-ambient.png)
 
-*`examples/unlit_ambient.scene.toml`: props lit by the ambient alone, no shadow pass, and three unlit bars, two of them blooming.*
+*[`flint-examples/unlit_ambient.scene.toml`](https://github.com/chrischaps/flint-examples/blob/main/unlit_ambient.scene.toml): props lit by the ambient alone, no shadow pass, and three unlit bars, two of them blooming.*
 
 How they combine in the shader: hemisphere ambient interpolates between the two colors by the surface normal's Y. Diffuse wrap replaces the raw `n·l` term; Oren-Nayar scales the diffuse magnitude; the Charlie sheen adds a rim lobe on top. The three are orthogonal, and when all are zero the shader takes the original code path. The wrap and Oren-Nayar values ride the `w` components of the ambient uniforms encoded as `1 + value`, which is why a stale or default uniform (w = 0) still means "off".
 

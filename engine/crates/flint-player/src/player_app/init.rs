@@ -6,7 +6,6 @@
 
 use super::input_config::{read_user_override_file, resolve_input_paths, resolve_user_override};
 use super::scene_loading;
-use super::scene_loading::load_particle_textures_from_world;
 use super::state::{AssetSources, InputLayers};
 #[cfg(target_os = "android")]
 use super::AndroidGamepadTracker;
@@ -57,6 +56,14 @@ impl PlayerApp {
             if let Some(missing) = dump.and_then(|d| d.missing()) {
                 return Some(missing);
             }
+            // `--expression-listen`'s port, taken when it opened (#584)
+            let feed = self
+                .core
+                .subsystems
+                .find::<super::expression_feed::ExpressionSubsystem>();
+            if let Some(failure) = feed.and_then(|f| f.failure()) {
+                return Some(failure);
+            }
         }
         if self.launch.strict_scripts {
             if let Some(failure) = self.core.script.errors().strict_failure() {
@@ -76,8 +83,17 @@ impl PlayerApp {
         if let Some(failure) = self.frame_captures.failure() {
             return Some(failure);
         }
+        // A recording that stopped (#583)
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(failure) = self.frame_grabs.failure() {
+            return Some(failure);
+        }
         // A trace that couldn't be written (#1097)
         if let Some(failure) = self.trace_failure() {
+            return Some(failure);
+        }
+        // `--perf-report` that couldn't be written (#1093)
+        if let Some(failure) = self.perf_report_failure() {
             return Some(failure);
         }
         // `--max-hitches` and `--max-hitches-startup` (#1079)
@@ -97,7 +113,12 @@ impl PlayerApp {
             fullscreen,
             input_config_override,
             scene_input_config,
-            AudioSystem::new(),
+            // Opening the sound device can take a second (#1092)
+            flint_core::load_report::timed(
+                flint_core::load_report::Stage::AudioDevice,
+                String::new,
+                AudioSystem::new,
+            ),
         )
     }
 
@@ -119,8 +140,17 @@ impl PlayerApp {
         // Before the file source may be final (the web installs its bundle
         // later): `refresh_project` asks again when the scene loads.
         let project = flint_core::project::Project::for_scene(Path::new(&scene_path));
+        let mut core = super::GameCore::new(world, scene_path, project);
+        // The run's debug HUD, when the launcher lists the package (#1559),
+        // and the F3/F4 panels with it, lent to every subsystem through its
+        // context's resources (ADR 0137, #1550): a capture has neither
+        let debug = crate::packages::registry().hud().map(|make| {
+            core.resources
+                .insert(flint_package::panels::DebugPanels::default());
+            make()
+        });
         Self {
-            core: super::GameCore::new(world, scene_path, project),
+            core,
             input: InputState::new(),
             audio,
             launch: LaunchOptions {
@@ -138,17 +168,23 @@ impl PlayerApp {
             style: Default::default(),
             quality: Default::default(),
             frame_pacer: None,
-            skeletal_entity_assets: HashMap::new(),
-            hud: Default::default(),
-            assets: AssetSources::from_working_dir(),
+            scene_models: None,
+            hud: super::state::Hud {
+                debug,
+                ..Default::default()
+            },
+            assets: AssetSources::default(),
             focus: Default::default(),
             post: Default::default(),
             audio_vfs_generation: flint_core::vfs::generation(),
             capture: CaptureConfig::default(),
             frame_captures: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            frame_grabs: Default::default(),
             outcome: Default::default(),
             #[cfg(test)]
             test_gpu: None,
+            offscreen: None,
             input_layers: InputLayers::new(input_config_override),
             gilrs: None,
             pad_rumble: flint_runtime::PadRumble::new(),
@@ -156,14 +192,13 @@ impl PlayerApp {
             saves: Default::default(),
             transition_phase: TransitionPhase::Idle,
             schema_dirs: Default::default(),
+            packages_held: false,
             schemas: Default::default(),
-            terrain: None,
             scene_binding: None,
-            #[cfg(feature = "debug-hud")]
-            debug_panels: Vec::new(),
             particles_render_enabled: true,
             stats: Default::default(),
             loaded_chunks: HashMap::new(),
+            late_models: Default::default(),
             #[cfg(target_os = "android")]
             android_gamepad: AndroidGamepadTracker::new(),
             #[cfg(target_os = "android")]
@@ -185,8 +220,8 @@ impl PlayerApp {
     pub fn add_extension(&mut self, mut extension: Box<dyn crate::extension::PlayerExtension>) {
         extension.register_script_api(self.core.script.rhai_engine_mut());
         extension.declare_script_api(&mut self.core.script.script_api());
-        #[cfg(feature = "procgen")]
-        extension.register_generators(self.core.procgen_resolver.registry_mut());
+        // A package's registration points for a game (procgen's generators)
+        extension.resources(&mut self.core.resources);
         // The game's own script modules (#754): declared, and enabled for
         // the run beside whatever the scene's subsystems enable
         for module in extension.script_modules() {
@@ -200,9 +235,13 @@ impl PlayerApp {
         }
         // The game's Rust styles (#419), before any scene's tables are read
         for descriptor in extension.styles() {
-            if let Err(e) = flint_render::stylize::register(descriptor) {
+            if let Err(e) = self.core.styles.register(descriptor) {
                 tracing::error!("player extension style: {e}");
             }
+        }
+        // A renderer made already draws them from now on
+        if let Some(renderer) = self.scene_renderer.as_mut() {
+            renderer.set_styles(self.core.styles.clone());
         }
         self.extensions.push(extension);
         // A late extension still gets its `fonts` hook.
@@ -211,23 +250,7 @@ impl PlayerApp {
             self.refresh_project_fonts();
         }
         // And its debug panels, before the next scene load builds them again.
-        #[cfg(feature = "debug-hud")]
         self.create_extension_debug_panels();
-    }
-
-    /// Give the procgen resolver a disk tier (#181). The resolver is
-    /// rebuilt around it, and its generators move across, built-ins and the
-    /// ones extensions registered alike (#195).
-    #[cfg(feature = "procgen")]
-    pub(super) fn use_procgen_disk(&mut self, disk: flint_procgen::DiskCacheConfig) {
-        let registry = std::mem::take(self.core.procgen_resolver.registry_mut());
-        self.core.procgen_resolver = flint_procgen::ProcGenResolver::with_registry(
-            flint_procgen::ProcGenCacheConfig {
-                disk: Some(disk),
-                ..Default::default()
-            },
-            registry,
-        );
     }
 
     /// A handle on the camera scripts' `world_to_screen` uses, for native
@@ -278,37 +301,39 @@ impl PlayerApp {
 
         self.scene.camera = scene_file.camera.clone();
         // User styles first: the post_process tables are read against the
-        // registry, and a table for an unloaded style is dropped
+        // registry, and a table for an unloaded style is dropped. The
+        // scene's styles in place of the last scene's (#742): the game's
+        // kept, and a user style only another scene could see gone
         let scope = self.asset_scope();
-        let binding = flint_render::SceneBinding::new(scope).with_environment(env);
+        let binding =
+            flint_render::SceneBinding::over(scope, &self.core.styles).with_environment(env);
         for message in binding.style_messages() {
             tracing::warn!("{message}");
         }
+        self.core.styles = binding.styles().clone();
         self.scene_binding = Some(binding);
-        // Living props' tables, with the preset `[wooze] preset` names
-        // filled in (it can set the shading boil in `[post_process]` too).
-        // `flint_scene::load_scene` did this until #686; a host that has
-        // already run `flint_procgen::settle_scene` loses nothing by it,
-        // since a preset that has been filled in is no longer named. On a
-        // copy of the tables: this takes the scene by reference.
-        // A build without the `living` feature (#754) reads neither table.
-        #[cfg(feature = "living")]
-        {
-            let mut settled = flint_scene::SceneFile::new(scene_file.scene.name.clone());
-            settled.tables = scene_file.tables.clone();
-            settled.post_process = scene_file.post_process.clone();
-            let scene_path = std::path::PathBuf::from(&self.core.scene_path);
-            if let Err(problem) = flint_procgen::settle_scene(&mut settled, &scene_path) {
-                tracing::warn!("{problem}");
-            }
-            self.set_scene_post_process(settled.post_process.clone());
-            let living_tables = flint_procgen::LivingTables::or_warn(&settled);
-            self.scene.living = living_tables.living;
-            self.scene.wooze = living_tables.wooze;
+        // The packages' tables settled (`Registry::settle_scene`, #1558):
+        // living's `[wooze] preset` names filled in, which can set the
+        // shading boil in `[post_process]` too. `flint_scene::load_scene`
+        // did this until #686; a host that has already settled the file
+        // (`crate::settle_scene`) loses nothing by it, since a preset that
+        // has been filled in is no longer named. On a copy of the tables:
+        // this takes the scene by reference. A build with no package that
+        // settles reads them as written.
+        let mut settled = flint_scene::SceneFile::new(scene_file.scene.name.clone());
+        settled.tables = scene_file.tables.clone();
+        settled.post_process = scene_file.post_process.clone();
+        let scene_path = std::path::PathBuf::from(&self.core.scene_path);
+        if let Err(problem) = crate::packages::registry().settle(&mut settled, &scene_path) {
+            tracing::warn!("{problem}");
         }
-        #[cfg(not(feature = "living"))]
-        self.set_scene_post_process(scene_file.post_process.clone());
-        self.scene.tables = scene_file.scene_tables();
+        self.set_scene_post_process(settled.post_process.clone());
+        // The tables as written, the settled ones over them: what a
+        // package's builder reads (`SceneCtx::tables`) and an extension's
+        // `scene_table`
+        let mut tables = scene_file.scene_tables();
+        tables.extend(settled.tables);
+        self.scene.tables = tables;
     }
 
     /// Take a scene's `[post_process]` block, with the look it names
@@ -376,22 +401,22 @@ impl PlayerApp {
     /// ([`current_look`](Self::current_look)); a later look, faded or cut,
     /// starts from wherever this fade has reached.
     pub fn fade_to_look(&mut self, look: Option<&str>, seconds: f64) -> Result<(), String> {
-        let base = match &self.scene.post_process {
-            Some(def) => def.clone(),
-            None => flint_scene::PostProcessDef::from_authored(toml::Table::new())
-                .map_err(|e| e.to_string())?,
-        };
-        let def = flint_render::look::resolve_in(&base, look, &self.asset_scope())?;
+        let def = self.look_def(look)?;
         self.scene.post_process = Some(def);
         // A fade's target is the look from its start, for get_look()
         self.publish_look();
         let config = self.scene_post_config();
-        self.style.look_fade = None;
+        let now = self.core.clock.total_time;
+        let running = self.style.look_fade.take();
         let device = self.render_context.as_ref().map(|c| &c.device);
-        #[cfg(test)]
-        let device = device.or(self.test_gpu.map(|g| &g.device));
+        let device = device.or(self.windowless_gpu().map(|g| &g.device));
         if let (Some(renderer), Some(device)) = (self.scene_renderer.as_mut(), device) {
-            let from = renderer.post_process_config().clone();
+            // From the frame as it is now: a fade under way at this moment
+            // of it, not at the last render's (#1157), as a capture lays it
+            let mut from = renderer.post_process_config().clone();
+            if let Some(running) = &running {
+                running.at_time(now).apply(&mut from);
+            }
             // Everything the new look switches on is built now, not on the
             // fade's first frame
             renderer.set_post_process_config(config.clone());
@@ -399,13 +424,140 @@ impl PlayerApp {
             renderer.ensure_fxaa_resources(device);
             if seconds > 0.0 && seconds.is_finite() {
                 renderer.set_post_process_config(from.clone());
-                let fade = flint_render::look_fade::LookFade::new(from, config, seconds as f32);
-                self.style.look_fade = Some((fade, look.map(str::to_string)));
+                let fade = flint_render::look_fade::LookFade::new(
+                    from,
+                    config,
+                    seconds as f32,
+                    &self.core.styles,
+                );
+                self.style.look_fade = Some(super::state::LookFadeState {
+                    fade,
+                    look: look.map(str::to_string),
+                    at: now,
+                });
             }
         }
-        #[cfg(feature = "debug-hud")]
         self.refresh_style_panels_after_look();
         Ok(())
+    }
+
+    /// The scene's `[post_process]` with `look` laid under its keys, as
+    /// [`fade_to_look`](Self::fade_to_look) draws it. From the project the
+    /// scene's entry found, and a preloaded look as read there (#1159): a
+    /// cut asks the disk nothing for either. Asking again (the project's
+    /// `flint.toml` and every folder up to it, then the look's search)
+    /// stalled cuts 190-245 ms on a busy disk, preloaded or not.
+    fn look_def(&self, look: Option<&str>) -> Result<flint_scene::PostProcessDef, String> {
+        let base = match &self.scene.post_process {
+            Some(def) => def.clone(),
+            None => flint_scene::PostProcessDef::from_authored(toml::Table::new())
+                .map_err(|e| e.to_string())?,
+        };
+        flint_render::look::resolve_read(
+            &base,
+            look,
+            &self.kept_asset_scope(),
+            &self.style.preloaded_looks,
+        )
+    }
+
+    /// Build `look`'s styles on worker threads now (#1121), so the
+    /// [`set_look`](Self::set_look) that shows it later costs its frame
+    /// nothing: the first ASCII look stopped the game 1.3 s (Vulkan) to
+    /// 1.7 s (DX12) while its 15 pipelines were built on that frame. The
+    /// look isn't shown and nothing a script reads changes. Returns the
+    /// styles started (none when every one is built or building, or there
+    /// is no renderer yet). A look the search can't find is an error, as
+    /// for `set_look`.
+    pub fn prepare_look(&mut self, look: &str) -> Result<Vec<&'static str>, String> {
+        let def = self.look_def(Some(look))?;
+        let config = self.post_config_of(Some(&def));
+        let device = self.render_context.as_ref().map(|c| &c.device);
+        let device = device.or(self.windowless_gpu().map(|g| &g.device));
+        let (Some(renderer), Some(device)) = (self.scene_renderer.as_mut(), device) else {
+            return Ok(Vec::new());
+        };
+        let started = renderer.prepare_styles(device, &config);
+        if !started.is_empty() {
+            tracing::debug!(
+                target: "player",
+                "prepare_look {look}: building {} ahead",
+                started.join(", ")
+            );
+        }
+        Ok(started)
+    }
+
+    /// Build at the scene's entry, on worker threads, what its later
+    /// frames would otherwise build on the frame that first shows it
+    /// (#1159): the stage draws (blend, reveal, tear) its own styles'
+    /// tables ask for, which no frame draws until a reveal lies between 0
+    /// and 1 (Plaintext's tear stalled 92 ms on it); each look in
+    /// `[post_process] preload_looks`, read once and kept for the cut
+    /// ([`look_def`](Self::look_def)), with every stage draw, since a fade
+    /// to a look blends its styles in; and each style in `preload_styles`
+    /// switched on, with every stage draw, for a script that switches it
+    /// on, tweens its reveal or tears it later (Plaintext's `matrix` and
+    /// `tron`). Nothing is shown and nothing a script reads changes. A look
+    /// the search can't find or a style the registry doesn't hold is
+    /// warned about and skipped. Returns the styles started.
+    pub(super) fn preload_scene_styles(
+        &mut self,
+        renderer: &mut SceneRenderer,
+        device: &wgpu::Device,
+    ) -> Vec<&'static str> {
+        let own = self.scene_post_config();
+        let mut started = renderer.prepare_styles(device, &own);
+        self.style.preloaded_looks.clear();
+        let Some(def) = self.scene.post_process.clone() else {
+            return started;
+        };
+        let every: Vec<&'static str> = renderer.styles().names();
+        let scope = self.kept_asset_scope();
+        for look in &def.preload_looks {
+            // Read once here: the cut to it reads nothing
+            match flint_render::look::find_in(look, &scope) {
+                Ok(found) => {
+                    self.style.preloaded_looks.insert(look.clone(), found);
+                }
+                Err(e) => {
+                    tracing::warn!("preload_looks: {e}");
+                    continue;
+                }
+            }
+            match self.look_def(Some(look)) {
+                Ok(look_def) => {
+                    let config = self.post_config_of(Some(&look_def));
+                    started.extend(renderer.prepare_styles_with(device, &config, &every));
+                }
+                Err(e) => tracing::warn!("preload_looks: {e}"),
+            }
+        }
+        if !def.preload_styles.is_empty() {
+            let mut config = own;
+            let mut named = Vec::new();
+            for name in &def.preload_styles {
+                match renderer.styles().find(name) {
+                    Some(descriptor) => {
+                        config.styles.set_enabled(descriptor.name, true);
+                        named.push(descriptor.name);
+                    }
+                    None => tracing::warn!(
+                        "preload_styles: no style named '{name}' ({})",
+                        renderer.styles().names().join(", ")
+                    ),
+                }
+            }
+            started.extend(renderer.prepare_styles_with(device, &config, &named));
+        }
+        if !started.is_empty() {
+            tracing::debug!(
+                target: "player",
+                "preloading {}",
+                started.join(", ")
+            );
+        }
+        started
     }
 
     /// Whether a look's cross-fade is under way (#496).
@@ -413,23 +565,27 @@ impl PlayerApp {
         self.style.look_fade.is_some()
     }
 
-    /// Move a look's cross-fade on by `dt` seconds of game time and lay it
-    /// on the renderer's config (only what the two looks differ in); at its
-    /// end, fire `look_faded` with `#{ look }` and drop it. Each render
-    /// calls it once, before the scripts' overrides are stamped.
-    pub(super) fn step_look_fade(&mut self, dt: f64) {
-        let (Some((fade, look)), Some(renderer)) =
-            (self.style.look_fade.as_mut(), self.scene_renderer.as_mut())
+    /// Lay a look's cross-fade on the renderer's config as it is at game
+    /// time `now` (only what the two looks differ in): `now - at` seconds
+    /// in, so the frame drawn at the moment a fade is asked is where it
+    /// starts, and a capture at the same game time lays the same values
+    /// (#1157). At its end, fire `look_faded` with `#{ look }` and drop it.
+    /// Each render calls it once with the clock's `total_time`, before the
+    /// scripts' overrides are stamped.
+    pub(super) fn lay_look_fade(&mut self, now: f64) {
+        let (Some(state), Some(renderer)) =
+            (self.style.look_fade.as_ref(), self.scene_renderer.as_mut())
         else {
             return;
         };
-        fade.step(dt as f32);
+        let fade = state.at_time(now);
         let mut config = renderer.post_process_config().clone();
         fade.apply(&mut config);
         renderer.set_post_process_config(config);
         if fade.done() {
+            let look = state.look.clone();
             let mut data = toml::Table::new();
-            data.insert("look".into(), look.clone().unwrap_or_default().into());
+            data.insert("look".into(), look.unwrap_or_default().into());
             self.core.events.push(flint_runtime::GameEvent::Custom {
                 name: super::style_commands::LOOK_FADED.into(),
                 data: toml::Value::Table(data),
@@ -445,8 +601,44 @@ impl PlayerApp {
     /// answer to [`set_schemas`](Self::set_schemas) instead. The
     /// directories are read once, at the first transition or chunk.
     pub fn set_schema_paths(&mut self, paths: Vec<String>) {
-        self.schema_dirs = flint_core::project::host_schema_dirs(&paths, None);
+        self.schema_dirs =
+            crate::packages::built_schema_dirs(flint_core::project::host_schema_dirs(&paths, None));
         self.schemas.forget();
+    }
+
+    /// The packages `[packages]` lists that this binary's launcher didn't
+    /// register (#1532): what `flint-player`'s `prepare` refuses, for a
+    /// game's own binary. The list handed over with
+    /// [`set_schemas`](Self::set_schemas), else the scene's project's.
+    /// The first resume refuses to start with it, before the window.
+    pub fn unbuilt_packages(&self) -> Option<crate::packages::Unbuilt> {
+        let lacks = |m: &flint_core::package::Package| crate::packages::lacks(&m.name);
+        let binary = crate::packages::this_binary();
+        if self.schema_dirs.packages.is_some() {
+            return crate::packages::unbuilt(&self.schema_dirs, &binary, lacks);
+        }
+        // A list that doesn't resolve is the scene load's to say
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let scene = Path::new(&self.core.scene_path);
+            let dirs = flint_core::project::schema_dirs(Some(scene), &[] as &[&Path]).ok()?;
+            crate::packages::unbuilt(&dirs, &binary, lacks)
+        }
+        #[cfg(target_arch = "wasm32")]
+        None
+    }
+
+    /// `false`, with the run's failure set, when it refuses to start.
+    pub(super) fn hold_packages_to_the_build(&mut self) -> bool {
+        if std::mem::replace(&mut self.packages_held, true) {
+            return true;
+        }
+        let Some(unbuilt) = self.unbuilt_packages() else {
+            return true;
+        };
+        tracing::error!("{unbuilt}");
+        self.outcome.init_error = Some(unbuilt.to_string());
+        false
     }
 
     /// Hand over the schema registry the first scene was loaded with, and
@@ -457,9 +649,14 @@ impl PlayerApp {
     /// that fails keeps this one, so a scene never loads with none.
     pub fn set_schemas(
         &mut self,
-        registry: flint_schema::SchemaRegistry,
+        mut registry: flint_schema::SchemaRegistry,
         dirs: flint_core::project::SchemaDirs,
     ) {
+        // A registry the host read itself knows no `[packages]`: the
+        // directories' list says which packages are in (#1528)
+        if registry.packages().is_none() {
+            registry.set_packages(dirs.packages.clone());
+        }
         self.schemas.set(registry, &dirs.dirs);
         self.schema_dirs = dirs;
     }
@@ -488,7 +685,7 @@ impl PlayerApp {
     /// With no registry handed over ([`set_schemas`](Self::set_schemas)),
     /// they are read once, at the first transition or chunk.
     pub fn set_schema_dirs(&mut self, dirs: flint_core::project::SchemaDirs) {
-        self.schema_dirs = dirs;
+        self.schema_dirs = crate::packages::built_schema_dirs(dirs);
         self.schemas.forget();
     }
 
@@ -503,26 +700,28 @@ impl PlayerApp {
     /// The post-processing config a scene starts with: its `[post_process]`
     /// with the `--style` words written over it (#328). A scene with no
     /// block starts from the defaults, the config a new renderer has, not
-    /// from what the last scene left (#723). A user style an earlier scene
-    /// loaded from a folder this one can't see is left out with a warning
-    /// (#426), as it is when the scene loads first; the scene's own tables
-    /// keep it, so a file the scene can see that takes the name over later
-    /// brings it back.
+    /// from what the last scene left (#723). Read against the scene's own
+    /// registry (#742), so a user style only an earlier scene could see is
+    /// an unknown style here, as it is when the scene loads first (#426);
+    /// the scene's own tables keep it, so a file the scene can see that
+    /// takes the name over later brings it back.
     pub fn scene_post_config(&self) -> flint_render::PostProcessConfig {
-        let mut config = self
-            .scene
-            .post_process
-            .as_ref()
-            .map(|def| {
-                let mut def = def.clone();
-                let scope = self.kept_asset_scope();
-                for warning in flint_render::stylize::custom::drop_unseen(&mut def.styles, &scope) {
-                    tracing::warn!("{warning}");
-                }
-                scene_loading::post_process_config_from_def(&def)
-            })
+        self.post_config_of(self.scene.post_process.as_ref())
+    }
+
+    /// [`scene_post_config`](Self::scene_post_config) of `def` in place
+    /// of the scene's: a look about to be shown (#1121).
+    fn post_config_of(
+        &self,
+        def: Option<&flint_scene::PostProcessDef>,
+    ) -> flint_render::PostProcessConfig {
+        let styles = &self.core.styles;
+        let mut config = def
+            .map(|def| scene_loading::post_process_config_from_def(def, styles))
             .unwrap_or_default();
-        for e in flint_render::stylize::apply_style_specs(&mut config, &self.launch.style_specs) {
+        for e in
+            flint_render::stylize::apply_style_specs(&mut config, &self.launch.style_specs, styles)
+        {
             tracing::warn!("{e}");
         }
         if let Some(rate) = self.launch.motion_hold {
@@ -578,11 +777,19 @@ impl PlayerApp {
     /// the web the device request runs as a promise and `finish_initialize`
     /// follows when it lands (see `web_startup.rs`).
     pub(super) fn initialize(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let window = self.create_window(event_loop)?;
+        use flint_core::load_report::{self, Stage};
+        let window = load_report::timed(Stage::Window, String::new, || {
+            self.create_window(event_loop)
+        })?;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let render_context = pollster::block_on(RenderContext::new(window.clone()))
-                .context("Failed to initialize render context")?;
+            let render_context = load_report::timed(Stage::Device, String::new, || {
+                pollster::block_on(RenderContext::with_present(
+                    window.clone(),
+                    crate::present_args::present_options(&self.launch),
+                ))
+            })
+            .context("Failed to initialize render context")?;
             self.finish_initialize(window, render_context)
         }
         #[cfg(target_arch = "wasm32")]
@@ -600,17 +807,27 @@ impl PlayerApp {
         window: Arc<Window>,
         render_context: RenderContext,
     ) -> Result<()> {
+        use flint_core::load_report::{self, Stage};
         self.camera.aspect = render_context.aspect_ratio();
-        let scene_renderer = SceneRenderer::new(
-            &render_context,
-            flint_render::RendererConfig {
-                sample_count: self.launch.msaa_sample_count,
-                ..Default::default()
-            },
-        );
+        let mut scene_renderer = load_report::timed(Stage::Renderer, String::new, || {
+            SceneRenderer::new(
+                &render_context,
+                flint_render::RendererConfig {
+                    sample_count: self.launch.msaa_sample_count,
+                    ..Default::default()
+                },
+            )
+        });
+        // Parts skipped or repeated by label (#1317)
+        if let Some(knobs) = &self.launch.pass_knobs {
+            tracing::info!(target: "player", "pass knobs: {}", knobs.describe());
+            scene_renderer.set_pass_knobs(Some(knobs.clone()));
+        }
 
         // Gamepad backend and the egui overlay
-        self.init_egui(&window, &render_context);
+        load_report::timed(Stage::Hud, String::new, || {
+            self.init_egui(&window, &render_context)
+        });
 
         self.render_context = Some(render_context);
         self.scene_renderer = Some(scene_renderer);
@@ -620,11 +837,11 @@ impl PlayerApp {
         // gpu_info() answer from the first frame.
         self.init_quality();
 
-        // Which project the scene is in, and the procgen disk tier (#181),
-        // set up once, before the first scene's assets are resolved.
+        // Which project the scene is in, and the asset makers' start (the
+        // procgen disk tier, #181), once, before the first scene's assets
+        // are made.
         self.refresh_project();
-        #[cfg(feature = "procgen")]
-        self.init_procgen_disk_cache();
+        self.start_asset_makers();
 
         self.enter_scene(super::scene_entry::SceneEntry::Start)
     }
@@ -657,22 +874,21 @@ impl PlayerApp {
         Ok(window)
     }
 
-    /// The procgen disk tier (#181), once: a resolver made with it is kept
-    /// for the run, transitions included.
-    #[cfg(feature = "procgen")]
-    fn init_procgen_disk_cache(&mut self) {
-        if self.core.procgen_resolver.disk_stats().is_some() {
-            return;
-        }
+    /// Each asset maker's start of the run (#1557): the procgen package's
+    /// disk tier (#181), kept for the run, transitions included. Before the
+    /// first scene's entry, so the project's `[packages]` is read from the
+    /// schema directories here: a maker of a package it leaves out never
+    /// starts (#1578).
+    pub(super) fn start_asset_makers(&mut self) {
         let scene_dir = self.scene_dir();
-        if let Some(disk) = self
-            .launch
-            .procgen_disk_cache
-            .then(|| procgen_disk_config(&self.core.project, &scene_dir))
-            .flatten()
-        {
-            tracing::debug!(target: "load", "[procgen] disk cache: {}", disk.dir.display());
-            self.use_procgen_disk(disk);
+        let packages = self.schema_dirs.packages.as_ref();
+        for maker in crate::packages::registry().asset_makers_in(packages) {
+            maker.run_starts(&mut flint_package::assets::RunStart {
+                resources: &mut self.core.resources,
+                project: &self.core.project,
+                scene_dir: &scene_dir,
+                disk: self.launch.procgen_disk_cache,
+            });
         }
     }
 
@@ -709,45 +925,6 @@ impl PlayerApp {
         );
         self.hud.egui_winit = Some(egui_winit);
         self.hud.egui_renderer = Some(egui_renderer);
-    }
-
-    /// Update the terrain height callback on the script system.
-    /// Call after terrain loading or clearing.
-    pub(super) fn update_terrain_height_fn(&mut self) {
-        if let Some((ref terrain, ref config)) = self.terrain {
-            let heights = terrain.heightmap.clone_heights();
-            let hm_w = terrain.heightmap.width;
-            let hm_d = terrain.heightmap.depth;
-            let world_w = config.width;
-            let world_d = config.depth;
-            let height_scale = config.height_scale;
-            self.core
-                .script
-                .set_terrain_height_fn(Some(Box::new(move |x: f32, z: f32| {
-                    // Convert world coords to normalized UV
-                    let u = x / world_w;
-                    let v = z / world_d;
-                    // Bilinear sample from heights array
-                    let fx = u * (hm_w as f32 - 1.0);
-                    let fz = v * (hm_d as f32 - 1.0);
-                    let ix = (fx as u32).min(hm_w - 2);
-                    let iz = (fz as u32).min(hm_d - 2);
-                    let tx = fx - ix as f32;
-                    let tz = fz - iz as f32;
-                    let idx = |col: u32, row: u32| -> f32 { heights[(row * hm_w + col) as usize] };
-                    let h00 = idx(ix, iz);
-                    let h10 = idx(ix + 1, iz);
-                    let h01 = idx(ix, iz + 1);
-                    let h11 = idx(ix + 1, iz + 1);
-                    let h = h00 * (1.0 - tx) * (1.0 - tz)
-                        + h10 * tx * (1.0 - tz)
-                        + h01 * (1.0 - tx) * tz
-                        + h11 * tx * tz;
-                    h * height_scale
-                })));
-        } else {
-            self.core.script.set_terrain_height_fn(None);
-        }
     }
 
     pub(super) fn configure_input_bindings(&mut self) -> Result<()> {
@@ -882,24 +1059,6 @@ impl PlayerApp {
         }
     }
 
-    /// Load image files referenced by particle_emitter texture fields into
-    /// the renderer's texture cache (no-op until renderer/context exist).
-    pub(super) fn load_particle_textures(&mut self) {
-        let (Some(renderer), Some(context)) =
-            (self.scene_renderer.as_mut(), self.render_context.as_ref())
-        else {
-            return;
-        };
-        load_particle_textures_from_world(
-            &self.core.particles,
-            renderer,
-            &context.device,
-            &context.queue,
-            &self.core.project,
-            &self.core.scene_path,
-        );
-    }
-
     /// (Re)load the fonts the scene sees (`fonts/`, by the project's one
     /// asset search) into egui when they are other files than the last
     /// scan's (initial load and scene transitions). Extensions' `fonts`
@@ -1007,28 +1166,6 @@ impl PlayerApp {
             self.load_ui_texture(&name);
         }
     }
-}
-
-/// Where the procgen disk tier goes for a scene in `scene_dir` (#181):
-/// `FLINT_PROCGEN_CACHE=<dir>` if set (`0`, `off`, `false`, `no`: no disk tier),
-/// else `.flint/procgen-cache/` at the scene's project root
-/// (`Project::root_for`, ADR 0114), so every scene of a project shares one
-/// cache and the `.flint/` it makes marks the root that was already in use.
-#[cfg(feature = "procgen")]
-fn procgen_disk_config(
-    project: &flint_core::project::Project,
-    scene_dir: &Path,
-) -> Option<flint_procgen::DiskCacheConfig> {
-    match flint_core::env::PROCGEN_CACHE.get() {
-        Some(flint_core::env::Value::Off) => return None,
-        Some(flint_core::env::Value::Path(dir)) => {
-            return Some(flint_procgen::DiskCacheConfig::new(dir))
-        }
-        _ => {}
-    }
-    Some(flint_procgen::DiskCacheConfig::in_project(
-        &project.root_for(scene_dir),
-    ))
 }
 
 #[cfg(test)]

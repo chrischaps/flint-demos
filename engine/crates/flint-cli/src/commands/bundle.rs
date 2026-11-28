@@ -46,7 +46,7 @@
 //!
 //! ```toml
 //! [mount]                                  # a folder outside the game, packed at a path inside it
-//! "engine/schemas" = "../schemas"          # (Flint's examples/, whose schemas are the repo's)
+//! "engine/schemas" = "../schemas"          # (a game beside the engine's checkout, not under it)
 //! [web]                                    # what `flint export web` puts on the page
 //! title = "Flint demos"
 //! line = "One sentence under the title."
@@ -61,11 +61,19 @@
 //! (`flint.toml`'s root; in the engine checkout, the checkout):
 //!
 //! ```bash
-//! flint bundle examples/ascii_entities.scene.toml   # examples/dist/ascii_entities.flintpack
+//! flint bundle levels/dock.scene.toml   # levels/dist/dock.flintpack
 //! ```
 //!
 //! See [`gather_scene`] for what "reaches" means. The bundle's paths are the
 //! project's, so the scene plays from the bundle as it does from the disk.
+//!
+//! **User styles' loop guard** (#550): the browser has no naga, so it can't
+//! guard a style's loops (#411) the way the native build does. Once the
+//! check passes, [`pack_guarded_modules`] packs the guarded module of each
+//! style pass with a loop to guard beside its `.shader.toml`
+//! (`styles/spin.guarded.wgsl`), and the web builds that instead of its
+//! composed text. A style without loops, or with only loops the IR proves
+//! end, packs nothing extra.
 
 use crate::check::{self, Checks, Schemas, Subject};
 use anyhow::{bail, Context, Result};
@@ -237,6 +245,76 @@ impl WebMeta {
 fn engine_schemas() -> Option<PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
     dir.join("components").is_dir().then_some(dir)
+}
+
+/// Where a package's schemas go in a bundle: beside the engine schema
+/// directory packed at `at`, as the engine's tree keeps them
+/// (`engine/schemas` -> `engine/packages/living/schemas`; #1332).
+fn package_key(at: &str, package: &str) -> String {
+    let engine = Path::new(at).parent().unwrap_or(Path::new(""));
+    normalize(
+        &engine
+            .join(flint_core::package::PACKAGES_DIR)
+            .join(package)
+            .join(flint_core::project::PACKAGE_SCHEMAS_DIR),
+    )
+}
+
+/// The package schema directories a game's bundle packs (#1332, #1529).
+#[derive(Default)]
+struct PackageSchemas {
+    /// For each engine schema directory's bundle path, the package
+    /// directories it brings, in order.
+    brought: BTreeMap<String, Vec<String>>,
+    /// The bundle paths of the package directories `[packages]` leaves out:
+    /// neither mounted nor listed, even when `bundle.toml` names one.
+    left_out: BTreeSet<String>,
+    /// What `[packages]` lets in, held to the packed engine's manifests;
+    /// `None` without the table (every package is in).
+    in_use: Option<flint_core::package::InUse>,
+}
+
+/// Mounts the packages' schemas beside every engine schema directory a game
+/// packs: a mount's, or one of `listed` in the game's own tree (a subtree's
+/// `engine/schemas`). A listed path outside the game (`../schemas`) isn't
+/// packed, so it brings nothing either. With a `[packages]` list (`list`)
+/// only the packages it lets in come (#1529), as `flint check` and the
+/// player read the same project; its mistakes refuse the bundle.
+fn mount_package_schemas(
+    root: &Path,
+    listed: &[String],
+    mounts: &mut BTreeMap<String, PathBuf>,
+    list: Option<&flint_core::package::PackageList>,
+) -> Result<PackageSchemas> {
+    let inside = |s: &&String| !s.starts_with("..") && !Path::new(s.as_str()).is_absolute();
+    let engines: Vec<(String, PathBuf)> = mounts
+        .iter()
+        .map(|(at, dir)| (at.clone(), dir.clone()))
+        .chain(
+            listed
+                .iter()
+                .filter(inside)
+                .filter(|s| !mounts.contains_key(s.as_str()))
+                .map(|s| (s.clone(), root.join(s))),
+        )
+        .collect();
+    let dirs: Vec<PathBuf> = engines.iter().map(|(_, dir)| dir.clone()).collect();
+    let in_use =
+        flint_core::project::packages_in_use(list, &dirs).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut out = PackageSchemas::default();
+    for (at, dir) in engines {
+        for (package, from) in flint_core::project::package_schema_dirs(&dir) {
+            let key = package_key(&at, &package);
+            if in_use.as_ref().is_some_and(|u| !u.is_on(&package)) {
+                out.left_out.insert(key);
+                continue;
+            }
+            mounts.entry(key.clone()).or_insert(from);
+            out.brought.entry(at.clone()).or_default().push(key);
+        }
+    }
+    out.in_use = in_use;
+    Ok(out)
 }
 
 impl BundleConfig {
@@ -413,14 +491,73 @@ fn collect_under(root: &Path, rules: &Rules) -> Result<Vec<String>> {
 /// player will read them: every scene loads from the bundle with its
 /// prefabs and its archetypes known, every file and asset a scene, prefab,
 /// particle effect, glyph set, chunk, user style or script names is packed,
-/// and the user styles and looks load ([`Checks::BUNDLE`]).
-pub fn check_packed(files: &BTreeMap<String, Vec<u8>>, schemas: &[String]) -> check::Report {
+/// and the user styles and looks load ([`Checks::BUNDLE`]). The packed
+/// `flint.toml`'s `[project.diagnostics] allow` (#795) leaves out what it
+/// names, from the reference pass as from each scene's check (#1060), so
+/// a bundle refuses what `flint check` reports and nothing more.
+pub fn check_packed(
+    files: &BTreeMap<String, Vec<u8>>,
+    schemas: &[String],
+    packages: Option<&flint_core::package::InUse>,
+) -> check::Report {
     let source: MemorySource = files.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();
-    let subject = Subject::packed(
+    let mut subject = Subject::packed(
         files.keys().cloned().collect(),
         Schemas::Listed(schemas.to_vec()),
     );
-    vfs::scoped(Arc::new(source), || check::run(&subject, Checks::BUNDLE))
+    subject.packages = packages.cloned();
+    vfs::scoped(Arc::new(source), || {
+        // A manifest that doesn't read was refused when the pack read its
+        // name and start scene; with none packed, nothing is allowed
+        if let Ok(project) = Project::for_path(Path::new(".")) {
+            subject.allow = project.allow;
+        }
+        check::run(&subject, Checks::BUNDLE)
+    })
+}
+
+/// Add to `files` the guarded module of every packed user style's pass
+/// that has a loop to guard (#550, `custom::guarded_file`), each beside its
+/// `.shader.toml`, read from the packed files as the player will read
+/// them. Returns the paths added. A description or shader that doesn't
+/// load is passed over: when a scene can see it, the check has refused
+/// the bundle already, and when none can, nothing draws it.
+fn pack_guarded_modules(files: &mut BTreeMap<String, Vec<u8>>) -> Result<Vec<String>> {
+    use flint_render::stylize::custom;
+    let source: MemorySource = files.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();
+    let styles: Vec<&String> = files
+        .keys()
+        .filter(|p| p.ends_with(custom::SUFFIX))
+        .collect();
+    let made = vfs::scoped(Arc::new(source), || {
+        let mut made = Vec::new();
+        for path in styles {
+            let Ok(style) = custom::read_source(Path::new(path)) else {
+                continue;
+            };
+            for (i, pass) in style.passes.iter().enumerate() {
+                let Ok(user) = vfs::read_to_string(&pass.wgsl_path) else {
+                    continue;
+                };
+                if let Ok(Some((at, text))) = custom::guarded_file(&style, i, &user) {
+                    made.push((normalize(&at), text));
+                }
+            }
+        }
+        made
+    });
+    let mut added = Vec::new();
+    for (path, text) in made {
+        if files.contains_key(&path) {
+            bail!(
+                "{path} is the name of a user style's guarded module (#550), which `flint bundle` \
+                 writes; rename the file the game has there"
+            );
+        }
+        files.insert(path.clone(), text.into_bytes());
+        added.push(path);
+    }
+    Ok(added)
 }
 
 /// The files of the project at `root` that `flint check` reads: what the
@@ -462,6 +599,9 @@ pub struct Packed {
     pub files: Vec<(String, u64)>,
     /// Where they went.
     pub out_dir: PathBuf,
+    /// How many diagnostics `[project.diagnostics] allow` left out of the
+    /// check, counted as `flint check` counts them (#1060).
+    pub allowed: usize,
 }
 
 pub fn run(args: BundleArgs) -> Result<()> {
@@ -475,6 +615,7 @@ pub fn run(args: BundleArgs) -> Result<()> {
             "scene": packed.scene,
             "out_dir": packed.out_dir.display().to_string().replace('\\', "/"),
             "dry_run": dry_run,
+            "allowed": packed.allowed,
             "files": packed.files.iter().map(|(file, bytes)| {
                 serde_json::json!({ "file": file, "bytes": bytes })
             }).collect::<Vec<_>>(),
@@ -493,6 +634,9 @@ struct Gathered {
     out_dir: PathBuf,
     /// Files that stay in the main bundle whatever `[late]` says.
     main_only: BTreeSet<String>,
+    /// What the project's `[packages]` lets in (#1529): the check names a
+    /// left-out package's component or table by the line to add.
+    packages: Option<flint_core::package::InUse>,
 }
 
 pub fn pack(args: BundleArgs) -> Result<Packed> {
@@ -546,6 +690,26 @@ fn gather_game(args: &BundleArgs) -> Result<Gathered> {
             mounts.insert("engine/schemas".into(), dir);
         }
     }
+    // bundle.toml's list, else the project manifest's (ADR 0114), else the
+    // game-repo layout, as bundle paths
+    let manifest_schemas: Option<Vec<String>> = (!project.schemas.is_empty()).then(|| {
+        project
+            .schemas
+            .iter()
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect()
+    });
+    let listed: Vec<String> = match config.schemas.clone() {
+        Some(listed) => listed,
+        None => manifest_schemas.unwrap_or_else(|| vec!["engine/schemas".into(), "schemas".into()]),
+    }
+    .into_iter()
+    .map(|s| normalize(Path::new(&s)))
+    .collect();
+    // An engine schema directory brings its packages' schemas (#1332): each
+    // is packed beside it, where the engine's tree keeps it, and listed
+    // after it; only those `[packages]` lets in (#1529)
+    let packages = mount_package_schemas(root, &listed, &mut mounts, project.packages.as_ref())?;
 
     let paths = collect(root, &rules, &mounts)?;
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -581,23 +745,18 @@ fn gather_game(args: &BundleArgs) -> Result<Gathered> {
     if !files.contains_key(&scene) {
         bail!("the start scene {scene} is not packed");
     }
-    // bundle.toml's list, else the project manifest's (ADR 0114), else the
-    // game-repo layout; as bundle paths, and only those that were packed
-    let manifest_schemas: Option<Vec<String>> = (!project.schemas.is_empty()).then(|| {
-        project
-            .schemas
-            .iter()
-            .map(|s| s.to_string_lossy().into_owned())
-            .collect()
-    });
-    let schemas: Vec<String> = match config.schemas.clone() {
-        Some(listed) => listed,
-        None => manifest_schemas.unwrap_or_else(|| vec!["engine/schemas".into(), "schemas".into()]),
+    // The list with each engine directory's packages after it, and only
+    // the directories that were packed
+    let mut schemas: Vec<String> = Vec::new();
+    for dir in listed {
+        let brings = packages.brought.get(&dir).cloned().unwrap_or_default();
+        for dir in std::iter::once(dir).chain(brings) {
+            if !schemas.contains(&dir) && !packages.left_out.contains(&dir) {
+                schemas.push(dir);
+            }
+        }
     }
-    .into_iter()
-    .map(|s| normalize(Path::new(&s)))
-    .filter(|s| files.keys().any(|p| p.starts_with(&format!("{s}/"))))
-    .collect();
+    schemas.retain(|s| files.keys().any(|p| p.starts_with(&format!("{s}/"))));
 
     Ok(Gathered {
         name,
@@ -607,6 +766,7 @@ fn gather_game(args: &BundleArgs) -> Result<Gathered> {
         rules,
         out_dir: args.out_dir.clone().unwrap_or_else(|| root.join("dist")),
         main_only: BTreeSet::new(),
+        packages: packages.in_use,
     })
 }
 
@@ -692,19 +852,31 @@ fn gather_scene(args: &BundleArgs) -> Result<Gathered> {
     paths.insert(scene.clone(), scene_path.to_path_buf());
 
     // The schemas the scene resolves by, at their place in the project
-    let dirs = flint_core::project::schema_dirs(Some(scene_path), &[] as &[&str])
-        .map_err(|e| anyhow::anyhow!("{e}"))?
-        .dirs;
+    // (only the packages its `[packages]` lets in, #1529)
+    let resolved = flint_core::project::schema_dirs(Some(scene_path), &[] as &[&str])
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let dirs = resolved.dirs;
+    let mut in_use = resolved.packages;
     let mut mounts: BTreeMap<String, PathBuf> = BTreeMap::new();
     let mut schemas = Vec::new();
+    // Each engine directory's packages (#1332): their directories on the
+    // disk, and where they go beside it in the bundle
+    let mut brought: Vec<(PathBuf, String)> = Vec::new();
     for dir in &dirs {
         let at = match key_under(dir, &root) {
             Some(key) => key,
             None => {
-                // A game naming the engine's schemas by path: where its
-                // bundle.toml mounts them, else where a subtree would be
-                let mounted = config.mount.iter().find_map(|(at, from)| {
-                    same_dir(&root.join(from), dir).then(|| normalize(Path::new(at)))
+                // A package of an engine directory packed already goes
+                // beside it; a game naming the engine's schemas by path:
+                // where its bundle.toml mounts them, else where a subtree
+                // would be
+                let beside = brought
+                    .iter()
+                    .find_map(|(from, at)| same_dir(from, dir).then(|| at.clone()));
+                let mounted = beside.or_else(|| {
+                    config.mount.iter().find_map(|(at, from)| {
+                        same_dir(&root.join(from), dir).then(|| normalize(Path::new(at)))
+                    })
                 });
                 let at = mounted.unwrap_or_else(|| match mounts.contains_key("engine/schemas") {
                     false => "engine/schemas".into(),
@@ -714,6 +886,9 @@ fn gather_scene(args: &BundleArgs) -> Result<Gathered> {
                 at
             }
         };
+        for (package, from) in flint_core::project::package_schema_dirs(dir) {
+            brought.push((from, package_key(&at, &package)));
+        }
         // All of it but notes and dotfiles: the directory was asked for
         for rel in files_under(dir)? {
             if !rel.split('/').any(|s| s.starts_with('.')) && !rel.ends_with(".md") {
@@ -728,11 +903,24 @@ fn gather_scene(args: &BundleArgs) -> Result<Gathered> {
                 "{scene} resolves no schemas: packing the engine's, from {}",
                 dir.display()
             );
-            for rel in files_under(&dir)? {
-                paths.insert(join_key("engine/schemas", &rel), dir.join(&rel));
+            in_use = flint_core::project::packages_in_use(
+                project.packages.as_ref(),
+                std::slice::from_ref(&dir),
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let packages = flint_core::project::package_schema_dirs(&dir);
+            let at = "engine/schemas".to_string();
+            let brought = packages
+                .into_iter()
+                .filter(|(package, _)| in_use.as_ref().is_none_or(|u| u.is_on(package)))
+                .map(|(package, from)| (package_key(&at, &package), from));
+            for (at, dir) in std::iter::once((at.clone(), dir)).chain(brought) {
+                for rel in files_under(&dir)? {
+                    paths.insert(join_key(&at, &rel), dir.join(&rel));
+                }
+                mounts.insert(at.clone(), dir);
+                schemas.push(at);
             }
-            mounts.insert("engine/schemas".into(), dir);
-            schemas.push("engine/schemas".into());
         }
     }
 
@@ -857,7 +1045,7 @@ fn gather_scene(args: &BundleArgs) -> Result<Gathered> {
         if grew {
             continue;
         }
-        let report = check_packed(&files, &schemas);
+        let report = check_packed(&files, &schemas, in_use.as_ref());
         for d in report.diagnostics.iter().filter(|d| d.is_error()) {
             let found = d.tried.iter().find_map(|tried| {
                 let key = normalize(tried);
@@ -908,6 +1096,7 @@ fn gather_scene(args: &BundleArgs) -> Result<Gathered> {
         rules,
         out_dir,
         main_only,
+        packages: in_use,
     })
 }
 
@@ -1007,10 +1196,11 @@ fn write(gathered: Gathered, list: bool, dry_run: bool) -> Result<Packed> {
         rules,
         out_dir,
         main_only,
+        packages,
     } = gathered;
     // Check before writing: a bundle with a hole in it fails here. The
     // checks are `flint check`'s, over the packed files (#687).
-    let report = check_packed(&files, &schemas);
+    let report = check_packed(&files, &schemas, packages.as_ref());
     for warning in report.diagnostics.iter().filter(|d| !d.is_error()) {
         eprintln!("warning: {}", warning.one_line());
     }
@@ -1021,16 +1211,32 @@ fn write(gathered: Gathered, list: bool, dry_run: bool) -> Result<Packed> {
             .filter(|d| d.is_error())
             .cloned()
             .collect();
-        let mut msg = format!(
-            "{} unresolved reference(s); nothing written:\n",
-            errors.len()
-        );
+        let mut msg = format!("{} problem(s); nothing written:\n", errors.len());
+        let unlisted = errors
+            .iter()
+            .filter(|d| d.code == flint_core::diagnostic::codes::UNLISTED_PACKAGE)
+            .count();
+        let missing = errors.len() > unlisted;
+        let unlisted = unlisted > 0;
         msg.push_str(&check::text(&check::Report {
             diagnostics: errors,
             ..report
         }));
-        msg.push_str("Pack the missing files, or leave the file that names them out with `exclude` in bundle.toml.");
+        if missing {
+            msg.push_str("Pack the missing files, or leave the file that names them out with `exclude` in bundle.toml.");
+        }
+        if unlisted {
+            if missing {
+                msg.push('\n');
+            }
+            // #1529: the bundle packs only the packages flint.toml lists
+            msg.push_str("Add each package line a hint names under [packages] in flint.toml: the bundle packs only the packages listed there.");
+        }
         bail!(msg);
+    }
+    let mut files = files;
+    for path in pack_guarded_modules(&mut files)? {
+        crate::output::say!("{path}: the loop guard's module, for the web (#550)");
     }
 
     // Split into the main bundle and the late parts.
@@ -1092,6 +1298,9 @@ fn write(gathered: Gathered, list: bool, dry_run: bool) -> Result<Packed> {
     written.insert(0, (file_name(&None), main.len(), bytes));
 
     crate::output::say!("{name}: starts {scene}; schemas {}", schemas.join(", "));
+    if report.allowed > 0 {
+        crate::output::say!("  check: {}", report.counts());
+    }
     for (file, count, bytes) in &written {
         crate::output::say!(
             "  {:<32} {:>4} files  {:>9}",
@@ -1107,6 +1316,7 @@ fn write(gathered: Gathered, list: bool, dry_run: bool) -> Result<Packed> {
             .map(|(file, _, bytes)| (file.clone(), bytes.len() as u64))
             .collect(),
         out_dir: out_dir.clone(),
+        allowed: report.allowed,
     };
     if dry_run {
         crate::output::say!("(dry run: nothing written)");
@@ -1194,7 +1404,7 @@ mod tests {
         schemas: &[&str],
     ) -> Vec<(String, &'static str, String)> {
         let schemas: Vec<String> = schemas.iter().map(|s| s.to_string()).collect();
-        check_packed(files, &schemas)
+        check_packed(files, &schemas, None)
             .diagnostics
             .into_iter()
             .filter(|d| d.is_error())
@@ -1357,6 +1567,45 @@ mod tests {
         );
     }
 
+    /// #573: a style that takes `fwidth` under a branch on the pixel packs
+    /// (natively it draws), with a warning at its line and column, since
+    /// the browser's WebGPU refuses it. Loop counts are warned the same way.
+    #[test]
+    fn a_derivative_under_a_branch_is_a_warning_with_its_line() {
+        let files = pack(&[
+            (
+                "styles/frost.shader.toml",
+                "version = 1\nname = \"frost\"\nshader = \"frost.wgsl\"\n\
+                 [params.lines]\ndefault = 40.0\nmin = 4.0\nmax = 120.0\n",
+            ),
+            (
+                "styles/frost.wgsl",
+                "fn style(p: StylePixel) -> vec4<f32> {\n    var c = p.color.rgb;\n    \
+                 if (flint_luma(p.color.rgb) > 0.6) {\n        \
+                 c = c * fwidth(p.uv.x * params.lines);\n    }\n    \
+                 return vec4<f32>(c, p.color.a);\n}\n",
+            ),
+            ("levels/a.scene.toml", "[scene]\nname = \"a\"\n"),
+        ]);
+        let report = check_packed(&files, &[], None);
+        assert!(!report.has_errors(), "{:?}", report.diagnostics);
+        let said: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "bad-user-style")
+            .collect();
+        assert_eq!(said.len(), 1, "{:?}", report.diagnostics);
+        let d = said[0];
+        assert_eq!(d.file.as_deref(), Some(Path::new("styles/frost.wgsl")));
+        assert!(
+            d.message
+                .starts_with("line 4, column 17: `fwidth` under the `if` at line 3"),
+            "{}",
+            d.message
+        );
+        assert!(!d.message.contains("warning:"), "said once: {}", d.message);
+    }
+
     /// #413: an image a user style reads must be packed: its `file` is a
     /// reference, and loading from the bundle reports it missing.
     #[test]
@@ -1386,5 +1635,387 @@ mod tests {
             styles[0].0.ends_with("papers/gone.png") && styles[0].2.contains("image not found"),
             "{problems:?}"
         );
+    }
+
+    const SPIN: &str = "fn style(p: StylePixel) -> vec4<f32> {\n    var n = 0u;\n    \
+                        loop {\n        n += 1u;\n    }\n    return p.color;\n}\n";
+
+    fn style(name: &str, wgsl: &str) -> String {
+        format!("version = 1\nname = \"{name}\"\nshader = \"{wgsl}\"\n")
+    }
+
+    /// What the web's `check_pass` builds for `style`'s pass `pass`, read
+    /// from `files` as the browser reads a bundle (#550).
+    fn web_module(files: &BTreeMap<String, Vec<u8>>, style: &str, pass: usize) -> Option<String> {
+        use flint_render::stylize::custom;
+        let source: MemorySource = files.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();
+        vfs::scoped(Arc::new(source), || {
+            let source = custom::read_source(Path::new(style)).unwrap();
+            let user = vfs::read_to_string(&source.passes[pass].wgsl_path).unwrap();
+            custom::packed_guarded(&source, pass, &user)
+        })
+    }
+
+    /// #550: a style with a loop that never ends packs its guarded module,
+    /// the text the native build compiles, and the web reads it back; a
+    /// style without loops, or with only a loop the IR proves ends (#424),
+    /// packs nothing extra.
+    #[test]
+    fn a_looping_style_packs_its_guarded_module() {
+        use flint_render::stylize::custom;
+        let mut files = pack(&[
+            ("styles/spin.shader.toml", &style("spin", "spin.wgsl")),
+            ("styles/spin.wgsl", SPIN),
+            ("styles/plain.shader.toml", &style("plain", "plain.wgsl")),
+            (
+                "styles/plain.wgsl",
+                "fn style(p: StylePixel) -> vec4<f32> {\n    return p.color;\n}\n",
+            ),
+            (
+                "styles/octaves.shader.toml",
+                &style("octaves", "octaves.wgsl"),
+            ),
+            (
+                "styles/octaves.wgsl",
+                "fn style(p: StylePixel) -> vec4<f32> {\n    var c = p.color;\n    \
+                 for (var i = 0; i < 4; i++) {\n        c *= 0.9;\n    }\n    return c;\n}\n",
+            ),
+            ("levels/a.scene.toml", "[scene]\nname = \"a\"\n"),
+        ]);
+        let before: BTreeSet<String> = files.keys().cloned().collect();
+        let added = pack_guarded_modules(&mut files).unwrap();
+        assert_eq!(
+            added,
+            ["styles/spin.guarded.wgsl"],
+            "only the style with a loop to guard"
+        );
+        let after: BTreeSet<String> = files.keys().cloned().collect();
+        assert_eq!(
+            after.difference(&before).collect::<Vec<_>>(),
+            added.iter().collect::<Vec<_>>()
+        );
+
+        // The packed text is the native build's guarded module, under a header
+        let packed = String::from_utf8(files["styles/spin.guarded.wgsl"].clone()).unwrap();
+        let (header, body) = packed.split_once('\n').unwrap();
+        assert!(
+            header.starts_with("// flint guarded module (#550): styles/spin.wgsl"),
+            "{header}"
+        );
+        let source: MemorySource = files.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();
+        let native = vfs::scoped(Arc::new(source), || {
+            custom::check_file(Path::new("styles/spin.shader.toml"))
+                .unwrap()
+                .guarded
+        });
+        assert_eq!(Some(body.to_string()), native);
+        assert_eq!(
+            body.matches(&format!(">= {}u", custom::LOOP_LIMIT)).count(),
+            1
+        );
+
+        // The web takes it whole; for the others there is nothing
+        assert_eq!(
+            web_module(&files, "styles/spin.shader.toml", 0),
+            Some(packed)
+        );
+        assert_eq!(web_module(&files, "styles/plain.shader.toml", 0), None);
+        assert_eq!(web_module(&files, "styles/octaves.shader.toml", 0), None);
+
+        // And the check still passes with it packed
+        assert_eq!(
+            problems(&files, &[]),
+            [],
+            "a guarded module is no stray file"
+        );
+    }
+
+    /// A guarded module written from another WGSL (or prelude) than the
+    /// one the player composes is stale: the web builds what it composed.
+    #[test]
+    fn a_stale_guarded_module_is_not_built() {
+        let mut files = pack(&[
+            ("styles/spin.shader.toml", &style("spin", "spin.wgsl")),
+            ("styles/spin.wgsl", SPIN),
+        ]);
+        pack_guarded_modules(&mut files).unwrap();
+        assert!(web_module(&files, "styles/spin.shader.toml", 0).is_some());
+        let edited = SPIN.replace("n += 1u", "n += 2u");
+        files.insert("styles/spin.wgsl".into(), edited.into_bytes());
+        assert_eq!(web_module(&files, "styles/spin.shader.toml", 0), None);
+        // A description edited after packing changes the prelude: stale too
+        files.insert("styles/spin.wgsl".into(), SPIN.as_bytes().to_vec());
+        let described = format!(
+            "{}[params.speed]\ndefault = 1.0\nmin = 0.0\nmax = 2.0\n",
+            style("spin", "spin.wgsl")
+        );
+        files.insert("styles/spin.shader.toml".into(), described.into_bytes());
+        assert_eq!(web_module(&files, "styles/spin.shader.toml", 0), None);
+    }
+
+    /// A style of several passes packs a module for each pass with a loop
+    /// to guard, named by the pass; two styles sharing one WGSL each get
+    /// their own, since each composes it with its own prelude.
+    #[test]
+    fn guarded_modules_are_named_by_style_and_pass() {
+        let mut files = pack(&[
+            (
+                "styles/glow.shader.toml",
+                "version = 1\nname = \"glow\"\n\
+                 [[passes]]\nname = \"spread\"\nshader = \"spin.wgsl\"\ntarget = \"soft\"\n\
+                 [[passes]]\nname = \"plain\"\nshader = \"plain.wgsl\"\nreads = [\"soft\"]\n",
+            ),
+            ("styles/spin.wgsl", SPIN),
+            (
+                "styles/plain.wgsl",
+                "fn style(p: StylePixel) -> vec4<f32> {\n    return flint_target_soft(p.uv);\n}\n",
+            ),
+            ("styles/spin.shader.toml", &style("spin", "spin.wgsl")),
+        ]);
+        let added = pack_guarded_modules(&mut files).unwrap();
+        assert_eq!(
+            added,
+            [
+                "styles/glow.spread.guarded.wgsl",
+                "styles/spin.guarded.wgsl"
+            ]
+        );
+        assert!(web_module(&files, "styles/glow.shader.toml", 0).is_some());
+        assert_eq!(web_module(&files, "styles/glow.shader.toml", 1), None);
+        assert_ne!(
+            files["styles/glow.spread.guarded.wgsl"], files["styles/spin.guarded.wgsl"],
+            "each composed with its own prelude"
+        );
+    }
+
+    /// A game's own file where a guarded module goes refuses the bundle
+    /// rather than be overwritten.
+    #[test]
+    fn a_file_in_a_guarded_modules_place_refuses_the_bundle() {
+        let mut files = pack(&[
+            ("styles/spin.shader.toml", &style("spin", "spin.wgsl")),
+            ("styles/spin.wgsl", SPIN),
+            ("styles/spin.guarded.wgsl", "// mine"),
+        ]);
+        let e = pack_guarded_modules(&mut files).unwrap_err().to_string();
+        assert!(e.contains("styles/spin.guarded.wgsl"), "{e}");
+    }
+
+    /// A game beside this checkout, as `flint init --engine path` writes
+    /// one: `flint.toml` names the engine's schemas by path, `bundle.toml`
+    /// mounts them at `engine/schemas`, and `[packages]` holds `packages`
+    /// (no table at all for `None`). Its one scene holds `entities`.
+    fn package_game(name: &str, packages: Option<&str>, entities: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("flint-1529-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("scenes")).unwrap();
+        std::fs::create_dir_all(dir.join("schemas/components")).unwrap();
+        // `CARGO_MANIFEST_DIR` is absolute: `normalize` folds its `..`
+        let engine = normalize(&engine_schemas().unwrap());
+        let table = packages.map_or(String::new(), |lines| format!("\n[packages]\n{lines}"));
+        std::fs::write(
+            dir.join("flint.toml"),
+            format!(
+                "[project]\nid = \"{name}\"\nschemas = [\"{engine}\", \"schemas\"]\n\
+                 scene = \"scenes/main.scene.toml\"\n{table}"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("bundle.toml"),
+            format!(
+                "schemas = [\"engine/schemas\", \"schemas\"]\n\n[mount]\n\"engine/schemas\" = \"{engine}\"\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("scenes/main.scene.toml"),
+            format!("[scene]\nname = \"{name}\"\n\n[entities.box]\ntransform = {{}}\n{entities}"),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn args(game: &Path) -> BundleArgs {
+        BundleArgs {
+            game: game.to_path_buf(),
+            out_dir: Some(game.join("dist")),
+            scene: None,
+            name: None,
+            list: false,
+            dry_run: true,
+        }
+    }
+
+    const OAKS: &str =
+        "\n[wooze]\namplitude = 0.5\n\n[entities.oak]\nliving_prop = { lineage_seed = 3 }\n\n\
+                        [entities.elm]\nliving_prop = { lineage_seed = 4 }\n";
+    const ANIMATION: &str = "engine/packages/animation/schemas";
+    const FLIPBOOK: &str = "engine/packages/flipbook/schemas";
+    const LIVING: &str = "engine/packages/living/schemas";
+    const MUSIC: &str = "engine/packages/music/schemas";
+    const TERRAIN: &str = "engine/packages/terrain/schemas";
+    const VEHICLE: &str = "engine/packages/vehicle/schemas";
+    /// A standard package's: in unless a list sets it `false` (#1622)
+    const PARTICLES: &str = "engine/packages/particles/schemas";
+    // A standard package (#1617): in unless a list says `physics = false`
+    const PHYSICS: &str = "engine/packages/physics/schemas";
+
+    fn packed_under(gathered: &Gathered, dir: &str) -> bool {
+        gathered
+            .files
+            .keys()
+            .any(|k| k.starts_with(&format!("{dir}/")))
+    }
+
+    /// #1529's first box: with `[packages]`, only the listed packages'
+    /// schema folders are mounted and listed, for a game and for one scene.
+    #[test]
+    fn a_bundle_packs_only_the_packages_flint_toml_lists() {
+        let listed = package_game("listed", Some("living = \"*\"\n"), "");
+        let gathered = gather_game(&args(&listed)).unwrap();
+        // Animation, flipbook (#1620), particles (#1622), physics (#1617) and
+        // terrain (#1623)
+        // are standard: in unless set false
+        assert_eq!(
+            gathered.schemas,
+            [
+                "engine/schemas",
+                ANIMATION,
+                FLIPBOOK,
+                LIVING,
+                PARTICLES,
+                PHYSICS,
+                TERRAIN
+            ]
+        );
+        assert!(packed_under(&gathered, LIVING));
+        assert!(!packed_under(&gathered, MUSIC), "music isn't listed");
+        assert!(gathered.packages.as_ref().unwrap().is_on("living"));
+
+        // An empty table: the feature packages are all out, the standard
+        // ones with schemas (animation, flipbook, particles, physics, terrain) in
+        let game = package_game("none_listed", Some(""), "");
+        let gathered = gather_game(&args(&game)).unwrap();
+        assert_eq!(
+            gathered.schemas,
+            [
+                "engine/schemas",
+                ANIMATION,
+                FLIPBOOK,
+                PARTICLES,
+                PHYSICS,
+                TERRAIN
+            ]
+        );
+        assert!(!gathered.files.keys().any(|k| {
+            k.starts_with("engine/packages/")
+                && !k.starts_with(&format!("{ANIMATION}/"))
+                && !k.starts_with(&format!("{FLIPBOOK}/"))
+                && !k.starts_with(&format!("{PARTICLES}/"))
+                && !k.starts_with(&format!("{PHYSICS}/"))
+                && !k.starts_with(&format!("{TERRAIN}/"))
+        }));
+
+        // A scene packed alone reads the same list
+        let mut one = args(&game);
+        one.game = game.join("scenes/main.scene.toml");
+        let gathered = gather_scene(&one).unwrap();
+        let feature = |k: &String| {
+            k.contains("packages/")
+                && !k.contains("packages/animation/")
+                && !k.contains("packages/flipbook/")
+                && !k.contains("packages/particles/")
+                && !k.contains("packages/physics/")
+                && !k.contains("packages/terrain/")
+        };
+        assert!(!gathered.files.keys().any(feature));
+        assert!(!gathered.schemas.iter().any(feature));
+        let _ = std::fs::remove_dir_all(&listed);
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// #1529's second box: a packed scene that uses a left-out package is
+    /// refused, naming the line to add, as `flint check` names it.
+    #[test]
+    fn a_bundle_refuses_a_scene_of_a_left_out_package_naming_the_line() {
+        let game = package_game("left_out", Some(""), OAKS);
+        let e = write(gather_game(&args(&game)).unwrap(), false, true)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("error[unlisted-package]"), "{e}");
+        assert!(e.contains("component `living_prop`"), "{e}");
+        assert!(e.contains("(1 other entity too)"), "said once: {e}");
+        assert!(e.contains("[wooze]"), "{e}");
+        assert!(e.contains("add `living = \"*\"` under [packages]"), "{e}");
+        assert!(e.contains("Add each package line"), "{e}");
+        assert!(
+            !e.contains("Pack the missing files"),
+            "nothing is missing: {e}"
+        );
+
+        // One scene alone is refused the same way
+        let mut one = args(&game);
+        one.game = game.join("scenes/main.scene.toml");
+        let e = write(gather_scene(&one).unwrap(), false, true)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("add `living = \"*\"` under [packages]"), "{e}");
+
+        // Listed, it packs
+        let game = package_game("left_out", Some("living = \"*\"\n"), OAKS);
+        write(gather_game(&args(&game)).unwrap(), false, true).unwrap();
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// A mistake in the list refuses the bundle as it refuses every command.
+    #[test]
+    fn a_bad_packages_line_refuses_the_bundle() {
+        let game = package_game("bad_line", Some("livng = \"*\"\n"), "");
+        let e = gather_game(&args(&game)).err().unwrap().to_string();
+        assert!(e.contains("packages.livng"), "{e}");
+        assert!(e.contains("living"), "did you mean: {e}");
+        let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// #1529's third box: with no `[packages]` every package is in, so the
+    /// bundle is the one a list naming every package makes, file for file,
+    /// and lists every package's schemas as before.
+    #[test]
+    fn with_no_packages_table_a_bundle_packs_every_package() {
+        let all = "living = \"*\"\nmusic = \"*\"\nrhythm = \"*\"\nai = \"*\"\nvehicle = \"*\"\n";
+        let no_table = package_game("no_table", None, OAKS);
+        let every = package_game("every", Some(all), OAKS);
+        let none = gather_game(&args(&no_table)).unwrap();
+        let listed = gather_game(&args(&every)).unwrap();
+        assert_eq!(
+            none.schemas,
+            [
+                "engine/schemas",
+                ANIMATION,
+                FLIPBOOK,
+                LIVING,
+                MUSIC,
+                PARTICLES,
+                PHYSICS,
+                TERRAIN,
+                VEHICLE
+            ]
+        );
+        assert_eq!(none.schemas, listed.schemas);
+        assert!(none.packages.is_none());
+        let engine_files = |g: &Gathered| -> BTreeMap<String, Vec<u8>> {
+            g.files
+                .iter()
+                .filter(|(k, _)| k.starts_with("engine/"))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        assert_eq!(engine_files(&none), engine_files(&listed));
+        write(none, false, true).unwrap();
+        let _ = std::fs::remove_dir_all(&no_table);
+        let _ = std::fs::remove_dir_all(&every);
     }
 }

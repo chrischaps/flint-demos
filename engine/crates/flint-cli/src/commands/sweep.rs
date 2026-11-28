@@ -8,14 +8,21 @@
 //! --sweep post.exposure=0.8,1.2           a [post_process] field (`|` splits vectors)
 //! --sweep ascii.cell=6,8,12               any registered style's param or option
 //! --sweep wooze.glide=0,0.25,0.5,1        a Living Props wooze knob (#216)
+//! --sweep living.echoes.spread=0,0.9,1.8  the scene's `[living] echoes` (#531)
 //! ```
 //!
 //! What a key means is decided here, before a scene loads or a GPU wakes, so a
 //! typo costs nothing. How a column takes its value is up to its family: a look,
 //! post or style column changes the `[post_process]` it draws with
 //! ([`Sweep::column_def`], [`Sweep::column_style`]); a wooze column lays
-//! [`Sweep::wooze_table`] over the scene's `[wooze]`, and so draws through
-//! `render.rs`'s stages, a world and renderer a column (#487). The sheet the
+//! its value over the scene's `[wooze]` (the living package's render part,
+//! #1558), and so draws through
+//! `render.rs`'s stages, a world and renderer a column (#487); an echoes column
+//! is written into its own copy of the scene's `[living]` table by the same
+//! part ([`SweepGrid::table_axes`], `StagePart::lay_tables`, #1595) before its
+//! stage loads, so it draws what a scene with that table draws. A render
+//! without the part refuses either, naming the package whose manifest lists
+//! `render --sweep <key>` ([`SweepGrid::package_key`]). The sheet the
 //! columns land on is [`super::style_sheet::compose`] for every family.
 
 use super::look::{did_you_mean, find, overlay, Look};
@@ -34,6 +41,9 @@ pub enum SweepKey {
     /// `wooze.<knob>=...`: one of the scene's global wooze values (#216), as
     /// `WoozeField::set_global` names it.
     Wooze { knob: String },
+    /// `living.echoes.<knob>=...`: one field of the scene's `[living] echoes`
+    /// table (#531), as a scene would write it.
+    Echoes { knob: String },
 }
 
 /// `--sweep KEY=V1,V2,...`, parsed and checked.
@@ -54,9 +64,47 @@ pub const CELL_SIZE: (u32, u32) = (640, 360);
 /// The knobs `wooze.<knob>` can turn.
 pub const WOOZE_KNOBS: [&str; 5] = ["amplitude", "step", "glide", "jitter", "preset"];
 
+/// The fields `living.echoes.<knob>` can turn: `[living] echoes`' own.
+pub const ECHO_KNOBS: [&str; 3] = ["count", "spread", "alpha"];
+
 /// `clap`'s value parser for `--sweep`.
 pub fn parse_sweep(spec: &str) -> Result<Sweep, String> {
     Sweep::parse(spec)
+}
+
+/// Which family a key is, by its spelling alone: the one place the
+/// prefixes are read, before [`Sweep::parse`] checks the rest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Family<'a> {
+    Look,
+    /// `post.<field>`
+    Post(&'a str),
+    /// `wooze.<knob>`: a scene's, laid over its field
+    Wooze(&'a str),
+    /// `living.<field>`: a scene's, written into its table
+    Living(&'a str),
+    /// `<style>.<key>`
+    Style(&'a str, &'a str),
+    /// None of them
+    Unknown,
+}
+
+impl<'a> Family<'a> {
+    pub fn of(key: &'a str) -> Self {
+        if key == "look" {
+            Family::Look
+        } else if let Some(field) = key.strip_prefix("post.") {
+            Family::Post(field)
+        } else if let Some(knob) = key.strip_prefix("wooze.") {
+            Family::Wooze(knob)
+        } else if let Some(field) = key.strip_prefix("living.") {
+            Family::Living(field)
+        } else if let Some((style, k)) = key.split_once('.') {
+            Family::Style(style, k)
+        } else {
+            Family::Unknown
+        }
+    }
 }
 
 impl Sweep {
@@ -65,8 +113,8 @@ impl Sweep {
     pub fn parse(spec: &str) -> Result<Self, String> {
         let (key, values) = spec.split_once('=').ok_or_else(|| {
             format!(
-                "expected KEY=V1,V2,... (got '{spec}'): e.g. ascii.cell=6,8,12 or \
-                 wooze.glide=0,0.25,0.5,1"
+                "expected KEY=V1,V2,... (got '{spec}'): e.g. ascii.cell=6,8,12, \
+                 wooze.glide=0,0.25,0.5,1 or living.echoes.spread=0,0.9,1.8"
             )
         })?;
         let key = key.trim();
@@ -90,19 +138,18 @@ impl Sweep {
                 values.len()
             ));
         }
-        let key = if key == "look" {
-            SweepKey::Look
-        } else if let Some(field) = key.strip_prefix("post.") {
-            parse_post(field, &values)?
-        } else if let Some(knob) = key.strip_prefix("wooze.") {
-            parse_wooze(knob, &values)?
-        } else if let Some((style, k)) = key.split_once('.') {
-            parse_style(key, style, k, &values)?
-        } else {
-            return Err(format!(
-                "--sweep: '{key}' is not look, post.<field>, <style>.<key> or wooze.<knob> \
-                 (e.g. ascii.cell; `--style help` lists the keys)"
-            ));
+        let key = match Family::of(key) {
+            Family::Look => SweepKey::Look,
+            Family::Post(field) => parse_post(field, &values)?,
+            Family::Wooze(knob) => parse_wooze(knob, &values)?,
+            Family::Living(field) => parse_living(field, &values)?,
+            Family::Style(style, k) => parse_style(key, style, k, &values)?,
+            Family::Unknown => {
+                return Err(format!(
+                    "--sweep: '{key}' is not look, post.<field>, <style>.<key>, wooze.<knob> or \
+                     living.echoes.<knob> (e.g. ascii.cell; `--style help` lists the keys)"
+                ))
+            }
         };
         Ok(Self { key, values })
     }
@@ -114,15 +161,18 @@ impl Sweep {
             SweepKey::Style { style, key } => format!("{style}.{key}"),
             SweepKey::Post { field } => format!("post.{field}"),
             SweepKey::Wooze { knob } => format!("wooze.{knob}"),
+            SweepKey::Echoes { knob } => format!("living.echoes.{knob}"),
         }
     }
 
     /// What column `i` is labelled with on the sheet: its value, or for a wooze
-    /// number the knob and its value (`glide 0.25`), as #216's sheets were.
+    /// number the knob and its value (`glide 0.25`), as #216's sheets were,
+    /// and an echoes field the same way (`spread 0.9`).
     pub fn label(&self, i: usize) -> String {
         let value = &self.values[i];
         match &self.key {
             SweepKey::Wooze { knob } if knob != "preset" => format!("{knob} {value}"),
+            SweepKey::Echoes { knob } => format!("{knob} {value}"),
             _ => value.clone(),
         }
     }
@@ -158,19 +208,10 @@ impl Sweep {
         }
     }
 
-    /// What column `i` of a wooze sweep lays over the scene's `[wooze]` table
-    /// (#216): the knob at the column's value, a number unless it's a preset's name.
-    /// `None` for a sweep of anything else.
-    pub fn wooze_table(&self, i: usize) -> Option<toml::Table> {
-        let knob = self.wooze_knob()?;
-        let text = &self.values[i];
-        let value = match text.parse::<f64>() {
-            Ok(number) => toml::Value::Float(number),
-            Err(_) => toml::Value::String(text.clone()),
-        };
-        let mut table = toml::Table::new();
-        table.insert(knob.to_string(), value);
-        Some(table)
+    /// Whether the sweep turns a scene's field or tables: what the package
+    /// that clocks a scene draws (its render part), not the kernel.
+    pub fn is_scenes(&self) -> bool {
+        matches!(self.key, SweepKey::Wooze { .. } | SweepKey::Echoes { .. })
     }
 
     /// Said when columns `i` and `i + 1` came out the same, pixel for pixel: the
@@ -181,6 +222,14 @@ impl Sweep {
             SweepKey::Wooze { .. } => {
                 "nothing on screen is reading this knob at this moment, or a zone is keeping \
                  it off these values"
+            }
+            SweepKey::Echoes { knob } if knob == "count" => {
+                "every copy the added echoes would draw has faded to nothing at this spread \
+                 and alpha"
+            }
+            SweepKey::Echoes { .. } => {
+                "no living prop draws echoes here: a count of 0, in the scene's [living] \
+                 echoes or every spec's, leaves nothing for spread or alpha to change"
             }
             SweepKey::Style { .. } => {
                 "the style is off, nothing it draws reads this key, or the style clamps both \
@@ -354,6 +403,35 @@ impl SweepGrid {
             .map(|(s, i)| format!("{} = {}", s.name(), s.values[i]))
             .collect::<Vec<_>>()
             .join(", ")
+    }
+
+    /// Whether either axis turns a field of a scene's tables (`[living]
+    /// echoes`), which each cell's scene is given before it loads.
+    pub fn writes_tables(&self) -> bool {
+        self.axes(0, 0)
+            .iter()
+            .any(|(s, _)| matches!(s.key, SweepKey::Echoes { .. }))
+    }
+
+    /// The cell's table values, `(key, value)` an axis as the line wrote
+    /// them (`living.echoes.spread`, `0.9`): what the package's render part
+    /// writes into the cell's scene (`StagePart::lay_tables`, #1595).
+    pub fn table_axes(&self, column: usize, row: usize) -> Vec<(String, &str)> {
+        self.axes(column, row)
+            .into_iter()
+            .filter(|(s, _)| matches!(s.key, SweepKey::Echoes { .. }))
+            .map(|(s, i)| (s.name(), s.values[i].as_str()))
+            .collect()
+    }
+
+    /// The first key either axis turns that a package draws (a scene's
+    /// field or tables): what a render without that package is refused
+    /// for, by the manifest that lists `render --sweep <key>` (#1595).
+    pub fn package_key(&self) -> Option<String> {
+        self.axes(0, 0)
+            .into_iter()
+            .find(|(s, _)| s.is_scenes())
+            .map(|(s, _)| s.name())
     }
 
     /// The first wooze knob either axis turns.
@@ -633,11 +711,61 @@ fn parse_wooze(knob: &str, values: &[String]) -> Result<SweepKey, String> {
     })
 }
 
+/// `living.<field>`: `[living] echoes`' fields (#531), each value held to
+/// what a spec's echoes take (`EchoConfig::check`), so no column draws a value
+/// the props would refuse.
+fn parse_living(field: &str, values: &[String]) -> Result<SweepKey, String> {
+    let Some(knob) = field
+        .strip_prefix("echoes.")
+        .filter(|k| ECHO_KNOBS.contains(k))
+    else {
+        return Err(format!(
+            "--sweep: can't sweep 'living.{field}': it takes living.echoes.{}",
+            ECHO_KNOBS.join(", living.echoes.")
+        ));
+    };
+    for value in values {
+        echo_value(knob, value)?;
+    }
+    Ok(SweepKey::Echoes {
+        knob: knob.to_string(),
+    })
+}
+
+/// One `living.echoes.<knob>` value, held to what a spec's echoes take
+/// (`EchoConfig::check`) by the living package's render part (#1558).
+/// Without the package (#1543, #1557), which draws the echoes, there is no
+/// `EchoConfig` to hold the value to: it must read as a number, and the
+/// render then refuses the sweep, naming the package.
+fn echo_value(knob: &str, value: &str) -> Result<(), String> {
+    if let Some(stages) = super::render::stages() {
+        return stages.check_echo(knob, value);
+    }
+    if knob == "count" {
+        return value.parse::<u32>().map(|_| ()).map_err(|_| {
+            format!("--sweep: living.echoes.count takes whole numbers, and '{value}' isn't")
+        });
+    }
+    echo_number(knob, value).map(|_| ())
+}
+
+fn echo_number(knob: &str, value: &str) -> Result<f32, String> {
+    value
+        .parse::<f32>()
+        .ok()
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| format!("--sweep: living.echoes.{knob} takes numbers, and '{value}' isn't"))
+}
+
 fn parse_style(key: &str, style: &str, k: &str, values: &[String]) -> Result<SweepKey, String> {
     for value in values {
         // `StyleSpec` refuses a value past its param's range (#355), which
         // would draw the same column twice
-        match flint_render::stylize::StyleSpec::parse(&format!("{style}:{k}={value}")) {
+        let word = format!("{style}:{k}={value}");
+        match flint_render::stylize::StyleSpec::parse(
+            &word,
+            &flint_render::stylize::StyleRegistry::new(),
+        ) {
             Ok(_) => {}
             // Maybe a user style (#274), registered only once the scene's
             // folder is read; the column's apply checks it
@@ -693,7 +821,7 @@ mod tests {
             }
         );
         assert_eq!(s.column_style(2).as_deref(), Some("ascii:cell=12"));
-        assert_eq!(s.wooze_table(0), None, "a style column leaves [wooze] be");
+        assert_eq!(s.wooze_knob(), None, "a style column leaves [wooze] be");
 
         let s = Sweep::parse("look=ascii_noir,matrix").unwrap();
         assert_eq!(s.key, SweepKey::Look);
@@ -729,10 +857,7 @@ mod tests {
         let sweep = parse_sweep("wooze.glide=0,0.25,0.5,1").unwrap();
         assert_eq!(sweep.name(), "wooze.glide");
         assert_eq!(sweep.values, ["0", "0.25", "0.5", "1"]);
-        assert_eq!(
-            sweep.wooze_table(1).unwrap()["glide"].as_float(),
-            Some(0.25)
-        );
+        assert_eq!(sweep.wooze_knob(), Some("glide"));
         assert_eq!(sweep.label(1), "glide 0.25");
     }
 
@@ -740,8 +865,8 @@ mod tests {
     fn a_preset_sweep_keeps_its_names() {
         let sweep = parse_sweep("wooze.preset=boil,morph").unwrap();
         assert_eq!(
-            sweep.wooze_table(1).unwrap()["preset"].as_str(),
-            Some("morph")
+            (sweep.wooze_knob(), sweep.values[1].as_str()),
+            (Some("preset"), "morph")
         );
         assert_eq!(sweep.label(1), "morph", "a preset is labelled by its name");
     }
@@ -758,6 +883,104 @@ mod tests {
         assert!(parse_sweep("wooze.glide=0,dreamy")
             .unwrap_err()
             .contains("'dreamy'"));
+    }
+
+    /// #531: an echoes field parses and labels like a wooze knob, and each
+    /// cell hands its values, as written, to the package that writes them
+    /// into the scene's `[living] echoes` (its test: flint-living's
+    /// `a_cells_echoes_are_written_into_the_living_table`, #1595).
+    #[test]
+    fn an_echoes_sweep_hands_each_cell_its_table_values() {
+        let spread = parse_sweep("living.echoes.spread=0,0.9,1.8").unwrap();
+        assert_eq!(spread.name(), "living.echoes.spread");
+        assert_eq!(spread.label(1), "spread 0.9");
+        assert_eq!(spread.wooze_knob(), None, "no wooze knob");
+        assert_eq!(spread.column_style(0), None, "and no style");
+
+        let grid = SweepGrid::new(&[spread]).unwrap().unwrap();
+        assert!(grid.writes_tables());
+        assert_eq!(
+            grid.table_axes(1, 0),
+            [("living.echoes.spread".to_string(), "0.9")]
+        );
+        assert_eq!(grid.package_key().as_deref(), Some("living.echoes.spread"));
+
+        // In a grid, each axis hands its own field
+        let grid = SweepGrid::new(&[
+            parse_sweep("living.echoes.alpha=0.1,0.4").unwrap(),
+            parse_sweep("living.echoes.count=1,6").unwrap(),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            grid.table_axes(1, 1),
+            [
+                ("living.echoes.alpha".to_string(), "0.4"),
+                ("living.echoes.count".to_string(), "6")
+            ]
+        );
+
+        // A wooze sweep writes no table, and is still a package's key; a
+        // style axis is the kernel's, so a grid names its other axis
+        let wooze = SweepGrid::new(&[parse_sweep("wooze.glide=0,1").unwrap()])
+            .unwrap()
+            .unwrap();
+        assert!(!wooze.writes_tables());
+        assert!(wooze.table_axes(0, 0).is_empty());
+        assert_eq!(wooze.package_key().as_deref(), Some("wooze.glide"));
+        let grid = SweepGrid::new(&[
+            parse_sweep("ascii.cell=6,8").unwrap(),
+            parse_sweep("wooze.glide=0,1").unwrap(),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(grid.package_key().as_deref(), Some("wooze.glide"));
+        assert_eq!(
+            SweepGrid::new(&[parse_sweep("ascii.cell=6,8").unwrap()])
+                .unwrap()
+                .unwrap()
+                .package_key(),
+            None
+        );
+    }
+
+    /// The families by spelling alone, the one place the prefixes are read
+    /// (the refine host asks it which keys are a scene's, #1595).
+    #[test]
+    fn a_keys_family_is_its_spelling() {
+        assert_eq!(Family::of("look"), Family::Look);
+        assert_eq!(Family::of("post.exposure"), Family::Post("exposure"));
+        assert_eq!(Family::of("wooze.glide"), Family::Wooze("glide"));
+        assert_eq!(
+            Family::of("living.echoes.count"),
+            Family::Living("echoes.count")
+        );
+        assert_eq!(Family::of("ascii.cell"), Family::Style("ascii", "cell"));
+        assert_eq!(Family::of("cell"), Family::Unknown);
+    }
+
+    #[test]
+    fn a_bad_echoes_sweep_says_what_was_wrong() {
+        let unknown = parse_sweep("living.echoes.width=1,2").unwrap_err();
+        assert!(unknown.contains("living.echoes.spread"), "{unknown}");
+        assert!(parse_sweep("living.softness=0,1")
+            .unwrap_err()
+            .contains("living.echoes.count"));
+        assert!(parse_sweep("living.echoes.count=1,2.5")
+            .unwrap_err()
+            .contains("whole numbers"));
+        assert!(parse_sweep("living.echoes.count=-1,2").is_err());
+        let many = parse_sweep("living.echoes.count=1,40").unwrap_err();
+        assert!(many.contains("at most 16"), "{many}");
+        let wide = parse_sweep("living.echoes.spread=0,3").unwrap_err();
+        assert!(wide.contains("faded to nothing"), "{wide}");
+        let bright = parse_sweep("living.echoes.alpha=0.2,1.5").unwrap_err();
+        assert!(bright.contains("[0.0, 1.0]"), "{bright}");
+        assert!(parse_sweep("living.echoes.alpha=0.2,NaN")
+            .unwrap_err()
+            .contains("takes numbers"));
+        let s = parse_sweep("living.echoes.spread=0.5,0.5").unwrap();
+        assert!(s.identical_warning(0).contains("count of 0"));
     }
 
     #[test]

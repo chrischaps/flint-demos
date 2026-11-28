@@ -56,13 +56,27 @@ fn staged(
     state: &mut ViewerState,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-) -> (SceneRenderer, flint_render::BoundScene) {
+) -> (SceneRenderer, Option<flint_package::bind::SceneGround>) {
     let mut renderer =
         SceneRenderer::new_headless(device, queue, FORMAT, SIZE, SIZE, RendererConfig::default());
     let config = ModelLoadConfig::from_scene_path(&state.scene_path);
     let binding = scene_binding(&state.scene_path);
-    let bound = stage_scene(&mut renderer, device, queue, state, binding, &config);
-    (renderer, bound)
+    let (_, terrain) = stage_scene(
+        &mut renderer,
+        device,
+        queue,
+        state,
+        binding,
+        &config,
+        &terrain_binder(),
+    );
+    (renderer, terrain)
+}
+
+/// The terrain package's binder, as the CLI hands the viewer its packages'
+/// (#1623).
+fn terrain_binder() -> flint_package::bind::SceneBinders {
+    flint_package::bind::SceneBinders(vec![("terrain", flint_terrain::player::bind)])
 }
 
 fn gpu_renderer(device: &wgpu::Device, queue: &wgpu::Queue) -> SceneRenderer {
@@ -175,10 +189,8 @@ fn the_viewer_draws_a_scenes_terrain_in_the_style_mask() {
         return;
     };
     let mut state = viewer_state("style_terrain.scene.toml");
-    let (mut renderer, bound) = staged(&mut state, device, queue);
-    let terrain = bound
-        .terrain
-        .expect("the viewer loaded the scene's terrain");
+    let (mut renderer, terrain) = staged(&mut state, device, queue);
+    let terrain = terrain.expect("the viewer loaded the scene's terrain");
     assert_eq!(state.world.get_name(terrain.entity), Some("ground"));
     assert_eq!(renderer.collect_stats().terrain_total_chunks, 16);
 
@@ -186,12 +198,13 @@ fn the_viewer_draws_a_scenes_terrain_in_the_style_mask() {
     // masked entity's do (with no terrain, both frames show sky there)
     let camera = scene_camera(&state);
     if let Some(def) = &state.scene_post {
-        renderer.set_post_process_config(post_process_config_from_def(def));
+        renderer.set_post_process_config(post_process_config_from_def(def, renderer.styles()));
     }
     let styled = frame(&mut renderer, device, queue, &state.world, &camera);
     assert!(renderer.styled_entities().contains_key(&terrain.entity));
     assert!(flint_render::entity_style::clear_entity_style(
         &mut state.world,
+        renderer.styles(),
         terrain.entity
     ));
     let plain = frame(&mut renderer, device, queue, &state.world, &camera);

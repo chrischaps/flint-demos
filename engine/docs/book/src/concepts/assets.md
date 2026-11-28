@@ -1,5 +1,7 @@
 # Assets
 
+> **Package:** `engine`, the kernel: every game has it ([Packages](packages.md)).
+
 Flint uses a content-addressed asset system with SHA-256 hashing. Every imported file is identified by its content hash, which means identical files are automatically deduplicated and any change to a file produces a new, distinct hash.
 
 ## Content Addressing
@@ -65,9 +67,9 @@ At each of those directories `D`, the file tried is `D/<folder>/<name><extension
 | `textures` | `D` itself, then `textures/` | a file name as written; a name with no extension is tried bare, then `.png`, then `_color.png` | `material.texture = "wall.png"` or `"wall"`, `sprite.texture = "hero.png"` | |
 | `sprites` | `sprites/`, then `D` itself | a file name as written | `draw_sprite(x, y, w, h, "heart.png")` | |
 | `animations` | `animations/` | `.anim.toml` | every clip is loaded; `animator.clip = "door_swing"` names one by the `name` inside its file | |
-| `sprite-animations` | `animations/` | `.sprite.toml` | every file is loaded; a `sprite_animator` names a clip inside one | |
+| `sprite-animations` | `animations/` | `.sprite.toml` | every file is loaded; an `animator` names a clip inside one (the flipbook package) | |
 | `sequences` | `animations/` | `.sequence.toml` | every file is loaded; `animator.sequence = "intro"`, `play_sequence` | |
-| `audio` | `D` itself, then `audio/` | a file name as written (`.ogg`, `.wav`, `.mp3`, `.flac`); a name with no extension tries those four | `audio_source.file = "audio/fire.ogg"`; every file in `audio/` is preloaded for `play_sound` | |
+| `audio` | `D` itself, then `audio/` | a file name as written (`.ogg`, `.wav`, `.mp3`, `.flac`); a name with no extension tries those four | `audio_source.file = "audio/fire.ogg"`; every file in `audio/` is preloaded for `play_sound`, and any other name `play_sound` gives is found by this search on its first play | |
 | `scripts` | `scripts/` | a file name as written (`.rhai`) | `script.source = "hud.rhai"` or `"ui/menu.rhai"`; `import "ui_kit"` is the script `lib/ui_kit.rhai` | |
 | `specs` | `specs/`, then `models/`, each with its subfolders | `.procgen.toml`; found by the `[meta] name` inside, not the file's name | every spec the scene can see is indexed; `model.asset = "oak_tree"`, `material.texture = "stone_wall"` ask for one | |
 | `prefabs` | `prefabs/` | `.prefab.toml` | `[prefabs.player] template = "kart"` | |
@@ -78,7 +80,7 @@ At each of those directories `D`, the file tried is `D/<folder>/<name><extension
 | `palettes` | `palettes/`, then `D` itself | `.palette.toml` | `[post_process.styles.ascii] palette = "dusk"` (or a path, `"art/dusk.palette.toml"`), `--style ascii:palette=dusk`, a per-entity style's `palette` | `cga`, `cga-warm`, `cga16`, `phosphor`, `amber`, `mono`, `paper`; a file of the name wins |
 | `glyph-sets` | `fonts/`, then `D` itself | `.glyphs.toml` | a style's `font = "terminal"`, `--style ascii:font=terminal`, `ui_text.font = "terminal"`, a `.font.toml`'s `glyphs` | `builtin`, which is never searched for |
 | `fonts` | `D` itself, then `fonts/` | `.font.toml` | `ui_text.font = "fonts/ui.font.toml"` | |
-| `font-faces` | `fonts/` | a file name as written (`.ttf`, `.otf`) | every one is loaded for the script HUD, under its file stem; a `fonts/fonts.toml` alias names one by `file` | |
+| `font-faces` | `fonts/` | a file name as written (`.ttf`, `.otf`) | every one is loaded for the script HUD, under its file stem; a `fonts/fonts.toml` alias names one by `file`, or names a face below or beside `fonts/` by a path from the manifest's folder (`ofl/VT323/VT323-Regular.ttf`) | |
 | `looks` | `styles/`, then `D` itself | `.look.toml` | `[post_process] look = "dusk"`, `--look dusk`, `set_look("dusk")`, or a path, `--look out/tuned.look.toml` | `ascii_noir`, `matrix`, `ink_wash`, `graphite`, `watercolor`, `coloured_pencil`, `blueprint`, `charcoal`, `rotoscope`; a file of the name wins |
 | `papers` | `papers/`, then `D` itself | `.png`, then `.jpg`, `.jpeg` | `paper_image = "cold_press"` or `"scans/linen.jpg"` (pencil, watercolor) | |
 | `strokes` | `strokes/`, then `D` itself | `.png`, then `.jpg`, `.jpeg` | `stroke_image = "graphite"` (pencil) | |
@@ -253,6 +255,8 @@ flint asset list --type mesh
 flint asset resolve levels/tavern.scene.toml --strategy strict
 ```
 
+`resolve` reads every field the scene's schemas declare as `asset`. A reference counts as found when the catalog holds its name or the engine's search finds its file. [Which references it reads](ai-generation.md#which-references-it-reads) has the list.
+
 ## glTF/GLB Import
 
 The `flint-import` crate provides full glTF/GLB support, extracting:
@@ -292,12 +296,14 @@ tags = ["furniture", "medieval"]
 
 ## Runtime Catalog Resolution
 
-The player can load the asset catalog at startup for name-based asset resolution. When an entity references an asset by name, the resolution chain is:
+The player reads the [project root](#the-project-root)'s catalog for name-based asset resolution, the one `flint validate` and `flint check` ask, wherever it was started from. When an entity references an asset by name, the resolution chain is:
 
-1. Look up the name in the `AssetCatalog`
+1. Look up the name in the `AssetCatalog` (`<root>/assets/*.asset.toml`)
 2. If found, resolve the content hash
-3. Load from the `ContentStore` path (`.flint/assets/<hash>`)
+3. Load from the `ContentStore` path (`<root>/.flint/assets/<hash>`)
 4. Fall back to file-based loading if not in the catalog
+
+A transition into a scene of another project reads that project's catalog.
 
 This allows scenes to reference both pre-imported and AI-generated assets by name without hardcoding file paths.
 

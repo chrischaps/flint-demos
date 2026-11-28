@@ -7,22 +7,6 @@
 //! coupling) stays declared on each command so `--help` keeps saying the
 //! right thing.
 
-/// The manifest/chart/base-dir trio shared by `music chart play` and
-/// `music chart replay`.
-#[derive(clap::Args)]
-pub struct ChartCommonArgs {
-    /// Path to the suite manifest (.suite.toml)
-    pub manifest: String,
-
-    /// Beatmap chart (.chart.toml) for the suite
-    #[arg(long)]
-    pub chart: String,
-
-    /// Directory the manifest's file paths are relative to (default: cwd)
-    #[arg(long)]
-    pub base_dir: Option<String>,
-}
-
 /// `--style` and `--style-time`, shared by `flint render`, the headless
 /// `flint edit --render` paths (#271), `flint play` and the scene viewer
 /// (#328, which write the words over every scene load and hot reload).
@@ -44,21 +28,25 @@ pub struct StyleArgs {
 }
 
 impl StyleArgs {
-    /// Check every `--style` word against the registry. The value parser
-    /// lets an unknown name through, since a user-authored style (#274) is
-    /// registered only once the scene's folder is known; call this after
-    /// `stylize::custom::load_dir`.
-    pub fn check(&self) -> Result<(), String> {
+    /// Check every `--style` word against `styles`. The value parser lets
+    /// an unknown name through, since a user-authored style (#274) is known
+    /// only once the scene's folder is: call this with the scene's registry
+    /// (`SceneBinding::styles`).
+    pub fn check(&self, styles: &flint_render::stylize::StyleRegistry) -> Result<(), String> {
         for spec in &self.styles {
-            flint_render::stylize::StyleSpec::parse(spec)?;
+            flint_render::stylize::StyleSpec::parse(spec, styles)?;
         }
         Ok(())
     }
 
     /// Write every `--style` word into `config`, in order.
-    pub fn apply(&self, config: &mut flint_render::PostProcessConfig) {
+    pub fn apply(
+        &self,
+        config: &mut flint_render::PostProcessConfig,
+        styles: &flint_render::stylize::StyleRegistry,
+    ) {
         for spec in &self.styles {
-            if let Err(e) = flint_render::stylize::apply_style_spec(config, spec) {
+            if let Err(e) = flint_render::stylize::apply_style_spec(config, spec, styles) {
                 eprintln!("warning: --style {spec}: {e}");
             }
         }
@@ -75,7 +63,7 @@ impl StyleArgs {
     ) {
         if !self.styles.is_empty() {
             let mut config = renderer.post_process_config().clone();
-            self.apply(&mut config);
+            self.apply(&mut config, renderer.styles());
             renderer.set_post_process_config(config);
             renderer.ensure_style_resources(device);
         }
@@ -89,7 +77,7 @@ impl StyleArgs {
 }
 
 fn parse_style_spec(s: &str) -> Result<String, String> {
-    match flint_render::stylize::StyleSpec::parse(s) {
+    match flint_render::stylize::StyleSpec::parse(s, &flint_render::stylize::StyleRegistry::new()) {
         Ok(_) => Ok(s.to_string()),
         // Maybe a user style the scene's styles/ folder registers (#274):
         // StyleArgs::check decides once it is loaded
@@ -200,6 +188,38 @@ pub fn load_schemas(
     }
 }
 
+/// The scene at `path`, for a command: [`flint_scene::load_scene`] whose
+/// failure names the file ([`flint_scene::load_failed`], #1044), so an
+/// agent running a command over a folder of scenes knows which one to
+/// open. Every command loads its scene through this, or through
+/// [`load_settled`].
+pub fn load_scene(
+    path: &str,
+    registry: &flint_schema::SchemaRegistry,
+) -> anyhow::Result<(flint_ecs::FlintWorld, flint_scene::SceneFile)> {
+    use anyhow::Context;
+    flint_scene::load_scene(path, registry).with_context(|| flint_scene::load_failed(path))
+}
+
+/// [`load_scene`], then living props' tables checked and the preset
+/// `[wooze] preset` names filled in (`flint_procgen::settle_scene`), as the
+/// player loads one: a scene loaded for drawing. They are the living
+/// package's tables: a build without it settles nothing (#1543, #1557), so
+/// the tables are drawn still, as the player built without `living` reads
+/// neither.
+pub fn load_settled(
+    path: &str,
+    registry: &flint_schema::SchemaRegistry,
+) -> anyhow::Result<(flint_ecs::FlintWorld, flint_scene::SceneFile)> {
+    use anyhow::Context;
+    let (world, mut scene_file) = load_scene(path, registry)?;
+    // Each package's settle, as the player's (`flint_player::settle_scene`,
+    // #1558)
+    flint_player::settle_scene(&mut scene_file, std::path::Path::new(path))
+        .with_context(|| flint_scene::load_failed(path))?;
+    Ok((world, scene_file))
+}
+
 /// TEMPORARY, for one release (ADR 0114 decision 3, #765): say on stderr
 /// which `schemas/` beside the scene this command used to add to its
 /// `--schemas` flags and no longer does. For the commands that did add
@@ -210,10 +230,25 @@ pub fn warn_dropped_schemas(dirs: &flint_schema::SchemaDirs) {
     }
 }
 
+/// The value of a `--max-cost` flag (dollars, `$` allowed, not negative):
+/// the Package API's (#1557), since the procgen package's commands read it
+/// too, as they and the terrain editor read its `random_seed`. Not in
+/// `ai_costs`, so the flag parses alike in a build without the ai package
+/// (#1333), whose command then names the package.
+pub use flint_package::cli::gen::parse_usd;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use flint_render::DebugMode;
+
+    #[test]
+    fn usd_amounts_parse() {
+        assert_eq!(parse_usd("1.00"), Ok(1.0));
+        assert_eq!(parse_usd("$0.50"), Ok(0.5));
+        assert!(parse_usd("-1").is_err());
+        assert!(parse_usd("lots").is_err());
+    }
 
     /// #308: `wireframe-overlay` was matched in render.rs and refused here.
     /// Now there is one table; this holds it to the renderer's modes: every

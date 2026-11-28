@@ -101,23 +101,23 @@ fn every_kind_of_file_renders_a_still() {
         ),
         (
             "model",
-            repo().join("examples/models/barrel.glb"),
+            repo().join("tests/fixtures/scenes/models/barrel.glb"),
             &["--yaw", "30"],
         ),
         (
             "particles",
-            repo().join("examples/particles/campfire.particles.toml"),
+            repo().join("tests/fixtures/scenes/particles/campfire.particles.toml"),
             &["--anim-time", "0.5"],
         ),
         (
             "mesh",
-            repo().join("examples/specs/grove_oak.procgen.toml"),
+            repo().join("tests/fixtures/scenes/woozy_grove/specs/grove_oak.procgen.toml"),
             &["--seed", "3"],
         ),
         ("texture", tmp.join("plaster.procgen.toml"), &[]),
         (
             "graph",
-            repo().join("examples/specs/tavern_plank.procgen.toml"),
+            repo().join("tests/fixtures/scenes/editors/specs/tavern_plank.procgen.toml"),
             &[],
         ),
         // A missing terrain spec is made from the default one, as the
@@ -125,7 +125,7 @@ fn every_kind_of_file_renders_a_still() {
         ("terrain", tmp.join("new.terrain.toml"), &["--pitch", "40"]),
         (
             "track",
-            repo().join("examples/sweep_garden.scene.toml"),
+            repo().join("tests/fixtures/scenes/editors/sweep_garden.scene.toml"),
             &["--spline"],
         ),
     ];
@@ -142,14 +142,126 @@ fn every_kind_of_file_renders_a_still() {
     }
 }
 
+/// `flint edit <scene>` says its load in one line, the player's (#1164):
+/// the entities, each kind of file, the time and the warnings, and no
+/// `Loaded scene:` / `Entities:` pair or per-file list. The scene viewer
+/// and the track editor alike; `--log-format json` makes it one object
+/// with the figures as fields.
+#[test]
+fn a_scene_says_one_load_summary_as_the_player_does() {
+    let tmp = dir("summary");
+    for (kind, scene, args) in [
+        (
+            "scene",
+            "tests/fixtures/scenes/stylize_props.scene.toml",
+            &[][..],
+        ),
+        (
+            "track",
+            "tests/fixtures/scenes/editors/sweep_garden.scene.toml",
+            &["--spline"][..],
+        ),
+    ] {
+        let o = edit(&repo().join(scene), &tmp.join(format!("{kind}.png")), args);
+        if no_gpu(&o) {
+            return;
+        }
+        assert!(o.status.success(), "{kind}: {}", stderr(&o));
+        let text = stderr(&o);
+        let loads: Vec<&str> = text.lines().filter(|l| l.contains("Loaded ")).collect();
+        let summary: Vec<&&str> = loads
+            .iter()
+            .filter(|l| l.contains(" entities, ") && l.contains(" ms; "))
+            .collect();
+        assert_eq!(summary.len(), 1, "{kind}: one summary line\n{text}");
+        assert!(
+            summary[0].contains("stylize_props") || summary[0].contains("sweep_garden"),
+            "{kind}: the summary names the scene: {}",
+            summary[0]
+        );
+        assert!(
+            !text.contains("Loaded scene:") && !text.contains("Entities:"),
+            "{kind}: the old pair is gone\n{text}"
+        );
+        assert!(
+            !text.contains("Loaded model:"),
+            "{kind}: files are counted, not listed\n{text}"
+        );
+
+        let mut json_args = args.to_vec();
+        json_args.extend(["--log-format", "json"]);
+        let o = edit(
+            &repo().join(scene),
+            &tmp.join(format!("{kind}-json.png")),
+            &json_args,
+        );
+        assert!(o.status.success(), "{kind} json: {}", stderr(&o));
+        let summaries: Vec<serde_json::Value> = stderr(&o)
+            .lines()
+            .map(|l| {
+                serde_json::from_str::<serde_json::Value>(l)
+                    .unwrap_or_else(|e| panic!("{kind}: not a JSON line ({e}): {l}"))
+            })
+            .filter(|v| v["target"] == "load" && v.get("entities").is_some())
+            .collect();
+        assert_eq!(summaries.len(), 1, "{kind}: {}", stderr(&o));
+        let s = &summaries[0];
+        assert!(s["entities"].as_u64().unwrap() > 0, "{s}");
+        assert!(s["ms"].is_u64() && s["warnings"].is_u64(), "{s}");
+    }
+}
+
+/// #1154: the track editor's still shows what the track editor is for, the
+/// spline and its control points, painted over the scene by the same
+/// overlay the window paints (`Editor::overlay`). Its curve is the one
+/// green (80, 200, 120) in the picture and its points are white discs, so
+/// the still is held to pixels of both; before #1154 it had none of either.
+#[test]
+fn the_track_still_shows_the_spline_and_its_points() {
+    let tmp = dir("track");
+    let out = tmp.join("track.png");
+    let scene = repo().join("tests/fixtures/scenes/editors/sweep_garden.scene.toml");
+    let o = std::process::Command::new(FLINT)
+        .current_dir(repo())
+        .arg("edit")
+        .arg(&scene)
+        .args(["--spline", "--width", "960", "--height", "540", "--render"])
+        .arg(&out)
+        .output()
+        .expect("run flint");
+    if no_gpu(&o) {
+        return;
+    }
+    assert!(o.status.success(), "{}", stderr(&o));
+    let img = image::open(&out).unwrap().to_rgb8();
+    let near = |p: &image::Rgb<u8>, c: [u8; 3], within: i32| {
+        (0..3).all(|i| (p[i] as i32 - c[i] as i32).abs() <= within)
+    };
+    let curve = img.pixels().filter(|p| near(p, [80, 200, 120], 6)).count();
+    let points = img.pixels().filter(|p| near(p, [255, 255, 255], 2)).count();
+    // The loop is a few hundred pixels round in a 960-pixel still, much of it
+    // under its eight points, each a white disc of radius 6 (about 110 pixels)
+    assert!(curve > 150, "the curve drew {curve} pixels");
+    assert!(
+        points > 400,
+        "the control points drew {points} white pixels"
+    );
+}
+
 /// The camera flags mean the same in every editor with a view: a yaw
 /// turns the procgen mesh as it turns the model.
 #[test]
 fn a_camera_flag_moves_every_editors_view() {
     let tmp = dir("camera");
     for (kind, file) in [
-        ("mesh", repo().join("examples/specs/grove_oak.procgen.toml")),
-        ("model", repo().join("examples/models/barrel.glb")),
+        (
+            "mesh",
+            repo().join("tests/fixtures/scenes/woozy_grove/specs/grove_oak.procgen.toml"),
+        ),
+        (
+            "model",
+            repo().join("tests/fixtures/scenes/models/barrel.glb"),
+        ),
         ("terrain", tmp.join("t.terrain.toml")),
     ] {
         let a = tmp.join(format!("{kind}-a.png"));
@@ -182,17 +294,17 @@ fn a_flag_the_editor_doesnt_take_is_an_error() {
             "--yaw doesn't apply to a procgen texture spec",
         ),
         (
-            repo().join("examples/models/barrel.glb"),
+            repo().join("tests/fixtures/scenes/models/barrel.glb"),
             vec!["--seed", "4"],
             "--seed doesn't apply to a model",
         ),
         (
-            repo().join("examples/specs/tavern_plank.procgen.toml"),
+            repo().join("tests/fixtures/scenes/editors/specs/tavern_plank.procgen.toml"),
             vec!["--no-grid"],
             "--no-grid doesn't apply to a texture pipeline spec",
         ),
         (
-            repo().join("examples/particles/campfire.particles.toml"),
+            repo().join("tests/fixtures/scenes/particles/campfire.particles.toml"),
             vec!["--clip", "Walk"],
             "--clip doesn't apply to a particle effect",
         ),
