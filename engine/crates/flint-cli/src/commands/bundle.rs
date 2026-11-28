@@ -1851,7 +1851,10 @@ mod tests {
         "\n[wooze]\namplitude = 0.5\n\n[entities.oak]\nliving_prop = { lineage_seed = 3 }\n\n\
                         [entities.elm]\nliving_prop = { lineage_seed = 4 }\n";
     const ANIMATION: &str = "engine/packages/animation/schemas";
+    // A standard package (#1619): in unless a list says `audio = false`
+    const AUDIO: &str = "engine/packages/audio/schemas";
     const FLIPBOOK: &str = "engine/packages/flipbook/schemas";
+    const RIG: &str = "engine/packages/rig/schemas";
     const LIVING: &str = "engine/packages/living/schemas";
     const MUSIC: &str = "engine/packages/music/schemas";
     const TERRAIN: &str = "engine/packages/terrain/schemas";
@@ -1860,6 +1863,8 @@ mod tests {
     const PARTICLES: &str = "engine/packages/particles/schemas";
     // A standard package (#1617): in unless a list says `physics = false`
     const PHYSICS: &str = "engine/packages/physics/schemas";
+    // A standard package (#1618): in unless a list says `first-person = false`
+    const FIRST_PERSON: &str = "engine/packages/first-person/schemas";
 
     fn packed_under(gathered: &Gathered, dir: &str) -> bool {
         gathered
@@ -1874,18 +1879,21 @@ mod tests {
     fn a_bundle_packs_only_the_packages_flint_toml_lists() {
         let listed = package_game("listed", Some("living = \"*\"\n"), "");
         let gathered = gather_game(&args(&listed)).unwrap();
-        // Animation, flipbook (#1620), particles (#1622), physics (#1617) and
-        // terrain (#1623)
-        // are standard: in unless set false
+        // Animation, flipbook (#1620), particles (#1622), physics (#1617), rig
+        // (#1621), terrain (#1623) and first person (#1618) are standard: in
+        // unless set false
         assert_eq!(
             gathered.schemas,
             [
                 "engine/schemas",
                 ANIMATION,
+                AUDIO,
+                FIRST_PERSON,
                 FLIPBOOK,
                 LIVING,
                 PARTICLES,
                 PHYSICS,
+                RIG,
                 TERRAIN
             ]
         );
@@ -1894,7 +1902,8 @@ mod tests {
         assert!(gathered.packages.as_ref().unwrap().is_on("living"));
 
         // An empty table: the feature packages are all out, the standard
-        // ones with schemas (animation, flipbook, particles, physics, terrain) in
+        // ones with schemas (animation, first person, flipbook, particles,
+        // physics, rig, terrain) in
         let game = package_game("none_listed", Some(""), "");
         let gathered = gather_game(&args(&game)).unwrap();
         assert_eq!(
@@ -1902,16 +1911,22 @@ mod tests {
             [
                 "engine/schemas",
                 ANIMATION,
+                AUDIO,
+                FIRST_PERSON,
                 FLIPBOOK,
                 PARTICLES,
                 PHYSICS,
+                RIG,
                 TERRAIN
             ]
         );
         assert!(!gathered.files.keys().any(|k| {
             k.starts_with("engine/packages/")
                 && !k.starts_with(&format!("{ANIMATION}/"))
+                && !k.starts_with(&format!("{AUDIO}/"))
+                && !k.starts_with(&format!("{FIRST_PERSON}/"))
                 && !k.starts_with(&format!("{FLIPBOOK}/"))
+                && !k.starts_with(&format!("{RIG}/"))
                 && !k.starts_with(&format!("{PARTICLES}/"))
                 && !k.starts_with(&format!("{PHYSICS}/"))
                 && !k.starts_with(&format!("{TERRAIN}/"))
@@ -1924,7 +1939,10 @@ mod tests {
         let feature = |k: &String| {
             k.contains("packages/")
                 && !k.contains("packages/animation/")
+                && !k.contains("packages/audio/")
+                && !k.contains("packages/first-person/")
                 && !k.contains("packages/flipbook/")
+                && !k.contains("packages/rig/")
                 && !k.contains("packages/particles/")
                 && !k.contains("packages/physics/")
                 && !k.contains("packages/terrain/")
@@ -1995,11 +2013,14 @@ mod tests {
             [
                 "engine/schemas",
                 ANIMATION,
+                AUDIO,
+                FIRST_PERSON,
                 FLIPBOOK,
                 LIVING,
                 MUSIC,
                 PARTICLES,
                 PHYSICS,
+                RIG,
                 TERRAIN,
                 VEHICLE
             ]

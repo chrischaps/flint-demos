@@ -268,11 +268,21 @@ fn package_used_on_the_woozy_grove_reports_living_and_procgen() {
         .iter()
         .map(|p| p["name"].as_str().unwrap())
         .collect();
-    // Its bodies are the physics package's (#1617)
-    assert_eq!(names, ["physics", "procgen", "living"], "{doc:#}");
+    // Its bodies are the physics package's (#1617), its walker
+    // first-person's (#1618)
+    assert_eq!(
+        names,
+        ["first-person", "physics", "procgen", "living"],
+        "{doc:#}"
+    );
     assert_eq!(
         doc["lines"],
-        serde_json::json!(["physics = \"*\"", "procgen = \"*\"", "living = \"*\""])
+        serde_json::json!([
+            "first-person = \"*\"",
+            "physics = \"*\"",
+            "procgen = \"*\"",
+            "living = \"*\""
+        ])
     );
     let text = stdout(&flint(&game, &["package", "used"]));
     assert!(
@@ -293,7 +303,9 @@ fn package_used_on_the_woozy_grove_reports_living_and_procgen() {
     assert!(o.status.success(), "{}", said(&o));
     let manifest = std::fs::read_to_string(game.join("flint.toml")).unwrap();
     assert!(
-        manifest.contains("[packages]\nphysics = \"*\"\nprocgen = \"*\"\nliving = \"*\"\n"),
+        manifest.contains(
+            "[packages]\nfirst-person = \"*\"\nphysics = \"*\"\nprocgen = \"*\"\nliving = \"*\"\n"
+        ),
         "{manifest}"
     );
     // init's comment above the table is kept
@@ -375,16 +387,20 @@ fn package_used_names_procgen_to_leave_out_where_no_file_names_a_spec() {
         serde_json::json!(["physics = \"*\""]),
         "{doc:#}"
     );
-    // The blank template animates nothing (#1620), has no emitters (#1622)
-    // and no terrain (#1623), so animation, flipbook, particles and terrain
-    // are named
+    // The blank template animates nothing (#1620), has no emitters (#1622),
+    // poses nothing (#1621) and has no terrain (#1623) or player (#1618),
+    // so animation, first-person, flipbook, particles, rig and terrain are
+    // named
     assert_eq!(
         doc["leave_out"],
         serde_json::json!([
             { "name": "animation", "line": "animation = false" },
+            { "name": "audio", "line": "audio = false" },
+            { "name": "first-person", "line": "first-person = false" },
             { "name": "flipbook", "line": "flipbook = false" },
             { "name": "particles", "line": "particles = false" },
             { "name": "procgen", "line": "procgen = false" },
+            { "name": "rig", "line": "rig = false" },
             { "name": "terrain", "line": "terrain = false" }
         ]),
         "{doc:#}"
@@ -414,7 +430,7 @@ fn package_used_names_procgen_to_leave_out_where_no_file_names_a_spec() {
     set_packages(
         &game,
         "procgen = false\nanimation = false\nflipbook = false\nparticles = false\n\
-         terrain = false\n",
+         rig = false\nterrain = false\nfirst-person = false\naudio = false\n",
     );
     let doc = json(&flint(&game, &["package", "used", "--json"]));
     assert_eq!(doc["leave_out"], serde_json::json!([]), "{doc:#}");
@@ -422,8 +438,8 @@ fn package_used_names_procgen_to_leave_out_where_no_file_names_a_spec() {
     assert!(o.status.success(), "{}", said(&o));
     assert!(
         stdout(&o).contains(
-            "left out  animation, flipbook, particles, procgen, terrain, ai, living, music, rhythm, \
-             vehicle"
+            "left out  animation, audio, first-person, flipbook, particles, procgen, rig, terrain, \
+             ai, living, music, rhythm, vehicle"
         ),
         "{}",
         said(&o)
@@ -471,28 +487,34 @@ fn build_dry_run_for_procgen_alone_leaves_the_feature_packages_out() {
         packages,
         [
             "animation",
+            "audio",
             "debug-hud",
+            "first-person",
             "flipbook",
             "particles",
             "physics",
             "procgen",
+            "rig",
             "terrain"
         ],
         "{doc:#}"
     );
     // The launcher (#1552): the kernel, then the packages with a part in
-    // the player (debug-hud, animation, flipbook, particles and terrain are
+    // the player (debug-hud, animation, flipbook, particles, rig and terrain are
     // standard: in unless set false)
     assert_eq!(
         doc["launcher"]["packages"],
         serde_json::json!([
             "engine",
             "animation",
+            "audio",
             "debug-hud",
+            "first-person",
             "flipbook",
             "particles",
             "physics",
             "procgen",
+            "rig",
             "terrain"
         ]),
         "{doc:#}"
@@ -512,7 +534,7 @@ fn build_dry_run_names_a_launcher_holding_only_the_listed_package() {
     set_packages(
         &game,
         "procgen = \"*\"\ndebug-hud = false\nanimation = false\nflipbook = false\n\
-         particles = false\nphysics = false\nterrain = false\n",
+         particles = false\nphysics = false\nrig = false\nterrain = false\nfirst-person = false\naudio = false\n",
     );
     let o = flint(&game, &["build", "--dry-run"]);
     assert!(o.status.success(), "{}", said(&o));
@@ -656,8 +678,9 @@ fn used_names(doc: &serde_json::Value) -> Vec<String> {
 fn package_used_names_rhythm_for_a_music_session_with_a_chart() {
     let game = music_game("used_chart", CHARTED);
     let doc = json(&flint(&game, &["package", "used", "--json"]));
-    assert_eq!(used_names(&doc), ["music", "rhythm"], "{doc:#}");
-    let rhythm = &doc["packages"][1];
+    // Both play on the audio package's mixer, which comes with them (#1619)
+    assert_eq!(used_names(&doc), ["audio", "music", "rhythm"], "{doc:#}");
+    let rhythm = &doc["packages"][2];
     assert_eq!(
         rhythm["uses"],
         serde_json::json!([{
@@ -669,7 +692,7 @@ fn package_used_names_rhythm_for_a_music_session_with_a_chart() {
     );
     assert_eq!(
         doc["lines"],
-        serde_json::json!(["music = \"*\"", "rhythm = \"*\""])
+        serde_json::json!(["audio = \"*\"", "music = \"*\"", "rhythm = \"*\""])
     );
     let text = stdout(&flint(&game, &["package", "used"]));
     assert!(
@@ -688,7 +711,7 @@ fn package_used_names_rhythm_for_a_music_session_with_a_chart() {
         "manifest = \"music/tempo_change.suite.toml\"",
     );
     let doc = json(&flint(&plain, &["package", "used", "--json"]));
-    assert_eq!(used_names(&doc), ["music"], "{doc:#}");
+    assert_eq!(used_names(&doc), ["audio", "music"], "{doc:#}");
 }
 
 /// #1581's done-when: with only `music` listed, `flint check` says the

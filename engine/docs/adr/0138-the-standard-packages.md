@@ -825,3 +825,106 @@ flint-script link none at all.
   (`flint_viewer::host::TerrainEditors`) as procgen's spec editors are; the
   kernel keeps `flint terrain-edit`'s arguments and names the package
   without it, so `flint --help` is the same in every build.
+
+## As built: first person as a package (#1618)
+
+Decision 4's `first-person` package, as it landed. `packages/first-person/`
+holds the crate (`crates/flint-first-person`), the `character_controller`
+schema and the `player` archetype, and a manifest (`tier = "standard"`,
+`[requires] physics`, `[build] features = ["first-person"]`). The six action
+names are `flint_first_person::ACTIONS`, and `find_player` is the one rule
+(the first `character_controller` by name). This supersedes ADR 0134
+decision 4, whose status line now says so.
+
+- **The controller works on physics' public API.** `CharacterController`
+  takes the `PhysicsSystem` it walks in (`update(input, world, physics,
+  dt)`), and reads the body and collider through `body_of`, the new
+  `collider_of` and `gravity`, and sweeps with Rapier's controller over
+  `bodies()`, `colliders()` and `queries()`. The arithmetic and its order
+  are the old `character.rs`'s, line for line.
+- **Physics no longer knows the component.** `update_kinematic_bodies`
+  skipped every entity with a `character_controller` by name. It now skips
+  the bodies a controller named with `PhysicsSystem::drive(entity)`, which
+  `CharacterController::enter` calls for its player and `clear` forgets.
+  A second `character_controller` (`second-player`) is no longer skipped:
+  its kinematic body follows its transform, as any kinematic body's does.
+- **The stages.** The builder runs after physics' (requires first, so the
+  bodies exist), finds the player, faces its `start_yaw`, drives its body
+  and writes `PlayerView` (player, mouse look, controls). A scene with no
+  player gets no subsystem. `Stage::Scripts` takes the look and the jump
+  press after physics' `begin_frame`, under the physics policy; step
+  `Control` walks, before physics' `SyncIn`; `Stage::View` places the eye.
+  A capture's builder sets the view's player alone and makes nothing.
+  Physics' subsystem lost the four, and its builder no longer writes the
+  view. The walk's profiler scope is `first_person::walk`.
+- **The order.** The registry places first-person right after physics
+  (`engine, animation, debug-hud, flipbook, particles, physics,
+  first-person, procgen, rig, terrain, ...`), so every stage meets physics' share done,
+  as the old calls inside physics did.
+- **`physics = false` now needs `first-person = false` beside it**, the
+  rule `flipbook` and `animation` already follow (#1620): a standard
+  package that requires a package set false is a `bad-manifest` naming
+  both lines. #1624's 2d template writes both.
+- **A package's archetype in a build without it.** A player built without
+  first-person read the walk template's `player` archetype as
+  `unknown-archetype` beside the package's one line. `[provides]
+  archetypes` now reach the built-without list (`Without::archetypes`,
+  `BuiltWithout::archetypes`), so the summary leaves that to the line as it
+  does a component.
+- **Not done here.** `flint_scene::diagnose` still raises `second-player`
+  by the component's name, and `flint_core::components` still holds
+  `CHARACTER_CONTROLLER`: the kernel's scene pass carries the package's
+  rule, as it carries physics' `lone_collider` (filed as #1688).
+- **Measured, before and after** (debug builds, `main` at `08afa839`): the
+  walk template's playtest (walk, sprint, turn, strafe, two jumps, a step
+  back) has the same report, perf aside, at 1/60, 1/30 and 1/144 s frames,
+  and a rendered run at 1/60 the same five 960x540 screenshots, byte for
+  byte (0 of 2,592,000 pixels). With `first-person = false` the same run
+  passes with the player standing at its start, and the loader names the
+  package: that run is the control. All of it holds again after
+  merging `main` with #1623's terrain package.
+
+## As built: the gate (#1624)
+
+Decision 6 and the gate as they landed. Decisions 7 and 8 are written as
+recommended: five `= false` lines in the template, and sizes as context.
+
+- **The rule is `scripts/package-deps-check.py`**, in `scripts/ci.sh`, so
+  CI's rustfmt job runs it on every pull request. It reads `cargo metadata
+  --format-version 1 --no-deps` and the manifests, exactly as decision 6's
+  Input says. `--no-deps` doesn't resolve the graph, so it still answers on
+  a planted edge that makes a cycle. Both of the issue's done-when edges
+  are cycles: physics already depends on flint-render, and every rhythm
+  crate on flint-music. A full `cargo metadata` there says only `cyclic
+  package dependency`, and the check names the rule and the fix.
+- **"Turned on only by `[with.Q]` features"** is read as: every feature of
+  the crate that turns the optional dependency on, through the crate's own
+  feature lists and `default` included, is one the part's `features`
+  names. procgen's `terrain` passes. procgen's `living` would fail twice,
+  as on by default and as reached from `default`, so the exception holds
+  it. A part is its package's edge wherever it is turned on: a crate that
+  asks another for a `[with.Q]` feature (its dependency's `features`, a
+  `dep/f` of its own, or the dependency's `default`) brings Q in, so its
+  package requires Q or asks from its own `[with.Q]` feature. flint-living
+  asking flint-procgen's `living` passes, since that part is living's own.
+- **An exception's issue** is asked with `gh`, else the REST API with
+  `$GITHUB_TOKEN` (the rustfmt job passes `github.token`). With neither, it
+  prints a note and still holds the edge. The one exception, flint-procgen
+  -> flint-wooze, names #1659.
+- **On main** (`1dbba2d1`) 41 crates in 16 manifests hold it, with 40
+  edges between packages, each allowed (`--graph` prints them and why).
+  `--self-test` plants 20 cases in a copy of the graph, the done-when's
+  two among them, with no build and no GitHub.
+- **The kernel alone is `scripts/package-kernel-2d.py`**, CI's `kernel
+  2d` job. `flint init --template 2d` writes the five lines, the script
+  sets `animation`, `audio`, `debug-hud`, `flipbook` and `procgen` false
+  as well, and `flint build` builds the game. The build's tree holds no
+  package's crate (324 crates in the two binaries, with the device options
+  a game's build keeps). `flint check` is clean, and `flint playtest
+  --strict` holds 4 of 4 checks: D and W move the sprite, and the HUD
+  draws. A control without the key lines failed its two position checks.
+- **The matrix needed no edit.** `scripts/package-check.sh` already reads
+  every manifest with a build switch. It runs 17 configurations for the
+  player and 18 for the CLI. Built with no device option, the player's tree
+  is 298 crates with no package, 356 with the standard tier and 364 with
+  all.

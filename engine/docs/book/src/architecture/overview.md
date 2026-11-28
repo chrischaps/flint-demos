@@ -1,6 +1,6 @@
 # Architecture Overview
 
-Flint is structured as a 40-member Cargo workspace (39 crates, 21 under `crates/` and the rest a package's under `packages/<name>/crates/`, plus the `tools/arch-analyzer` binary) with clear dependency layering. Each crate has a focused responsibility, and dependencies flow in one direction --- from the binaries down to core types.
+Flint is structured as a 42-member Cargo workspace (41 crates, 19 under `crates/` and the rest a package's under `packages/<name>/crates/`, plus the `tools/arch-analyzer` binary) with clear dependency layering. Each crate has a focused responsibility, and dependencies flow in one direction --- from the binaries down to core types.
 
 ## Workspace Structure
 
@@ -17,7 +17,7 @@ flint/
 │   ├── flint-audio/        # Kira spatial audio: 3D sounds, ambient loops, triggers
 │   ├── flint-audio-worklet/# Kira mixer for the browser's AudioWorklet (its own small wasm)
 │   ├── flint-runtime/      # Game loop infrastructure (GameClock, InputState, EventBus, GameStateMachine, pads)
-│   ├── flint-physics/      # Rapier 3D integration (PhysicsWorld, CharacterController)
+│   ├── flint-physics/      # Rapier 3D integration (PhysicsWorld, PhysicsSync, rays, joints)
 │   ├── flint-render/       # wgpu PBR renderer with Cook-Torrance shading + skinned mesh pipeline
 │   ├── flint-import/       # File importers (glTF/GLB with skeleton/skin extraction)
 │   ├── flint-pixels/       # Texel loops on load (RGBA widening, mip chains), optimized in debug builds
@@ -31,9 +31,11 @@ flint/
 │   └── flint-core/         # Fundamental types: EntityId, Transform, Vec3, etc.
 ├── packages/               # One folder a package: its package.toml, and its schemas/ and crates/
 │   ├── animation/crates/
-│   │   └── flint-animation/    # Clips on one clock: property clips, sequences and cues, tween, the clip-kind seam (skeletal and node clips until #1621)
+│   │   └── flint-animation/    # Clips on one clock: property clips, sequences and cues, tween, the clip-kind seam
 │   ├── flipbook/crates/
 │   │   └── flint-flipbook/     # Sprite-sheet clips (.sprite.toml) as a clip kind on animation's clock
+│   ├── rig/crates/
+│   │   └── flint-rig/          # Skeletons, node clips, blending, two-bone IK and bone probes as clip kinds; the model previewer
 │   ├── ai/crates/
 │   │   ├── flint-asset-gen/    # AI asset generation: providers, style guides, batch resolution
 │   │   ├── flint-procgen-ai/   # AI-assisted procgen: ProcGenAgent trait, spec creation/refinement
@@ -56,6 +58,8 @@ flint/
 │   │   └── flint-terrain/      # Heightmap ground: chunks, splat layers, grass, the scene binder, the terrain editor
 │   ├── vehicle/crates/
 │   │   └── flint-vehicle/      # Vehicles: Rapier's raycast wheels with arcade assists, driven each fixed step
+│   ├── first-person/crates/
+│   │   └── flint-first-person/ # The first-person walker on Rapier's character controller, and its eye in the player view
 │   ├── particles/crates/
 │   │   └── flint-particles/    # Particles: emitters and effects on a fixed seeded step, and the package's player, panel and editor parts
 │   └── engine/             # The kernel's manifest and schemas
@@ -134,7 +138,7 @@ User / AI Agent
       ├──► flint-scene     (load/save)   ├──► flint-audio     (Kira spatial audio)
       ├──► flint-render    (renderer)    ├──► flint-rhythm-game (rhythm sessions: flint-rhythm,
       ├──► flint-constraint(validation)  │      flint-input-capture's 1 kHz pad, over flint-music)
-      ├──► flint-asset     (catalog)     ├──► flint-animation (tweens + skeletal)
+      ├──► flint-asset     (catalog)     ├──► flint-animation (clips, tweens; flint-rig: skeletal)
       ├──► flint-asset-gen (AI gen)      ├──► flint-particles (GPU particles)
       ├──► flint-procgen   (proc gen)    ├──► flint-script    (Rhai scripting)
       ├──► flint-rhythm-game (chart tools) ├──► flint-terrain (heightmap terrain)
@@ -255,6 +259,13 @@ The `debug-hud` package's crate (`packages/debug-hud/crates/flint-debug-ui`, #15
 - Depends on `flint-package`, `flint-widgets`, `flint-render` (it mirrors and writes through to renderer state), `flint-ecs`, `flint-schema`, `flint-scene` and, with `player`, `flint-script`. The Particles panel is the particles package's since #1622, at the kernel's `ScenePanels` point
 - A game drops it with `debug-hud = false`: the run has no panels, and F3, F4 and the graph are not offered. The game's `flint` leaves it out too (flint-cli's `debug-hud` feature, #1583), and its editors are the same without it
 
+### flint-first-person
+
+The `first-person` package's crate (`packages/first-person/crates/flint-first-person`, ADR 0138 decision 4, #1618): physics' built-in character controller until then, now one package among the controllers and cameras a game picks from. Book: [First-person walking](../concepts/physics-and-runtime.md#first-person-walking).
+- `CharacterController` --- kinematic first-person movement with gravity, jumping, sprint, stepping and ground snap, swept through physics' world; `ACTIONS`, the six action names it reads, and `find_player`, the first `character_controller` by name
+- `player` feature: `player::PACKAGE`, whose subsystem (built for a scene with a player, after physics' builder) writes the kernel's `PlayerView` at the entry, takes the look and the jump press at `Stage::Scripts`, walks at the step's `Control` stage and places the eye at `Stage::View`
+- Depends on `flint-core`, `flint-ecs`, `flint-runtime`, `flint-physics` and, with `player`, `flint-package`: the kernel and the package it requires
+
 ### flint-vehicle
 
 The `vehicle` package's crate (`packages/vehicle/crates/flint-vehicle`, [ADR 0140](https://github.com/chrischaps/Flint/blob/main/docs/adr/0140-the-vehicle-package.md), #1628): the first package written against the Package API rather than moved onto it. Book: [Vehicles](../concepts/vehicles.md).
@@ -279,8 +290,8 @@ Game loop infrastructure for interactive scenes:
 Rapier 3D integration:
 - `PhysicsWorld` --- manages Rapier rigid body and collider sets, raycasting via `EntityRaycastHit`
 - `PhysicsSync` --- bridges TOML component data to Rapier bodies, maintains collider-to-entity mapping
-- `CharacterController` --- kinematic first-person movement with gravity, jumping, and ground detection
-- Uses kinematic bodies for player control, static bodies for world geometry
+- `move_character_masked` --- the sweep a controller moves a collider with; `drive(entity)` marks a kinematic body its controller moves itself, so the step leaves it be
+- Uses kinematic bodies for player control, static bodies for world geometry. The first-person walker is `flint-first-person`'s since #1618
 
 ### flint-audio
 
@@ -339,13 +350,20 @@ The `rhythm` package's two parts on the Package API (`packages/rhythm/crates/fli
 
 The `animation` package's crate (`packages/animation/crates/flint-animation`, ADR 0139, #1620): clips on one clock.
 - **Property clips** --- `AnimationClip` with keyframe tracks targeting transform properties (position, rotation, scale) or custom fields. Step, Linear, and CubicSpline interpolation. Clips defined in `.anim.toml` files.
-- **Skeletal and node clips** (#1621 moves them out to `rig`) --- `Skeleton` and `SkeletalClip` types for glTF skin/joint hierarchies. GPU vertex skinning via bone matrix storage buffer. Crossfade blending between clips.
-- **Clip kinds** --- `ClipKind`, which another package registers on the `player::ClipKinds` point (the flipbook's), played after the core's own on the same `animator` rules
-- `player` feature: the subsystem (`Stage::Tweens`, `Stage::Animate`, `Stage::Pose`), the `animation` and `tween` script modules and `HeadlessAnimation` for `flint render --anim-time`
+- **Clip kinds** --- `ClipKind`, which another package registers on the `player::ClipKinds` point (the rig's skeletal and node kinds, the flipbook's), each run at its slot after the core's own on the same `animator` rules; a kind's `pose` runs at `Stage::Pose` and its `skins` go to the GPU
+- `player` feature: the subsystem (`Stage::Tweens`, `Stage::Animate`, `Stage::Pose`), the `animation` and `tween` script modules and `HeadlessAnimation` for `flint render --anim-time` (the `CapturePoses` point)
 - `AnimationSync` bridges ECS `animator` components to property playback
-- `SkeletalSync` bridges ECS to skeletal playback with bone matrix computation
-- Layer stack (additive / override, per-joint masks, weight fades) and timed `.sequence.toml` playback with `on_sequence_cue` callbacks
-- glTF `CUBICSPLINE` samplers import with tangents and hemisphere-continuous quaternion keys
+- The layers' and crossfades' state and timed `.sequence.toml` playback with `on_sequence_cue` callbacks
+
+### flint-rig
+
+The `rig` package's crate (`packages/rig/crates/flint-rig`, ADR 0139, #1621): what a clip drives when it drives a pose of named parts.
+- **Skeletons and their clips** --- `Skeleton` and `SkeletalClip` types for glTF skin/joint hierarchies, sampled into bone matrices that flint-render's GPU skinning reads as plain data. glTF `CUBICSPLINE` samplers import with tangents and hemisphere-continuous quaternion keys
+- **Layers and crossfades** --- the layer stack (additive / override, per-joint masks, weight fades) composed joint by joint (`blend.rs`)
+- **Node clips** --- a model's child nodes moved by name, on the joint tracks skeletal clips use
+- **Two-bone IK and bone probes** --- `IkPass` (ADR 0070) and `publish_bone_probes`, the skeletal kind's pose
+- `SkeletalKind`, `NodeKind` and `Rig`, the rig's calls on an `AnimationSystem`
+- `player` feature: both kinds on animation's `ClipKinds` point, a spawned model's skeleton, the still's IK (`StillPose`); `cli` feature: the model previewer, `flint edit <model>.glb`, through the viewer's `ModelEditors` point
 
 ### flint-flipbook
 

@@ -20,6 +20,8 @@ pub struct TerrainSpec {
     #[serde(default)]
     pub splat_rules: Vec<SplatRule>,
     #[serde(default)]
+    pub splat: SplatConfig,
+    #[serde(default)]
     pub grass: Option<GrassConfig>,
 }
 
@@ -157,6 +159,7 @@ pub enum HeightLayer {
     Noise(NoiseLayer),
     Flatten(FlattenLayer),
     Erosion(ErosionLayer),
+    Falloff(FalloffLayer),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -175,6 +178,14 @@ pub struct NoiseLayer {
     pub amplitude: f64,
     #[serde(default)]
     pub blend: BlendMode,
+    /// Where the noise lies before it blends (#1695): its raw range
+    /// ([`NoiseType::raw_range`]) mapped linearly onto `[from, to]` and held
+    /// there, then scaled by `amplitude`. `None` blends the raw, signed
+    /// values, which is what `add` wants and what `multiply` by a perlin
+    /// layer must not have: a negative multiplier turns the land upside
+    /// down. `[1.0, 0.0]` inverts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f64; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +195,20 @@ pub enum NoiseType {
     Simplex,
     Value,
     Ridged,
+}
+
+impl NoiseType {
+    /// The values a noise layer of this type lies in before `range` and
+    /// `amplitude`: perlin, simplex and value are signed, ridged
+    /// (`1 - |perlin|`) is not. Octaves don't widen it, since the sum is
+    /// divided by the octaves' total weight. A test samples each type and
+    /// holds every sample inside.
+    pub fn raw_range(self) -> [f64; 2] {
+        match self {
+            Self::Perlin | Self::Simplex | Self::Value => [-1.0, 1.0],
+            Self::Ridged => [0.0, 1.0],
+        }
+    }
 }
 
 fn default_noise_type() -> NoiseType {
@@ -239,16 +264,99 @@ pub enum FlattenMode {
     Above,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Wear on the heights so far. Thermal reads `iterations` and `talus_angle`;
+/// hydraulic reads `rainfall`, `radius` and `rain_min_height` (#1693).
+/// `strength` is both kinds'. It writes only its kind's keys, so a saved
+/// spec says nothing the bake won't read, and [`ErosionLayer::kind_issues`]
+/// names a key set for the other kind.
+#[derive(Debug, Clone, Deserialize)]
 pub struct ErosionLayer {
     #[serde(default)]
     pub kind: ErosionKind,
+    /// Thermal: passes over the whole map.
     #[serde(default = "default_erosion_iterations")]
     pub iterations: u32,
+    /// Thermal: the steepest slope left alone.
     #[serde(default = "default_talus")]
     pub talus_angle: f64,
+    /// Thermal: the share of the excess each pass moves. Hydraulic: how fast
+    /// a droplet picks up soil (0.3 is the classic droplet model's rate).
     #[serde(default = "default_erosion_strength")]
     pub strength: f64,
+    /// Hydraulic: droplets rained for each texel of the map, so one value
+    /// wears a 256² map and a 2048² one alike. 1.0 rains one per texel.
+    #[serde(default = "default_rainfall")]
+    pub rainfall: f64,
+    /// Hydraulic: the radius in texels a droplet erodes over.
+    #[serde(default = "default_erosion_radius")]
+    pub radius: f64,
+    /// Hydraulic: droplets start only where the height is at least this,
+    /// in the heights' units so far (as `flatten`'s `height`), so the rain
+    /// falls on the land and not the sea floor. Unset: anywhere.
+    #[serde(default)]
+    pub rain_min_height: Option<f64>,
+}
+
+impl Default for ErosionLayer {
+    fn default() -> Self {
+        Self {
+            kind: ErosionKind::default(),
+            iterations: default_erosion_iterations(),
+            talus_angle: default_talus(),
+            strength: default_erosion_strength(),
+            rainfall: default_rainfall(),
+            radius: default_erosion_radius(),
+            rain_min_height: None,
+        }
+    }
+}
+
+impl Serialize for ErosionLayer {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = s.serialize_struct("ErosionLayer", 5)?;
+        out.serialize_field("kind", &self.kind)?;
+        match self.kind {
+            ErosionKind::Thermal => {
+                out.serialize_field("iterations", &self.iterations)?;
+                out.serialize_field("talus_angle", &self.talus_angle)?;
+            }
+            ErosionKind::Hydraulic => {
+                out.serialize_field("rainfall", &self.rainfall)?;
+                out.serialize_field("radius", &self.radius)?;
+                match self.rain_min_height {
+                    Some(h) => out.serialize_field("rain_min_height", &h)?,
+                    None => out.skip_field("rain_min_height")?,
+                }
+            }
+        }
+        out.serialize_field("strength", &self.strength)?;
+        out.end()
+    }
+}
+
+impl ErosionLayer {
+    /// The keys `layer` (this layer's raw TOML) sets that only the other kind
+    /// reads, as `(key, message)`. The fields are one struct, so the
+    /// unknown-key walk can't see them.
+    pub fn kind_issues(&self, layer: &toml::Value) -> Vec<(&'static str, String)> {
+        let (others, reads): (&[&'static str], &str) = match self.kind {
+            ErosionKind::Thermal => (
+                &["rainfall", "radius", "rain_min_height"],
+                "thermal erosion reads `iterations`, `talus_angle` and `strength`",
+            ),
+            ErosionKind::Hydraulic => (
+                &["iterations", "talus_angle"],
+                "hydraulic erosion reads `rainfall` (droplets per texel), `radius`, \
+                 `rain_min_height` and `strength`",
+            ),
+        };
+        others
+            .iter()
+            .filter(|k| layer.get(**k).is_some())
+            .map(|&k| (k, format!("nothing reads it: {reads}")))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -268,8 +376,117 @@ fn default_talus() -> f64 {
 fn default_erosion_strength() -> f64 {
     0.3
 }
+fn default_rainfall() -> f64 {
+    1.0
+}
+fn default_erosion_radius() -> f64 {
+    3.0
+}
 
-/// Rule for automatic splat map generation based on height/slope
+/// Where the land is (#1694): a shape over the map, 1 where the heights so
+/// far are kept and 0 where they go, applied by `blend`. Map coordinates run
+/// 0 to 1: `[u, v]`, u along +X (the terrain's width), v along +Z (its depth),
+/// `[0, 0]` the corner at the terrain's origin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FalloffLayer {
+    #[serde(default)]
+    pub shape: FalloffShape,
+    /// The shape's middle (`island`, `radial`) or the line the land rises
+    /// from (`gradient`), in map coordinates.
+    #[serde(default = "default_falloff_center")]
+    pub center: [f64; 2],
+    /// How far from `center` the land is kept whole (`island`, `radial`).
+    #[serde(default = "default_falloff_radius")]
+    pub radius: f64,
+    /// How far the shape fades from whole to nothing: past `radius`, in from
+    /// the border (`island`, `edge`), or past the line (`gradient`).
+    #[serde(default = "default_falloff_width")]
+    pub width: f64,
+    /// The fade's exponent: 1 is a smooth S, above 1 shrinks the land toward
+    /// where it is whole (steeper shores), below 1 widens it.
+    #[serde(default = "default_1f")]
+    pub curve: f64,
+    /// Which way the land rises (`gradient`), as `[u, v]`; `[0, -1]` is
+    /// toward -Z.
+    #[serde(default = "default_falloff_direction")]
+    pub direction: [f64; 2],
+    /// Keep the land outside the shape instead: a crater, a lake, a bay.
+    #[serde(default)]
+    pub invert: bool,
+    #[serde(default)]
+    pub blend: FalloffBlend,
+    /// What `add` raises the whole shape by, in the heights' units so far.
+    #[serde(default = "default_1f")]
+    pub amplitude: f64,
+}
+
+impl Default for FalloffLayer {
+    fn default() -> Self {
+        Self {
+            shape: FalloffShape::default(),
+            center: default_falloff_center(),
+            radius: default_falloff_radius(),
+            width: default_falloff_width(),
+            curve: 1.0,
+            direction: default_falloff_direction(),
+            invert: false,
+            blend: FalloffBlend::default(),
+            amplitude: 1.0,
+        }
+    }
+}
+
+fn default_falloff_center() -> [f64; 2] {
+    [0.5, 0.5]
+}
+fn default_falloff_radius() -> f64 {
+    0.25
+}
+fn default_falloff_width() -> f64 {
+    0.2
+}
+fn default_falloff_direction() -> [f64; 2] {
+    [0.0, -1.0]
+}
+
+/// A falloff's shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FalloffShape {
+    /// A disc that also fades to nothing at the map's border, whatever its
+    /// center and radius: the land never reaches the edge.
+    #[default]
+    Island,
+    /// Only the border, faded in over `width`: the land fills the map but
+    /// stops short of its edge.
+    Edge,
+    /// A disc around `center`, which may cross the border (a corner
+    /// mountain).
+    Radial,
+    /// A straight rise toward `direction` from the line through `center`:
+    /// mountains in the north, a coast along one side.
+    Gradient,
+}
+
+/// How a falloff's shape meets the heights so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FalloffBlend {
+    /// Pull the heights toward the lowest of them where the shape is 0: the
+    /// border lands on the map's floor whatever the noise's sign.
+    #[default]
+    Sink,
+    /// Multiply the heights by the shape (0 is height 0, not the floor).
+    Multiply,
+    /// Raise the heights by the shape times `amplitude`: a plateau, a ridge.
+    Add,
+}
+
+/// Rule for automatic splat map generation based on height/slope.
+///
+/// Slopes are rise over run: 0 is flat, 1 is 45 degrees, and a cliff runs
+/// toward infinity (#1696; until then the generator measured the sine of
+/// the angle, which never passes 1, while the docs said rise over run).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SplatRule {
     pub layer: u8,
@@ -277,12 +494,96 @@ pub struct SplatRule {
     pub height_min: f32,
     #[serde(default = "default_1f32")]
     pub height_max: f32,
-    #[serde(default = "default_1f32")]
-    pub slope_max: f32,
+    /// The gentlest slope the rule paints; its weight fades in above it,
+    /// as `1 - slope_min / slope`. None (the default): no floor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope_min: Option<f32>,
+    /// The steepest slope the rule paints; its weight fades out toward it,
+    /// as `1 - slope / slope_max`. None (the default): no ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slope_max: Option<f32>,
     #[serde(default)]
     pub noise_amount: f32,
     #[serde(default = "default_4f32")]
     pub noise_scale: f32,
+}
+
+/// The spec's `[splat]` table: what the splat rules don't decide (#1696).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SplatConfig {
+    /// What a texel that no rule covers is painted.
+    #[serde(default)]
+    pub fallback: SplatFallback,
+}
+
+/// What a texel no splat rule covers gets: one layer at full weight (layer
+/// 0 by default, what every bake did before #1696), or `"none"`: weights
+/// of 0, which grass reads as no grass and the terrain shader draws black.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplatFallback {
+    /// `fallback = 2`: that layer at full weight.
+    Layer(u8),
+    /// `fallback = "none"`: no layer at all.
+    None,
+}
+
+impl Default for SplatFallback {
+    fn default() -> Self {
+        Self::Layer(0)
+    }
+}
+
+impl SplatFallback {
+    /// The layer an uncovered texel is painted, if any.
+    pub fn layer(self) -> Option<u8> {
+        match self {
+            Self::Layer(l) => Some(l),
+            Self::None => None,
+        }
+    }
+}
+
+impl Serialize for SplatFallback {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Layer(l) => s.serialize_u8(*l),
+            Self::None => s.serialize_str("none"),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for SplatFallback {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl serde::de::Visitor<'_> for V {
+            type Value = SplatFallback;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a layer (0 to 3) or \"none\"")
+            }
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                // Past 3 is refused here, not reported and skipped: a
+                // fallback that paints nothing is spelled "none"
+                match u8::try_from(v) {
+                    Ok(l @ 0..=3) => Ok(SplatFallback::Layer(l)),
+                    _ => Err(E::custom(format!(
+                        "fallback {v} is not a layer (0 to 3) or \"none\""
+                    ))),
+                }
+            }
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                self.visit_i64(i64::try_from(v).unwrap_or(i64::MAX))
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                match v {
+                    "none" => Ok(SplatFallback::None),
+                    _ => Err(E::custom(format!(
+                        "fallback \"{v}\" is not \"none\" or a layer (0 to 3)"
+                    ))),
+                }
+            }
+        }
+        d.deserialize_any(V)
+    }
 }
 
 fn default_1f32() -> f32 {
@@ -333,6 +634,23 @@ impl TerrainSpec {
         let kept = toml::Value::try_from(&spec).map_err(|e| e.to_string())?;
         let mut issues = Vec::new();
         unread_keys(&raw, &kept, "", &mut issues);
+        let raw_layers = raw.get("height_layers").and_then(toml::Value::as_array);
+        for (i, layer) in spec.height_layers.iter().enumerate() {
+            let (HeightLayer::Erosion(erosion), Some(raw)) =
+                (layer, raw_layers.and_then(|l| l.get(i)))
+            else {
+                continue;
+            };
+            for (key, message) in erosion.kind_issues(raw) {
+                // The walk found it unknown too (the layer doesn't write
+                // it); this says why
+                let path = format!("height_layers[{i}].{key}");
+                match issues.iter_mut().find(|issue| issue.path == path) {
+                    Some(issue) => issue.message = message,
+                    None => issues.push(SpecIssue { path, message }),
+                }
+            }
+        }
         for (i, rule) in spec.splat_rules.iter().enumerate() {
             if rule.layer > 3 {
                 issues.push(SpecIssue {
@@ -342,6 +660,16 @@ impl TerrainSpec {
                         rule.layer
                     ),
                 });
+            }
+            if let (Some(lo), Some(hi)) = (rule.slope_min, rule.slope_max) {
+                if lo >= hi {
+                    issues.push(SpecIssue {
+                        path: format!("splat_rules[{i}].slope_min"),
+                        message: format!(
+                            "slope_min {lo} is not under slope_max {hi}; the rule paints nothing"
+                        ),
+                    });
+                }
             }
         }
         Ok((spec, issues))
@@ -373,8 +701,10 @@ impl TerrainSpec {
                 persistence: 0.5,
                 amplitude: 1.0,
                 blend: BlendMode::Add,
+                range: None,
             })],
             splat_rules: Vec::new(),
+            splat: SplatConfig::default(),
             grass: None,
         }
     }
@@ -504,6 +834,46 @@ layer = 4
     }
 
     #[test]
+    fn the_fallback_is_a_layer_or_none() {
+        let parse = |t: &str| {
+            TerrainSpec::parse_checked(&format!("[meta]\nname = \"x\"\n{t}")).map(|(s, i)| {
+                assert!(i.is_empty(), "{i:?}");
+                s.splat.fallback
+            })
+        };
+        assert_eq!(parse("").unwrap(), SplatFallback::Layer(0));
+        assert_eq!(
+            parse("[splat]\nfallback = 3").unwrap(),
+            SplatFallback::Layer(3)
+        );
+        assert_eq!(
+            parse("[splat]\nfallback = \"none\"").unwrap(),
+            SplatFallback::None
+        );
+        for bad in ["4", "-1", "\"sand\""] {
+            let err = parse(&format!("[splat]\nfallback = {bad}")).unwrap_err();
+            assert!(err.contains("\"none\""), "{bad}: {err}");
+        }
+        // It writes back as it was written
+        let mut spec = TerrainSpec::default_spec("x");
+        spec.splat.fallback = SplatFallback::None;
+        let text = toml::to_string(&spec).unwrap();
+        assert!(text.contains("fallback = \"none\""), "{text}");
+        let back: TerrainSpec = toml::from_str(&text).unwrap();
+        assert_eq!(back.splat.fallback, SplatFallback::None);
+    }
+
+    #[test]
+    fn a_slope_band_that_holds_nothing_is_said() {
+        let (_, issues) = TerrainSpec::parse_checked(
+            "[meta]\nname = \"x\"\n[[splat_rules]]\nlayer = 2\nslope_min = 1.5\nslope_max = 1.0\n",
+        )
+        .unwrap();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].path, "splat_rules[0].slope_min");
+    }
+
+    #[test]
     fn a_key_of_another_layer_kind_is_unknown_here() {
         let (_, issues) = TerrainSpec::parse_checked(
             "[meta]\nname = \"x\"\n[[height_layers]]\nop = \"noise\"\niterations = 9\n",
@@ -511,6 +881,69 @@ layer = 4
         .unwrap();
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].path, "height_layers[0].iterations");
+    }
+
+    #[test]
+    fn an_erosion_key_of_the_other_kind_is_named() {
+        // #1693: hydraulic erosion counts `rainfall`, so an old spec's
+        // `iterations` on it would quietly do nothing
+        let (_, issues) = TerrainSpec::parse_checked(
+            r#"
+[meta]
+name = "x"
+
+[[height_layers]]
+op = "erosion"
+kind = "hydraulic"
+iterations = 120000
+rainfall = 0.5
+
+[[height_layers]]
+op = "erosion"
+rain_min_height = 0.1
+iterations = 5
+"#,
+        )
+        .unwrap();
+        let paths: Vec<&str> = issues.iter().map(|i| i.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "height_layers[0].iterations",
+                "height_layers[1].rain_min_height"
+            ]
+        );
+        assert!(issues[0].message.contains("`rainfall`"), "{}", issues[0]);
+        assert!(issues[1].message.contains("thermal"), "{}", issues[1]);
+    }
+
+    #[test]
+    fn a_saved_erosion_layer_writes_only_its_kinds_keys() {
+        let mut spec = TerrainSpec::default_spec("saved");
+        for kind in [ErosionKind::Thermal, ErosionKind::Hydraulic] {
+            spec.height_layers.push(HeightLayer::Erosion(ErosionLayer {
+                kind,
+                rain_min_height: Some(0.2),
+                ..ErosionLayer::default()
+            }));
+        }
+        let text = toml::to_string_pretty(&spec).unwrap();
+        let (back, issues) = TerrainSpec::parse_checked(&text).unwrap();
+        assert!(issues.is_empty(), "{issues:?}\n{text}");
+        let saved = |i: usize| match &back.height_layers[i] {
+            HeightLayer::Erosion(e) => e.clone(),
+            _ => panic!("not erosion"),
+        };
+        assert_eq!(saved(1).rain_min_height, None, "thermal wrote it");
+        assert_eq!(saved(2).rain_min_height, Some(0.2));
+        // One layer of each kind: each key written once
+        for key in ["iterations", "talus_angle", "rainfall", "radius"] {
+            assert_eq!(
+                text.matches(&format!("{key} =")).count(),
+                1,
+                "{key}\n{text}"
+            );
+        }
     }
 
     #[test]
@@ -579,7 +1012,7 @@ mode = "above"
 [[height_layers]]
 op = "erosion"
 kind = "hydraulic"
-iterations = 100
+rainfall = 0.5
 
 [[splat_rules]]
 layer = 0
@@ -605,6 +1038,39 @@ height_max = 0.5
             HeightLayer::Erosion(e) => assert_eq!(e.kind, ErosionKind::Hydraulic),
             _ => panic!("Expected erosion layer"),
         }
+    }
+
+    #[test]
+    fn a_falloff_reads_its_fields_and_defaults_the_rest() {
+        let (spec, issues) = TerrainSpec::parse_checked(
+            r#"
+[meta]
+name = "coast"
+
+[[height_layers]]
+op = "falloff"
+shape = "gradient"
+direction = [1.0, 0.0]
+invert = true
+
+[[height_layers]]
+op = "falloff"
+"#,
+        )
+        .unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+        let HeightLayer::Falloff(coast) = &spec.height_layers[0] else {
+            panic!("not a falloff: {:?}", spec.height_layers[0]);
+        };
+        assert_eq!(coast.shape, FalloffShape::Gradient);
+        assert_eq!(coast.direction, [1.0, 0.0]);
+        assert!(coast.invert);
+        assert_eq!(coast.blend, FalloffBlend::Sink);
+        let HeightLayer::Falloff(island) = &spec.height_layers[1] else {
+            panic!("not a falloff");
+        };
+        assert_eq!(island, &FalloffLayer::default());
+        assert_eq!(island.shape, FalloffShape::Island);
     }
 
     #[test]

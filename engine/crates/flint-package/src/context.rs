@@ -7,8 +7,9 @@
 //! reads, is in [`Resources`]: procgen's resolver, living's props, the
 //! debug-hud's panels, and the standard packages' state (ADR 0138 decision
 //! 1, #1616): physics' `PhysicsSystem` in every context of a run that has
-//! the physics package (`flint_physics::of_mut`, #1617), the sound's
-//! `AudioEngine` while the host has one (`flint_audio::engine::of_mut`).
+//! the physics package (`flint_physics::of_mut`, #1617), the sound once
+//! the host opened one (`flint_package::sound`, the engine itself through
+//! `flint_audio::engine::of_mut`, #1619).
 
 use crate::{Note, Registry, Resources, Subsystem};
 use flint_core::package::InUse;
@@ -77,10 +78,14 @@ pub struct SceneCtx<'a> {
     /// through [`Subsystem::late_models`](crate::Subsystem::late_models).
     pub models: Option<&'a ModelLoadResult>,
     /// The run's resources: what one package lends another. The sound is
-    /// here while the host has one (`flint_audio::engine::of_mut`): a
+    /// here once the host opened one (`flint_audio::engine::of_mut`): a
     /// subsystem that plays on the shared kira manager (the music, ADR
     /// 0017) starts there.
     pub resources: &'a mut Resources,
+    /// The scene's `[scene] preload_audio`: false skips the blanket load of
+    /// every file under `audio/` (a silent scene starts at once), for the
+    /// package that loads sounds.
+    pub preload_audio: bool,
     /// What the run's packages registered: a builder reads another
     /// package's registration point here (music's chart judge, which
     /// rhythm fills, #1555), and asks whether a package is in the build.
@@ -178,8 +183,13 @@ pub struct StageCtx<'a> {
     pub quit: Option<&'a mut bool>,
     /// The run's resources: what one package lends another. Physics'
     /// state is here at every stage (`flint_physics::of`), and the sound
-    /// while the host has one (`flint_audio::engine::of_mut`).
+    /// once the host opened one (`flint_audio::engine::of_mut`).
     pub resources: &'a mut Resources,
+    /// The frame's game events (last frame's contacts, this frame's input,
+    /// what scripts and extensions fired), as scripts got them: audio's
+    /// triggers play from them at [`Stage::Sound`](crate::Stage::Sound).
+    /// Empty outside a frame's stages.
+    pub events: &'a [flint_runtime::GameEvent],
     /// The frame's event bus: what a subsystem raises here (a tween's
     /// `tween_done`) reaches the scripts with the next frame's events, as
     /// the physics contacts do.
@@ -244,9 +254,55 @@ pub trait CapturePose: std::any::Any {
     /// One frame of animation, `dt` seconds on.
     fn step(&mut self, world: &mut FlintWorld, dt: f64);
 
+    /// The pose as it stands: no time passes, the pose's readers (bone
+    /// probes, IK) run once. What a capture at time 0 draws.
+    fn settle(&mut self, world: &mut FlintWorld) {
+        self.step(world, 0.0);
+    }
+
+    /// Give the renderer every skinned entity's bones as they stand.
+    fn upload(&self, renderer: &mut SceneRenderer, device: &wgpu::Device, queue: &wgpu::Queue);
+
+    /// Seconds stepped so far.
+    fn time(&self) -> f64;
+
+    /// What it posed, for the command's report.
+    fn report(&self, world: &FlintWorld) -> PoseReport;
+
     /// Itself, for the command that made it to read back.
     fn as_any(&self) -> &dyn std::any::Any;
 }
+
+/// What a [`CapturePose`] posed: `flint render --anim-time`'s line and its
+/// JSON report.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PoseReport {
+    /// The entities that animate (an `animator` or a skinned model), by name.
+    pub animated: Vec<String>,
+    /// How many skinned entities are posed.
+    pub skinned: usize,
+    /// Skinned entities with an `animator` and no `skeleton` component, by
+    /// name: their clip plays nowhere, in the player either.
+    pub unposed: Vec<String>,
+    /// What the load registered, a line each (clips, sequences, sprite clips).
+    pub loaded: Vec<String>,
+    /// Sequence cues and one-shot ends that fired with no script to hear them.
+    pub unheard: usize,
+}
+
+/// The point the animation package fills (#1621): a capture's animation
+/// for the scene at the path, whose models the model loader gave, found in
+/// the project as the player finds it, with the kinds the run's packages
+/// registered (the registry). `flint render --anim-time` asks for it and
+/// names the package without it.
+pub struct CapturePoses(
+    pub fn(&ModelLoadResult, &Project, &str, &crate::Registry) -> Box<dyn CapturePose>,
+);
+
+/// The point the rig package fills (#1621): what poses a still that steps
+/// no animation, which is two-bone IK (ADR 0070) solved once over the
+/// authored chains. A render without it draws the chains as authored.
+pub struct StillPose(pub fn(&mut FlintWorld));
 
 /// A mouse button, as [`PlayerInput::Click`] carries it: the kernel's own,
 /// so winit is not in the API (ADR 0137 section 3).

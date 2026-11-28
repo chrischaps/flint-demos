@@ -51,29 +51,9 @@ impl StyleArgs {
             }
         }
     }
-
-    /// Apply the words to `renderer`'s config and build the styles they
-    /// turned on. A no-op without any, so a capture without them is
-    /// unchanged. The post time goes in with the frame's inputs
-    /// ([`look_time`](Self::look_time)).
-    pub fn apply_to_renderer(
-        &self,
-        renderer: &mut flint_render::SceneRenderer,
-        device: &wgpu::Device,
-    ) {
-        if !self.styles.is_empty() {
-            let mut config = renderer.post_process_config().clone();
-            self.apply(&mut config, renderer.styles());
-            renderer.set_post_process_config(config);
-            renderer.ensure_style_resources(device);
-        }
-    }
-
-    /// `--style-time` as the frame's `look_time`: the post time animated
-    /// styles see, held there (#328); none leaves it at the frame's clock.
-    pub fn look_time(&self) -> Option<f64> {
-        self.style_time.map(f64::from)
-    }
+    // The editors that laid the words over a renderer (the model previewer
+    // and the effect editor) are their packages' since #1621 and #1622: each
+    // is handed the words (`ModelEdit::styles`, `EffectEdit::styles`)
 }
 
 fn parse_style_spec(s: &str) -> Result<String, String> {
@@ -128,7 +108,19 @@ pub(crate) fn debug_mode_name(mode: flint_render::DebugMode) -> &'static str {
         .map_or("pbr", |&(name, _)| name)
 }
 
+/// A vector flag takes a value with a leading minus (`--target -60,2,120`,
+/// #1700), so a flag where its value should be (`--target --no-grid`)
+/// arrives as the value: name it, as clap's "a value is required" did.
+fn not_a_flag(s: &str) -> Result<(), String> {
+    let rest = s.strip_prefix('-').unwrap_or("");
+    if rest.starts_with('-') || rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        return Err(format!("a value is required, not the flag '{s}'"));
+    }
+    Ok(())
+}
+
 pub(crate) fn parse_vec3(s: &str) -> Result<[f32; 3], String> {
+    not_a_flag(s)?;
     let parts: Vec<&str> = s.split(',').collect();
     if parts.len() != 3 {
         return Err(format!(
@@ -152,6 +144,7 @@ pub(crate) fn parse_vec3(s: &str) -> Result<[f32; 3], String> {
 }
 
 pub(crate) fn parse_vec4(s: &str) -> Result<[f32; 4], String> {
+    not_a_flag(s)?;
     let parts: Vec<&str> = s.split(',').collect();
     if parts.len() != 4 {
         return Err(format!(
@@ -298,3 +291,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "common_args_signed_tests.rs"]
+mod signed_tests;
