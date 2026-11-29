@@ -1,0 +1,131 @@
+# Cascade on film: each station clean (no words, no flight in), and the
+# whole tour as it autoplays with its words. Frames are stepped, so every
+# run draws the same frames, and an exhibit starts its cycle when its
+# station is entered, so a take starts at the start of it:
+#
+#   flint capture demos/cascade/cascade.shots.toml --encode mp4
+#   flint capture demos/cascade/cascade.shots.toml --shot 06_dominoes
+#
+# Takes land in captures/cascade/<shot>/<take>/ (gitignored). The list
+# sits beside the scene: a scene path with .. in it loses its project.
+
+[capture]
+title = "Cascade"
+fps = 30
+width = 1920
+height = 1080
+points_wide = 1280
+out = "../../captures/cascade"
+
+[[shot]]
+id = "tour"
+scene = "cascade.scene.toml"
+seconds = 208.0
+notes = "The whole tour, autoplaying, with its words"
+
+[[shot]]
+id = "01_cascade"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "A machine that plays itself, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/01_cascade.timeline.json"]
+
+[[shot]]
+id = "02_contacts"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Contacts, and a sensor, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/02_contacts.timeline.json"]
+
+[[shot]]
+id = "03_bodies"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Three kinds of body, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/03_bodies.timeline.json"]
+
+[[shot]]
+id = "04_shapes"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Shapes, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/04_shapes.timeline.json"]
+
+[[shot]]
+id = "05_bounce"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Bounce and grip, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/05_bounce.timeline.json"]
+
+[[shot]]
+id = "06_dominoes"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Momentum, passed on, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/06_dominoes.timeline.json"]
+
+[[shot]]
+id = "07_joints"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Four joints, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/07_joints.timeline.json"]
+
+[[shot]]
+id = "08_chain"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "A heavy thing on a chain, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/08_chain.timeline.json"]
+
+[[shot]]
+id = "09_motors"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Motors, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/09_motors.timeline.json"]
+
+[[shot]]
+id = "10_layers"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Collision layers, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/10_layers.timeline.json"]
+
+[[shot]]
+id = "11_rays"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Rays, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/11_rays.timeline.json"]
+
+[[shot]]
+id = "12_paths"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Paths, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/12_paths.timeline.json"]
+
+[[shot]]
+id = "13_bench"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "The bench, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/13_bench.timeline.json"]
+
+# What Rapier sees (Flint#1770): the physics debug view over two stations,
+# every collider by body type, the joints' anchors and axes, the contacts
+[[shot]]
+id = "view_machine"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "The machine in the physics debug view, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/01_cascade.timeline.json", "--debug-mode", "physics"]
+
+[[shot]]
+id = "view_joints"
+scene = "cascade.scene.toml"
+seconds = 16.0
+notes = "Four joints in the physics debug view, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/07_joints.timeline.json", "--debug-mode", "physics"]

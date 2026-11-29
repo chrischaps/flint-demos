@@ -1,0 +1,74 @@
+# Cascade's return, drawn: the return: from under the last chime round a U-turn into the lift, where marbles queue.
+# Written by tools/build_scene.py (edit that and run it again).
+#
+#   flint gen demos/cascade/specs/cascade_return.procgen.toml -o cascade_return.glb
+
+generator = "sweep_v1"
+
+[meta]
+name = "cascade_return"
+description = "A U-channel marble track, a U-turn from the last chime into the lift"
+version = "1.0.0"
+tags = ["sweep", "track", "cascade"]
+
+[seed]
+mode = "fixed"
+value = 1
+
+[params]
+spacing = 0.05
+profile = [[-0.18, 0.11], [-0.18, -0.03], [0.18, -0.03], [0.18, 0.11], [0.15, 0.11], [0.15, 0.0], [-0.15, 0.0], [-0.15, 0.11]]
+color = "#d9a35a"
+metallic = 1.0
+roughness = 0.32
+
+[[params.control_points]]
+position = [-3.62, 1.602, 2.3]
+
+[[params.control_points]]
+position = [-4.1, 1.5428, 2.3]
+
+[[params.control_points]]
+position = [-4.3559, 1.5111, 2.2712]
+
+[[params.control_points]]
+position = [-4.599, 1.4793, 2.1861]
+
+[[params.control_points]]
+position = [-4.817, 1.4476, 2.0491]
+
+[[params.control_points]]
+position = [-4.9991, 1.4159, 1.867]
+
+[[params.control_points]]
+position = [-5.1361, 1.3841, 1.649]
+
+[[params.control_points]]
+position = [-5.2212, 1.3524, 1.4059]
+
+[[params.control_points]]
+position = [-5.25, 1.3206, 1.15]
+
+[[params.control_points]]
+position = [-5.2212, 1.2889, 0.8941]
+
+[[params.control_points]]
+position = [-5.1361, 1.2571, 0.651]
+
+[[params.control_points]]
+position = [-4.9991, 1.2254, 0.433]
+
+[[params.control_points]]
+position = [-4.817, 1.1936, 0.2509]
+
+[[params.control_points]]
+position = [-4.599, 1.1619, 0.1139]
+
+[[params.control_points]]
+position = [-4.3559, 1.1302, 0.0288]
+
+[[params.control_points]]
+position = [-4.1, 1.0984, 0.0]
+
+[[params.control_points]]
+position = [-3.174, 0.9843, 0.0]

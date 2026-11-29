@@ -1,0 +1,5037 @@
+# Cascade: the physics package's hall. Written by tools/build_scene.py,
+# which works out the marble machine and places the exhibits on their
+# ring; edit that and run it again. The tour is tour.toml, the director
+# scripts/cascade.rhai.
+
+[scene]
+name = "Cascade"
+version = "1.0"
+description = "A hall of physics exhibits round a marble machine that plays itself: every body is simulated live by Rapier through Flint"
+input_config = "cascade.input.toml"
+
+[camera]
+position = [0.0, 6.0, 14.0]
+target = [0.0, 2.0, 0.0]
+fov = 45.0
+
+[environment]
+ambient_sky = [0.30, 0.34, 0.42]
+ambient_ground = [0.16, 0.13, 0.10]
+
+[post_process]
+exposure = 1.0
+bloom_enabled = true
+bloom_threshold = 1.1
+bloom_intensity = 0.06
+ssao_enabled = true
+vignette_enabled = true
+vignette_intensity = 0.3
+fog_enabled = true
+fog_color = [0.78, 0.66, 0.55]
+fog_density = 0.006
+fog_start = 30.0
+fog_end = 180.0
+
+# Late afternoon: a low warm sun from the west, long shadows across the stone
+[entities.sky.sky]
+zenith_color = [0.16, 0.30, 0.56, 1.0]
+horizon_color = [0.98, 0.70, 0.46, 1.0]
+haze_color = [1.0, 0.70, 0.46, 0.2]
+cloud_tint = [1.0, 0.86, 0.74, 0.6]
+cloud_coverage = 0.25
+sun_disc_size = 0.03
+sun_glow = 0.6
+
+[entities.sun.light]
+type = "directional"
+direction = [-0.72, 0.34, -0.6]
+color = [1.0, 0.80, 0.60]
+intensity = 3.2
+
+# The hall's floor: pale stone
+[entities.ground]
+archetype = "furniture"
+[entities.ground.transform]
+position = [0.0, -0.2, 0.0]
+[entities.ground.bounds]
+min = [-70.0, -0.2, -70.0]
+max = [70.0, 0.2, 70.0]
+[entities.ground.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.75
+metallic = 0.0
+[entities.ground.collider]
+shape = "box"
+size = [140.0, 0.4, 140.0]
+[entities.ground.rigidbody]
+body_type = "static"
+
+# The director: the tour, the lift, every exhibit that moves
+[entities.director]
+[entities.director.script]
+source = "cascade.rhai"
+
+# Who you walk as (Tab): the first-person package's player, by the machine
+[entities.player]
+archetype = "player"
+[entities.player.transform]
+position = [-0.6, 0.9, 8.0]
+[entities.player.character_controller]
+move_speed = 3.2
+start_yaw = 180.0
+
+# ---------------------------------------------------------------------------
+#  The marble machine
+# ---------------------------------------------------------------------------
+
+# The machine's dais: dark stone
+[entities.dais]
+archetype = "furniture"
+[entities.dais.transform]
+position = [-0.6, 0.15, 1.0]
+[entities.dais.bounds]
+min = [-5.2, -0.15, -2.7]
+max = [5.2, 0.15, 2.7]
+[entities.dais.material]
+color = [0.22, 0.21, 0.2, 1.0]
+roughness = 0.8
+metallic = 0.0
+[entities.dais.collider]
+shape = "box"
+size = [10.4, 0.3, 5.4]
+[entities.dais.rigidbody]
+body_type = "static"
+
+# Lift slat 0: kinematic, moved by the director
+[entities.slat_00]
+archetype = "furniture"
+[entities.slat_00.transform]
+position = [-3.0, -0.7, 0.0]
+[entities.slat_00.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_00.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_00.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_00.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_00]
+archetype = "furniture"
+parent = "slat_00"
+[entities.cap_00.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_00.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_00.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_00.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_00.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_01]
+archetype = "furniture"
+[entities.slat_01.transform]
+position = [-2.66, -0.5, 0.0]
+[entities.slat_01.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_01.material]
+color = [0.72, 0.55, 0.34, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_01.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_01.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_01]
+archetype = "furniture"
+parent = "slat_01"
+[entities.cap_01.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_01.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_01.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_01.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_01.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_02]
+archetype = "furniture"
+[entities.slat_02.transform]
+position = [-2.32, -0.3, 0.0]
+[entities.slat_02.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_02.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_02.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_02.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_02]
+archetype = "furniture"
+parent = "slat_02"
+[entities.cap_02.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_02.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_02.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_02.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_02.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_03]
+archetype = "furniture"
+[entities.slat_03.transform]
+position = [-1.98, -0.1, 0.0]
+[entities.slat_03.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_03.material]
+color = [0.72, 0.55, 0.34, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_03.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_03.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_03]
+archetype = "furniture"
+parent = "slat_03"
+[entities.cap_03.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_03.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_03.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_03.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_03.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_04]
+archetype = "furniture"
+[entities.slat_04.transform]
+position = [-1.64, 0.1, 0.0]
+[entities.slat_04.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_04.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_04.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_04.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_04]
+archetype = "furniture"
+parent = "slat_04"
+[entities.cap_04.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_04.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_04.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_04.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_04.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_05]
+archetype = "furniture"
+[entities.slat_05.transform]
+position = [-1.3, 0.3, 0.0]
+[entities.slat_05.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_05.material]
+color = [0.72, 0.55, 0.34, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_05.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_05.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_05]
+archetype = "furniture"
+parent = "slat_05"
+[entities.cap_05.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_05.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_05.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_05.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_05.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_06]
+archetype = "furniture"
+[entities.slat_06.transform]
+position = [-0.96, 0.5, 0.0]
+[entities.slat_06.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_06.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_06.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_06.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_06]
+archetype = "furniture"
+parent = "slat_06"
+[entities.cap_06.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_06.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_06.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_06.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_06.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_07]
+archetype = "furniture"
+[entities.slat_07.transform]
+position = [-0.62, 0.7, 0.0]
+[entities.slat_07.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_07.material]
+color = [0.72, 0.55, 0.34, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_07.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_07.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_07]
+archetype = "furniture"
+parent = "slat_07"
+[entities.cap_07.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_07.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_07.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_07.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_07.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_08]
+archetype = "furniture"
+[entities.slat_08.transform]
+position = [-0.28, 0.9, 0.0]
+[entities.slat_08.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_08.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_08.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_08.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_08]
+archetype = "furniture"
+parent = "slat_08"
+[entities.cap_08.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_08.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_08.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_08.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_08.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_09]
+archetype = "furniture"
+[entities.slat_09.transform]
+position = [0.06, 1.1, 0.0]
+[entities.slat_09.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_09.material]
+color = [0.72, 0.55, 0.34, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_09.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_09.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_09]
+archetype = "furniture"
+parent = "slat_09"
+[entities.cap_09.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_09.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_09.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_09.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_09.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_10]
+archetype = "furniture"
+[entities.slat_10.transform]
+position = [0.4, 1.3, 0.0]
+[entities.slat_10.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_10.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_10.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_10.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_10]
+archetype = "furniture"
+parent = "slat_10"
+[entities.cap_10.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_10.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_10.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_10.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_10.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_11]
+archetype = "furniture"
+[entities.slat_11.transform]
+position = [0.74, 1.5, 0.0]
+[entities.slat_11.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_11.material]
+color = [0.72, 0.55, 0.34, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_11.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_11.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_11]
+archetype = "furniture"
+parent = "slat_11"
+[entities.cap_11.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_11.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_11.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_11.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_11.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_12]
+archetype = "furniture"
+[entities.slat_12.transform]
+position = [1.08, 1.7, 0.0]
+[entities.slat_12.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_12.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_12.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_12.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_12]
+archetype = "furniture"
+parent = "slat_12"
+[entities.cap_12.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_12.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_12.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_12.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_12.rigidbody]
+body_type = "kinematic"
+
+[entities.slat_13]
+archetype = "furniture"
+[entities.slat_13.transform]
+position = [1.42, 1.9, 0.0]
+[entities.slat_13.bounds]
+min = [-0.164, -1.6, -0.17]
+max = [0.164, 1.6, 0.17]
+[entities.slat_13.material]
+color = [0.72, 0.55, 0.34, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.slat_13.collider]
+shape = "box"
+size = [0.328, 3.2, 0.34]
+friction = 0.0
+[entities.slat_13.rigidbody]
+body_type = "kinematic"
+
+[entities.cap_13]
+archetype = "furniture"
+parent = "slat_13"
+[entities.cap_13.transform]
+position = [0.0, 1.6181, 0.0]
+rotation = [0.0, 0.0, -12.0]
+[entities.cap_13.bounds]
+min = [-0.1678, -0.018, -0.17]
+max = [0.1678, 0.018, 0.17]
+[entities.cap_13.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.cap_13.collider]
+shape = "box"
+size = [0.3356, 0.036, 0.34]
+friction = 0.3
+[entities.cap_13.rigidbody]
+body_type = "kinematic"
+
+# The lift's back wall, stepping up behind the slats, and its front glass
+[entities.lift_back]
+archetype = "furniture"
+[entities.lift_back.transform]
+position = [-1.155, 0.95, -0.2]
+[entities.lift_back.bounds]
+min = [-2.795, -0.65, -0.03]
+max = [2.795, 0.65, 0.03]
+[entities.lift_back.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back.collider]
+shape = "box"
+size = [5.59, 1.3, 0.06]
+[entities.lift_back.rigidbody]
+body_type = "static"
+
+[entities.lift_back_00]
+archetype = "furniture"
+[entities.lift_back_00.transform]
+position = [-3.0, 1.5861, -0.2]
+[entities.lift_back_00.bounds]
+min = [-0.171, -0.0361, -0.03]
+max = [0.171, 0.0361, 0.03]
+[entities.lift_back_00.material]
+color = [0.26, 0.15, 0.08, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_00.collider]
+shape = "box"
+size = [0.342, 0.0723, 0.06]
+[entities.lift_back_00.rigidbody]
+body_type = "static"
+
+[entities.lift_back_01]
+archetype = "furniture"
+[entities.lift_back_01.transform]
+position = [-2.66, 1.6861, -0.2]
+[entities.lift_back_01.bounds]
+min = [-0.171, -0.1361, -0.03]
+max = [0.171, 0.1361, 0.03]
+[entities.lift_back_01.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_01.collider]
+shape = "box"
+size = [0.342, 0.2723, 0.06]
+[entities.lift_back_01.rigidbody]
+body_type = "static"
+
+[entities.lift_back_02]
+archetype = "furniture"
+[entities.lift_back_02.transform]
+position = [-2.32, 1.7861, -0.2]
+[entities.lift_back_02.bounds]
+min = [-0.171, -0.2361, -0.03]
+max = [0.171, 0.2361, 0.03]
+[entities.lift_back_02.material]
+color = [0.26, 0.15, 0.08, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_02.collider]
+shape = "box"
+size = [0.342, 0.4723, 0.06]
+[entities.lift_back_02.rigidbody]
+body_type = "static"
+
+[entities.lift_back_03]
+archetype = "furniture"
+[entities.lift_back_03.transform]
+position = [-1.98, 1.8861, -0.2]
+[entities.lift_back_03.bounds]
+min = [-0.171, -0.3361, -0.03]
+max = [0.171, 0.3361, 0.03]
+[entities.lift_back_03.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_03.collider]
+shape = "box"
+size = [0.342, 0.6723, 0.06]
+[entities.lift_back_03.rigidbody]
+body_type = "static"
+
+[entities.lift_back_04]
+archetype = "furniture"
+[entities.lift_back_04.transform]
+position = [-1.64, 1.9861, -0.2]
+[entities.lift_back_04.bounds]
+min = [-0.171, -0.4361, -0.03]
+max = [0.171, 0.4361, 0.03]
+[entities.lift_back_04.material]
+color = [0.26, 0.15, 0.08, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_04.collider]
+shape = "box"
+size = [0.342, 0.8723, 0.06]
+[entities.lift_back_04.rigidbody]
+body_type = "static"
+
+[entities.lift_back_05]
+archetype = "furniture"
+[entities.lift_back_05.transform]
+position = [-1.3, 2.0861, -0.2]
+[entities.lift_back_05.bounds]
+min = [-0.171, -0.5361, -0.03]
+max = [0.171, 0.5361, 0.03]
+[entities.lift_back_05.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_05.collider]
+shape = "box"
+size = [0.342, 1.0723, 0.06]
+[entities.lift_back_05.rigidbody]
+body_type = "static"
+
+[entities.lift_back_06]
+archetype = "furniture"
+[entities.lift_back_06.transform]
+position = [-0.96, 2.1861, -0.2]
+[entities.lift_back_06.bounds]
+min = [-0.171, -0.6361, -0.03]
+max = [0.171, 0.6361, 0.03]
+[entities.lift_back_06.material]
+color = [0.26, 0.15, 0.08, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_06.collider]
+shape = "box"
+size = [0.342, 1.2723, 0.06]
+[entities.lift_back_06.rigidbody]
+body_type = "static"
+
+[entities.lift_back_07]
+archetype = "furniture"
+[entities.lift_back_07.transform]
+position = [-0.62, 2.2861, -0.2]
+[entities.lift_back_07.bounds]
+min = [-0.171, -0.7361, -0.03]
+max = [0.171, 0.7361, 0.03]
+[entities.lift_back_07.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_07.collider]
+shape = "box"
+size = [0.342, 1.4723, 0.06]
+[entities.lift_back_07.rigidbody]
+body_type = "static"
+
+[entities.lift_back_08]
+archetype = "furniture"
+[entities.lift_back_08.transform]
+position = [-0.28, 2.3861, -0.2]
+[entities.lift_back_08.bounds]
+min = [-0.171, -0.8361, -0.03]
+max = [0.171, 0.8361, 0.03]
+[entities.lift_back_08.material]
+color = [0.26, 0.15, 0.08, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_08.collider]
+shape = "box"
+size = [0.342, 1.6723, 0.06]
+[entities.lift_back_08.rigidbody]
+body_type = "static"
+
+[entities.lift_back_09]
+archetype = "furniture"
+[entities.lift_back_09.transform]
+position = [0.06, 2.4861, -0.2]
+[entities.lift_back_09.bounds]
+min = [-0.171, -0.9361, -0.03]
+max = [0.171, 0.9361, 0.03]
+[entities.lift_back_09.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_09.collider]
+shape = "box"
+size = [0.342, 1.8723, 0.06]
+[entities.lift_back_09.rigidbody]
+body_type = "static"
+
+[entities.lift_back_10]
+archetype = "furniture"
+[entities.lift_back_10.transform]
+position = [0.4, 2.5861, -0.2]
+[entities.lift_back_10.bounds]
+min = [-0.171, -1.0361, -0.03]
+max = [0.171, 1.0361, 0.03]
+[entities.lift_back_10.material]
+color = [0.26, 0.15, 0.08, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_10.collider]
+shape = "box"
+size = [0.342, 2.0723, 0.06]
+[entities.lift_back_10.rigidbody]
+body_type = "static"
+
+[entities.lift_back_11]
+archetype = "furniture"
+[entities.lift_back_11.transform]
+position = [0.74, 2.6861, -0.2]
+[entities.lift_back_11.bounds]
+min = [-0.171, -1.1361, -0.03]
+max = [0.171, 1.1361, 0.03]
+[entities.lift_back_11.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_11.collider]
+shape = "box"
+size = [0.342, 2.2723, 0.06]
+[entities.lift_back_11.rigidbody]
+body_type = "static"
+
+[entities.lift_back_12]
+archetype = "furniture"
+[entities.lift_back_12.transform]
+position = [1.08, 2.7861, -0.2]
+[entities.lift_back_12.bounds]
+min = [-0.171, -1.2361, -0.03]
+max = [0.171, 1.2361, 0.03]
+[entities.lift_back_12.material]
+color = [0.26, 0.15, 0.08, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_12.collider]
+shape = "box"
+size = [0.342, 2.4723, 0.06]
+[entities.lift_back_12.rigidbody]
+body_type = "static"
+
+[entities.lift_back_13]
+archetype = "furniture"
+[entities.lift_back_13.transform]
+position = [1.42, 2.8861, -0.2]
+[entities.lift_back_13.bounds]
+min = [-0.171, -1.3361, -0.03]
+max = [0.171, 1.3361, 0.03]
+[entities.lift_back_13.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.lift_back_13.collider]
+shape = "box"
+size = [0.342, 2.6723, 0.06]
+[entities.lift_back_13.rigidbody]
+body_type = "static"
+
+[entities.lift_glass]
+archetype = "furniture"
+[entities.lift_glass.transform]
+position = [-1.155, 2.6, 0.19]
+[entities.lift_glass.bounds]
+min = [-2.795, -1.7, -0.015]
+max = [2.795, 1.7, 0.015]
+[entities.lift_glass.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.05
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.lift_glass.collider]
+shape = "box"
+size = [5.59, 3.4, 0.03]
+[entities.lift_glass.rigidbody]
+body_type = "static"
+
+# The housing over the slats' feet (drawn only)
+[entities.lift_housing]
+archetype = "furniture"
+[entities.lift_housing.transform]
+position = [-0.705, 0.55, 0.0]
+[entities.lift_housing.bounds]
+min = [-2.445, -0.25, -0.25]
+max = [2.445, 0.25, 0.25]
+[entities.lift_housing.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.7
+metallic = 0.0
+
+# The top shelf: from the last slat to the helix
+[entities.shelf]
+archetype = "furniture"
+[entities.shelf.transform]
+position = [1.773, 3.7153, 0.0]
+rotation = [0.0, 0.0, -10.561]
+[entities.shelf.bounds]
+min = [-0.2, -0.02, -0.17]
+max = [0.2, 0.02, 0.17]
+[entities.shelf.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.shelf.collider]
+shape = "box"
+size = [0.4001, 0.04, 0.34]
+friction = 0.3
+[entities.shelf.rigidbody]
+body_type = "static"
+
+# The shelf's lip: closes the gap under its start
+[entities.shelf_lip]
+archetype = "furniture"
+[entities.shelf_lip.transform]
+position = [1.626, 3.5233, 0.0]
+[entities.shelf_lip.bounds]
+min = [-0.025, -0.2, -0.17]
+max = [0.025, 0.2, 0.17]
+[entities.shelf_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.shelf_lip.collider]
+shape = "box"
+size = [0.05, 0.4, 0.34]
+[entities.shelf_lip.rigidbody]
+body_type = "static"
+
+[entities.shelf_rail_n]
+archetype = "furniture"
+[entities.shelf_rail_n.transform]
+position = [1.773, 3.7953, -0.185]
+rotation = [0.0, 0.0, -10.561]
+[entities.shelf_rail_n.bounds]
+min = [-0.227, -0.08, -0.015]
+max = [0.227, 0.08, 0.015]
+[entities.shelf_rail_n.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.shelf_rail_n.collider]
+shape = "box"
+size = [0.454, 0.16, 0.03]
+[entities.shelf_rail_n.rigidbody]
+body_type = "static"
+
+[entities.shelf_rail_s]
+archetype = "furniture"
+[entities.shelf_rail_s.transform]
+position = [1.773, 3.7953, 0.185]
+rotation = [0.0, 0.0, -10.561]
+[entities.shelf_rail_s.bounds]
+min = [-0.227, -0.08, -0.015]
+max = [0.227, 0.08, 0.015]
+[entities.shelf_rail_s.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.shelf_rail_s.collider]
+shape = "box"
+size = [0.454, 0.16, 0.03]
+[entities.shelf_rail_s.rigidbody]
+body_type = "static"
+
+# The gate: a brass ring the marbles roll through, and a sensor in it that counts them
+[entities.gate]
+[entities.gate.transform]
+position = [1.773, 3.8753, 0.0]
+rotation = [90.0, 0.0, 90.0]
+scale = [0.62, 0.62, 0.62]
+[entities.gate.model]
+asset = "cascade_torus"
+[entities.gate.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.gate_sensor]
+[entities.gate_sensor.transform]
+position = [1.773, 3.8553, 0.0]
+[entities.gate_sensor.collider]
+shape = "box"
+size = [0.12, 0.2, 0.3]
+is_sensor = true
+[entities.gate_sensor.rigidbody]
+body_type = "static"
+[entities.gate_sensor.script]
+source = "gate.rhai"
+
+# The helix: a swept channel (specs/cascade_helix.procgen.toml), colliding on its own triangles
+[entities.helix]
+[entities.helix.transform]
+position = [0.0, 0.0, 0.0]
+[entities.helix.model]
+asset = "cascade_helix"
+[entities.helix.collider]
+shape = "mesh"
+friction = 0.35
+restitution = 0.1
+[entities.helix.rigidbody]
+body_type = "static"
+
+# The brass column the helix winds round
+[entities.column]
+archetype = "furniture"
+[entities.column.transform]
+position = [2.45, 2.15, 1.15]
+scale = [0.24, 3.7, 0.24]
+[entities.column.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.column.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.column_cap]
+archetype = "furniture"
+[entities.column_cap.transform]
+position = [2.45, 4.05, 1.15]
+scale = [0.34, 0.34, 0.34]
+[entities.column_cap.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "sphere"
+[entities.column_cap.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.25
+metallic = 1.0
+
+# Chime 0: a static bar whose script hears every marble that lands on it
+[entities.chime_0]
+archetype = "furniture"
+[entities.chime_0.transform]
+position = [1.65, 2.0145, 2.3]
+rotation = [0.0, 0.0, 1.7184]
+[entities.chime_0.bounds]
+min = [-0.348, -0.02, -0.16]
+max = [0.348, 0.02, 0.16]
+[entities.chime_0.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+[entities.chime_0.collider]
+shape = "box"
+size = [0.696, 0.04, 0.32]
+friction = 0.3
+restitution = 0.2
+[entities.chime_0.rigidbody]
+body_type = "static"
+[entities.chime_0.script]
+source = "chime.rhai"
+
+[entities.chime_1]
+archetype = "furniture"
+[entities.chime_1.transform]
+position = [0.95, 1.9585, 2.3]
+rotation = [0.0, 0.0, 1.7184]
+[entities.chime_1.bounds]
+min = [-0.348, -0.02, -0.16]
+max = [0.348, 0.02, 0.16]
+[entities.chime_1.material]
+color = [0.83, 0.615, 0.35, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+[entities.chime_1.collider]
+shape = "box"
+size = [0.696, 0.04, 0.32]
+friction = 0.3
+restitution = 0.2
+[entities.chime_1.rigidbody]
+body_type = "static"
+[entities.chime_1.script]
+source = "chime.rhai"
+
+[entities.chime_2]
+archetype = "furniture"
+[entities.chime_2.transform]
+position = [0.25, 1.9025, 2.3]
+rotation = [0.0, 0.0, 1.7184]
+[entities.chime_2.bounds]
+min = [-0.348, -0.02, -0.16]
+max = [0.348, 0.02, 0.16]
+[entities.chime_2.material]
+color = [0.8, 0.59, 0.37, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+[entities.chime_2.collider]
+shape = "box"
+size = [0.696, 0.04, 0.32]
+friction = 0.3
+restitution = 0.2
+[entities.chime_2.rigidbody]
+body_type = "static"
+[entities.chime_2.script]
+source = "chime.rhai"
+
+[entities.chime_3]
+archetype = "furniture"
+[entities.chime_3.transform]
+position = [-0.45, 1.8465, 2.3]
+rotation = [0.0, 0.0, 1.7184]
+[entities.chime_3.bounds]
+min = [-0.348, -0.02, -0.16]
+max = [0.348, 0.02, 0.16]
+[entities.chime_3.material]
+color = [0.77, 0.565, 0.39, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+[entities.chime_3.collider]
+shape = "box"
+size = [0.696, 0.04, 0.32]
+friction = 0.3
+restitution = 0.2
+[entities.chime_3.rigidbody]
+body_type = "static"
+[entities.chime_3.script]
+source = "chime.rhai"
+
+[entities.chime_4]
+archetype = "furniture"
+[entities.chime_4.transform]
+position = [-1.15, 1.7905, 2.3]
+rotation = [0.0, 0.0, 1.7184]
+[entities.chime_4.bounds]
+min = [-0.348, -0.02, -0.16]
+max = [0.348, 0.02, 0.16]
+[entities.chime_4.material]
+color = [0.74, 0.54, 0.41, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+[entities.chime_4.collider]
+shape = "box"
+size = [0.696, 0.04, 0.32]
+friction = 0.3
+restitution = 0.2
+[entities.chime_4.rigidbody]
+body_type = "static"
+[entities.chime_4.script]
+source = "chime.rhai"
+
+[entities.chime_5]
+archetype = "furniture"
+[entities.chime_5.transform]
+position = [-1.85, 1.7345, 2.3]
+rotation = [0.0, 0.0, 1.7184]
+[entities.chime_5.bounds]
+min = [-0.348, -0.02, -0.16]
+max = [0.348, 0.02, 0.16]
+[entities.chime_5.material]
+color = [0.71, 0.515, 0.43, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+[entities.chime_5.collider]
+shape = "box"
+size = [0.696, 0.04, 0.32]
+friction = 0.3
+restitution = 0.2
+[entities.chime_5.rigidbody]
+body_type = "static"
+[entities.chime_5.script]
+source = "chime.rhai"
+
+[entities.chime_6]
+archetype = "furniture"
+[entities.chime_6.transform]
+position = [-2.55, 1.6785, 2.3]
+rotation = [0.0, 0.0, 1.7184]
+[entities.chime_6.bounds]
+min = [-0.348, -0.02, -0.16]
+max = [0.348, 0.02, 0.16]
+[entities.chime_6.material]
+color = [0.68, 0.49, 0.45, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+[entities.chime_6.collider]
+shape = "box"
+size = [0.696, 0.04, 0.32]
+friction = 0.3
+restitution = 0.2
+[entities.chime_6.rigidbody]
+body_type = "static"
+[entities.chime_6.script]
+source = "chime.rhai"
+
+[entities.chime_7]
+archetype = "furniture"
+[entities.chime_7.transform]
+position = [-3.25, 1.6225, 2.3]
+rotation = [0.0, 0.0, 1.7184]
+[entities.chime_7.bounds]
+min = [-0.348, -0.02, -0.16]
+max = [0.348, 0.02, 0.16]
+[entities.chime_7.material]
+color = [0.65, 0.465, 0.47, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+[entities.chime_7.collider]
+shape = "box"
+size = [0.696, 0.04, 0.32]
+friction = 0.3
+restitution = 0.2
+[entities.chime_7.rigidbody]
+body_type = "static"
+[entities.chime_7.script]
+source = "chime.rhai"
+
+[entities.glock_rail_n]
+[entities.glock_rail_n.transform]
+position = [-0.8, 1.9085, 2.125]
+rotation = [0.0, 0.0, 4.2179]
+[entities.glock_rail_n.collider]
+shape = "box"
+size = [5.7, 0.18, 0.03]
+[entities.glock_rail_n.rigidbody]
+body_type = "static"
+
+[entities.glock_rod_n]
+archetype = "furniture"
+[entities.glock_rod_n.transform]
+position = [-0.8, 1.9385, 2.125]
+rotation = [0.0, 0.0, 94.2179]
+[entities.glock_rod_n.bounds]
+min = [-0.011, -2.85, -0.011]
+max = [0.011, 2.85, 0.011]
+shape = "cylinder"
+[entities.glock_rod_n.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_rail_s]
+[entities.glock_rail_s.transform]
+position = [-0.8, 1.9085, 2.475]
+rotation = [0.0, 0.0, 4.2179]
+[entities.glock_rail_s.collider]
+shape = "box"
+size = [5.7, 0.18, 0.03]
+[entities.glock_rail_s.rigidbody]
+body_type = "static"
+
+[entities.glock_rod_s]
+archetype = "furniture"
+[entities.glock_rod_s.transform]
+position = [-0.8, 1.9385, 2.475]
+rotation = [0.0, 0.0, 94.2179]
+[entities.glock_rod_s.bounds]
+min = [-0.011, -2.85, -0.011]
+max = [0.011, 2.85, 0.011]
+shape = "cylinder"
+[entities.glock_rod_s.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_post_0]
+archetype = "furniture"
+[entities.glock_post_0.transform]
+position = [2.0, 1.1725, 2.09]
+scale = [0.05, 1.745, 0.05]
+[entities.glock_post_0.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.glock_post_0.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_post_1]
+archetype = "furniture"
+[entities.glock_post_1.transform]
+position = [1.3, 1.1445, 2.09]
+scale = [0.05, 1.689, 0.05]
+[entities.glock_post_1.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.glock_post_1.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_post_2]
+archetype = "furniture"
+[entities.glock_post_2.transform]
+position = [0.6, 1.1165, 2.09]
+scale = [0.05, 1.633, 0.05]
+[entities.glock_post_2.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.glock_post_2.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_post_3]
+archetype = "furniture"
+[entities.glock_post_3.transform]
+position = [-0.1, 1.0885, 2.09]
+scale = [0.05, 1.577, 0.05]
+[entities.glock_post_3.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.glock_post_3.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_post_4]
+archetype = "furniture"
+[entities.glock_post_4.transform]
+position = [-0.8, 1.0605, 2.09]
+scale = [0.05, 1.521, 0.05]
+[entities.glock_post_4.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.glock_post_4.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_post_5]
+archetype = "furniture"
+[entities.glock_post_5.transform]
+position = [-1.5, 1.0325, 2.09]
+scale = [0.05, 1.465, 0.05]
+[entities.glock_post_5.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.glock_post_5.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_post_6]
+archetype = "furniture"
+[entities.glock_post_6.transform]
+position = [-2.2, 1.0045, 2.09]
+scale = [0.05, 1.409, 0.05]
+[entities.glock_post_6.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.glock_post_6.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_post_7]
+archetype = "furniture"
+[entities.glock_post_7.transform]
+position = [-2.9, 0.9765, 2.09]
+scale = [0.05, 1.353, 0.05]
+[entities.glock_post_7.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.glock_post_7.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.glock_post_8]
+archetype = "furniture"
+[entities.glock_post_8.transform]
+position = [-3.6, 0.9485, 2.09]
+scale = [0.05, 1.297, 0.05]
+[entities.glock_post_8.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.glock_post_8.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# The return: a swept channel round a U-turn into the lift; the marbles queue in it
+[entities.return]
+[entities.return.transform]
+position = [0.0, 0.0, 0.0]
+[entities.return.model]
+asset = "cascade_return"
+[entities.return.collider]
+shape = "mesh"
+friction = 0.35
+restitution = 0.1
+[entities.return.rigidbody]
+body_type = "static"
+
+[entities.return_post_0]
+archetype = "furniture"
+[entities.return_post_0.transform]
+position = [-4.3559, 0.8855, 2.2712]
+scale = [0.05, 1.1711, 0.05]
+[entities.return_post_0.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.return_post_0.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.return_post_1]
+archetype = "furniture"
+[entities.return_post_1.transform]
+position = [-4.9991, 0.8379, 1.867]
+scale = [0.05, 1.0759, 0.05]
+[entities.return_post_1.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.return_post_1.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.return_post_2]
+archetype = "furniture"
+[entities.return_post_2.transform]
+position = [-5.25, 0.7903, 1.15]
+scale = [0.05, 0.9806, 0.05]
+[entities.return_post_2.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.return_post_2.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.return_post_3]
+archetype = "furniture"
+[entities.return_post_3.transform]
+position = [-4.9991, 0.7427, 0.433]
+scale = [0.05, 0.8854, 0.05]
+[entities.return_post_3.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.return_post_3.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.return_post_4]
+archetype = "furniture"
+[entities.return_post_4.transform]
+position = [-4.3559, 0.6951, 0.0288]
+scale = [0.05, 0.7902, 0.05]
+[entities.return_post_4.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.return_post_4.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# A marble: dynamic, one of 22 that go round for ever
+[entities.marble_00]
+archetype = "furniture"
+[entities.marble_00.transform]
+position = [3.025, 3.7342, 0.1541]
+[entities.marble_00.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_00.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_00.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_00.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_01]
+archetype = "furniture"
+[entities.marble_01.transform]
+position = [3.2632, 3.5484, 1.9632]
+[entities.marble_01.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_01.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_01.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_01.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_02]
+archetype = "furniture"
+[entities.marble_02.transform]
+position = [1.4541, 3.3627, 1.725]
+[entities.marble_02.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_02.material]
+color = [0.12, 0.58, 0.56, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_02.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_02.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_03]
+archetype = "furniture"
+[entities.marble_03.transform]
+position = [2.1524, 3.1769, 0.0392]
+[entities.marble_03.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_03.material]
+color = [0.16, 0.27, 0.56, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_03.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_03.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_04]
+archetype = "furniture"
+[entities.marble_04.transform]
+position = [3.6, 2.9911, 1.15]
+[entities.marble_04.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_04.material]
+color = [0.94, 0.9, 0.82, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_04.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_04.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_05]
+archetype = "furniture"
+[entities.marble_05.transform]
+position = [2.1524, 2.8054, 2.2608]
+[entities.marble_05.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_05.material]
+color = [0.5, 0.2, 0.38, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_05.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_05.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_06]
+archetype = "furniture"
+[entities.marble_06.transform]
+position = [1.4541, 2.6196, 0.575]
+[entities.marble_06.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_06.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_06.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_06.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_07]
+archetype = "furniture"
+[entities.marble_07.transform]
+position = [3.2632, 2.4338, 0.3368]
+[entities.marble_07.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_07.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_07.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_07.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_08]
+archetype = "furniture"
+[entities.marble_08.transform]
+position = [0.95, 2.092, 2.3]
+[entities.marble_08.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_08.material]
+color = [0.12, 0.58, 0.56, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_08.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_08.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_09]
+archetype = "furniture"
+[entities.marble_09.transform]
+position = [-1.15, 1.924, 2.3]
+[entities.marble_09.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_09.material]
+color = [0.16, 0.27, 0.56, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_09.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_09.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_10]
+archetype = "furniture"
+[entities.marble_10.transform]
+position = [-2.55, 1.812, 2.3]
+[entities.marble_10.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_10.material]
+color = [0.94, 0.9, 0.82, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_10.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_10.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_11]
+archetype = "furniture"
+[entities.marble_11.transform]
+position = [-3.303, 1.1152, 0.0]
+[entities.marble_11.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_11.material]
+color = [0.5, 0.2, 0.38, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_11.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_11.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_12]
+archetype = "furniture"
+[entities.marble_12.transform]
+position = [-3.5263, 1.1427, 0.0]
+[entities.marble_12.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_12.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_12.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_12.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_13]
+archetype = "furniture"
+[entities.marble_13.transform]
+position = [-3.7496, 1.1702, 0.0]
+[entities.marble_13.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_13.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_13.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_13.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_14]
+archetype = "furniture"
+[entities.marble_14.transform]
+position = [-3.973, 1.1978, 0.0]
+[entities.marble_14.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_14.material]
+color = [0.12, 0.58, 0.56, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_14.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_14.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_15]
+archetype = "furniture"
+[entities.marble_15.transform]
+position = [-4.1957, 1.2253, 0.0108]
+[entities.marble_15.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_15.material]
+color = [0.16, 0.27, 0.56, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_15.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_15.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_16]
+archetype = "furniture"
+[entities.marble_16.transform]
+position = [-4.4145, 1.2528, 0.0493]
+[entities.marble_16.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_16.material]
+color = [0.94, 0.9, 0.82, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_16.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_16.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_17]
+archetype = "furniture"
+[entities.marble_17.transform]
+position = [-4.6225, 1.2803, 0.1287]
+[entities.marble_17.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_17.material]
+color = [0.5, 0.2, 0.38, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_17.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_17.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_18]
+archetype = "furniture"
+[entities.marble_18.transform]
+position = [-4.8116, 1.3079, 0.2475]
+[entities.marble_18.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_18.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_18.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_18.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_19]
+archetype = "furniture"
+[entities.marble_19.transform]
+position = [-4.9704, 1.3354, 0.4043]
+[entities.marble_19.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_19.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_19.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_19.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_20]
+archetype = "furniture"
+[entities.marble_20.transform]
+position = [-5.0963, 1.3629, 0.5877]
+[entities.marble_20.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_20.material]
+color = [0.12, 0.58, 0.56, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_20.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_20.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+[entities.marble_21]
+archetype = "furniture"
+[entities.marble_21.transform]
+position = [-5.1852, 1.3904, 0.7912]
+[entities.marble_21.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.marble_21.material]
+color = [0.16, 0.27, 0.56, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.marble_21.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+friction = 0.35
+restitution = 0.25
+[entities.marble_21.rigidbody]
+body_type = "dynamic"
+mass = 0.05
+linear_damping = 0.25
+angular_damping = 0.25
+
+# ---------------------------------------------------------------------------
+#  The exhibits, on a ring round the machine
+# ---------------------------------------------------------------------------
+
+# Exhibit 1, bodies: static, kinematic and dynamic, and a scale that changes
+[entities.ex_bodies]
+[entities.ex_bodies.transform]
+position = [12.9, 0.5, 1.0]
+rotation = [0.0, 270.0, 0.0]
+
+[entities.plinth_bodies]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.plinth_bodies.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_bodies.bounds]
+min = [-3.2, -0.25, -1.8]
+max = [3.2, 0.25, 1.8]
+[entities.plinth_bodies.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_bodies.collider]
+shape = "box"
+size = [6.4, 0.5, 3.6]
+[entities.plinth_bodies.rigidbody]
+body_type = "static"
+
+[entities.plinth_bodies_lip]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.plinth_bodies_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_bodies_lip.bounds]
+min = [-3.21, -0.02, -0.01]
+max = [3.21, 0.02, 0.01]
+[entities.plinth_bodies_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bodies_arch_l]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_arch_l.transform]
+position = [2.15, 0.45, 0.0]
+[entities.bodies_arch_l.bounds]
+min = [-0.15, -0.45, -0.25]
+max = [0.15, 0.45, 0.25]
+[entities.bodies_arch_l.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.bodies_arch_l.collider]
+shape = "box"
+size = [0.3, 0.9, 0.5]
+[entities.bodies_arch_l.rigidbody]
+body_type = "static"
+
+[entities.bodies_arch_r]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_arch_r.transform]
+position = [2.95, 0.45, 0.0]
+[entities.bodies_arch_r.bounds]
+min = [-0.15, -0.45, -0.25]
+max = [0.15, 0.45, 0.25]
+[entities.bodies_arch_r.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.bodies_arch_r.collider]
+shape = "box"
+size = [0.3, 0.9, 0.5]
+[entities.bodies_arch_r.rigidbody]
+body_type = "static"
+
+[entities.bodies_arch_top]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_arch_top.transform]
+position = [2.55, 1.0, 0.0]
+[entities.bodies_arch_top.bounds]
+min = [-0.6, -0.1, -0.3]
+max = [0.6, 0.1, 0.3]
+[entities.bodies_arch_top.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.bodies_arch_top.collider]
+shape = "box"
+size = [1.2, 0.2, 0.6]
+[entities.bodies_arch_top.rigidbody]
+body_type = "static"
+
+# The turntable: a kinematic cylinder the director turns with set_rotation
+[entities.bodies_turntable]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_turntable.transform]
+position = [-0.9, 0.06, 0.0]
+scale = [2.7, 0.12, 2.7]
+[entities.bodies_turntable.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.bodies_turntable.material]
+color = [0.72, 0.55, 0.34, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.bodies_turntable.collider]
+shape = "cylinder"
+size = [1.0, 1.0, 1.0]
+friction = 0.8
+[entities.bodies_turntable.rigidbody]
+body_type = "kinematic"
+
+[entities.bodies_block_0]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_block_0.transform]
+position = [-0.35, 0.26, 0.0]
+rotation = [0.0, 0.0, 0.0]
+[entities.bodies_block_0.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+[entities.bodies_block_0.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.35
+metallic = 0.0
+[entities.bodies_block_0.collider]
+shape = "box"
+size = [0.26, 0.26, 0.26]
+friction = 0.8
+[entities.bodies_block_0.rigidbody]
+body_type = "dynamic"
+
+[entities.bodies_block_1]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_block_1.transform]
+position = [-0.134, 0.26, 0.6428]
+rotation = [0.0, 40.0, 0.0]
+[entities.bodies_block_1.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+[entities.bodies_block_1.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.35
+metallic = 0.0
+[entities.bodies_block_1.collider]
+shape = "box"
+size = [0.26, 0.26, 0.26]
+friction = 0.8
+[entities.bodies_block_1.rigidbody]
+body_type = "dynamic"
+
+[entities.bodies_block_2]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_block_2.transform]
+position = [-0.8045, 0.26, 0.5416]
+rotation = [0.0, 80.0, 0.0]
+[entities.bodies_block_2.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+[entities.bodies_block_2.material]
+color = [0.12, 0.58, 0.56, 1.0]
+roughness = 0.35
+metallic = 0.0
+[entities.bodies_block_2.collider]
+shape = "box"
+size = [0.26, 0.26, 0.26]
+friction = 0.8
+[entities.bodies_block_2.rigidbody]
+body_type = "dynamic"
+
+[entities.bodies_block_3]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_block_3.transform]
+position = [-1.4, 0.26, 0.866]
+rotation = [0.0, 120.0, 0.0]
+[entities.bodies_block_3.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+[entities.bodies_block_3.material]
+color = [0.16, 0.27, 0.56, 1.0]
+roughness = 0.35
+metallic = 0.0
+[entities.bodies_block_3.collider]
+shape = "box"
+size = [0.26, 0.26, 0.26]
+friction = 0.8
+[entities.bodies_block_3.rigidbody]
+body_type = "dynamic"
+
+[entities.bodies_block_4]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_block_4.transform]
+position = [-1.4168, 0.26, 0.1881]
+rotation = [0.0, 160.0, 0.0]
+[entities.bodies_block_4.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+[entities.bodies_block_4.material]
+color = [0.94, 0.9, 0.82, 1.0]
+roughness = 0.35
+metallic = 0.0
+[entities.bodies_block_4.collider]
+shape = "box"
+size = [0.26, 0.26, 0.26]
+friction = 0.8
+[entities.bodies_block_4.rigidbody]
+body_type = "dynamic"
+
+[entities.bodies_block_5]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_block_5.transform]
+position = [-1.8397, 0.26, -0.342]
+rotation = [0.0, 200.0, 0.0]
+[entities.bodies_block_5.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+[entities.bodies_block_5.material]
+color = [0.5, 0.2, 0.38, 1.0]
+roughness = 0.35
+metallic = 0.0
+[entities.bodies_block_5.collider]
+shape = "box"
+size = [0.26, 0.26, 0.26]
+friction = 0.8
+[entities.bodies_block_5.rigidbody]
+body_type = "dynamic"
+
+[entities.bodies_block_6]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_block_6.transform]
+position = [-1.175, 0.26, -0.4763]
+rotation = [0.0, 240.0, 0.0]
+[entities.bodies_block_6.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+[entities.bodies_block_6.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.35
+metallic = 0.0
+[entities.bodies_block_6.collider]
+shape = "box"
+size = [0.26, 0.26, 0.26]
+friction = 0.8
+[entities.bodies_block_6.rigidbody]
+body_type = "dynamic"
+
+[entities.bodies_block_7]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_block_7.transform]
+position = [-0.7264, 0.26, -0.9848]
+rotation = [0.0, 280.0, 0.0]
+[entities.bodies_block_7.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+[entities.bodies_block_7.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.35
+metallic = 0.0
+[entities.bodies_block_7.collider]
+shape = "box"
+size = [0.26, 0.26, 0.26]
+friction = 0.8
+[entities.bodies_block_7.rigidbody]
+body_type = "dynamic"
+
+[entities.bodies_block_8]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_block_8.transform]
+position = [-0.4787, 0.26, -0.3535]
+rotation = [0.0, 320.0, 0.0]
+[entities.bodies_block_8.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+[entities.bodies_block_8.material]
+color = [0.12, 0.58, 0.56, 1.0]
+roughness = 0.35
+metallic = 0.0
+[entities.bodies_block_8.collider]
+shape = "box"
+size = [0.26, 0.26, 0.26]
+friction = 0.8
+[entities.bodies_block_8.rigidbody]
+body_type = "dynamic"
+
+# A crate the director scales: its collider is remade at each new size, lifting what sits on it
+[entities.bodies_crate]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_crate.transform]
+position = [1.1, 0.3, -0.9]
+[entities.bodies_crate.bounds]
+min = [-0.3, -0.3, -0.3]
+max = [0.3, 0.3, 0.3]
+[entities.bodies_crate.material]
+color = [0.72, 0.55, 0.34, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.bodies_crate.collider]
+shape = "box"
+size = [0.6, 0.6, 0.6]
+[entities.bodies_crate.rigidbody]
+body_type = "kinematic"
+
+[entities.bodies_crate_ball]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_crate_ball.transform]
+position = [1.1, 0.72, -0.9]
+[entities.bodies_crate_ball.bounds]
+min = [-0.12, -0.12, -0.12]
+max = [0.12, 0.12, 0.12]
+shape = "sphere"
+[entities.bodies_crate_ball.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.bodies_crate_ball.collider]
+shape = "sphere"
+size = [0.24, 0.24, 0.24]
+friction = 0.4
+restitution = 0.1
+[entities.bodies_crate_ball.rigidbody]
+body_type = "dynamic"
+linear_damping = 0.6
+angular_damping = 0.6
+
+[entities.bodies_ramp_a]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_ramp_a.transform]
+position = [1.75, 0.18, 0.8]
+rotation = [0.0, 0.0, -11.0]
+[entities.bodies_ramp_a.bounds]
+min = [-0.8, -0.03, -0.25]
+max = [0.8, 0.03, 0.25]
+[entities.bodies_ramp_a.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.bodies_ramp_a.collider]
+shape = "box"
+size = [1.6, 0.06, 0.5]
+[entities.bodies_ramp_a.rigidbody]
+body_type = "static"
+
+[entities.bodies_ramp_b]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_ramp_b.transform]
+position = [3.35, 0.18, 0.8]
+rotation = [0.0, 0.0, 11.0]
+[entities.bodies_ramp_b.bounds]
+min = [-0.8, -0.03, -0.25]
+max = [0.8, 0.03, 0.25]
+[entities.bodies_ramp_b.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.bodies_ramp_b.collider]
+shape = "box"
+size = [1.6, 0.06, 0.5]
+[entities.bodies_ramp_b.rigidbody]
+body_type = "static"
+
+# The roller: dynamic, Rapier's to move; the director throws it back up the ramp with apply_impulse
+[entities.bodies_roller]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_roller.transform]
+position = [1.05, 0.62, 0.8]
+[entities.bodies_roller.bounds]
+min = [-0.13, -0.13, -0.13]
+max = [0.13, 0.13, 0.13]
+shape = "sphere"
+[entities.bodies_roller.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.bodies_roller.collider]
+shape = "sphere"
+size = [0.26, 0.26, 0.26]
+friction = 0.5
+restitution = 0.2
+[entities.bodies_roller.rigidbody]
+body_type = "dynamic"
+mass = 1.0
+
+[entities.bodies_ramp_stop_w]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_ramp_stop_w.transform]
+position = [0.93, 0.42, 0.8]
+[entities.bodies_ramp_stop_w.bounds]
+min = [-0.03, -0.12, -0.25]
+max = [0.03, 0.12, 0.25]
+[entities.bodies_ramp_stop_w.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.bodies_ramp_stop_w.collider]
+shape = "box"
+size = [0.06, 0.24, 0.5]
+[entities.bodies_ramp_stop_w.rigidbody]
+body_type = "static"
+
+[entities.bodies_ramp_stop_e]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_ramp_stop_e.transform]
+position = [4.17, 0.42, 0.8]
+[entities.bodies_ramp_stop_e.bounds]
+min = [-0.03, -0.12, -0.25]
+max = [0.03, 0.12, 0.25]
+[entities.bodies_ramp_stop_e.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.bodies_ramp_stop_e.collider]
+shape = "box"
+size = [0.06, 0.24, 0.5]
+[entities.bodies_ramp_stop_e.rigidbody]
+body_type = "static"
+
+[entities.bodies_ramp_wall_n]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_ramp_wall_n.transform]
+position = [2.55, 0.3, 0.53]
+[entities.bodies_ramp_wall_n.bounds]
+min = [-1.65, -0.3, -0.02]
+max = [1.65, 0.3, 0.02]
+[entities.bodies_ramp_wall_n.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.bodies_ramp_wall_n.collider]
+shape = "box"
+size = [3.3, 0.6, 0.04]
+[entities.bodies_ramp_wall_n.rigidbody]
+body_type = "static"
+
+[entities.bodies_ramp_wall_s]
+archetype = "furniture"
+parent = "ex_bodies"
+[entities.bodies_ramp_wall_s.transform]
+position = [2.55, 0.3, 1.07]
+[entities.bodies_ramp_wall_s.bounds]
+min = [-1.65, -0.3, -0.02]
+max = [1.65, 0.3, 0.02]
+[entities.bodies_ramp_wall_s.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.bodies_ramp_wall_s.collider]
+shape = "box"
+size = [3.3, 0.6, 0.04]
+[entities.bodies_ramp_wall_s.rigidbody]
+body_type = "static"
+
+# Exhibit 2, shapes: box, sphere, capsule, cylinder and convex bodies, a mesh bowl
+[entities.ex_shapes]
+[entities.ex_shapes.transform]
+position = [10.7569, 0.5, 8.2987]
+rotation = [0.0, 237.2727, 0.0]
+
+[entities.plinth_shapes]
+archetype = "furniture"
+parent = "ex_shapes"
+[entities.plinth_shapes.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_shapes.bounds]
+min = [-3.0, -0.25, -1.8]
+max = [3.0, 0.25, 1.8]
+[entities.plinth_shapes.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_shapes.collider]
+shape = "box"
+size = [6.0, 0.5, 3.6]
+[entities.plinth_shapes.rigidbody]
+body_type = "static"
+
+[entities.plinth_shapes_lip]
+archetype = "furniture"
+parent = "ex_shapes"
+[entities.plinth_shapes_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_shapes_lip.bounds]
+min = [-3.01, -0.02, -0.01]
+max = [3.01, 0.02, 0.01]
+[entities.plinth_shapes_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.shapes_chute]
+archetype = "furniture"
+parent = "ex_shapes"
+[entities.shapes_chute.transform]
+position = [-1.45, 1.2, -0.1]
+rotation = [0.0, 0.0, -32.0]
+[entities.shapes_chute.bounds]
+min = [-1.2, -0.03, -0.45]
+max = [1.2, 0.03, 0.45]
+[entities.shapes_chute.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.shapes_chute.collider]
+shape = "box"
+size = [2.4, 0.06, 0.9]
+friction = 0.15
+[entities.shapes_chute.rigidbody]
+body_type = "static"
+
+[entities.shapes_chute_wall_n]
+archetype = "furniture"
+parent = "ex_shapes"
+[entities.shapes_chute_wall_n.transform]
+position = [-1.45, 1.35, -0.57]
+rotation = [0.0, 0.0, -32.0]
+[entities.shapes_chute_wall_n.bounds]
+min = [-1.2, -0.15, -0.02]
+max = [1.2, 0.15, 0.02]
+[entities.shapes_chute_wall_n.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.shapes_chute_wall_n.collider]
+shape = "box"
+size = [2.4, 0.3, 0.04]
+[entities.shapes_chute_wall_n.rigidbody]
+body_type = "static"
+
+[entities.shapes_chute_wall_s]
+archetype = "furniture"
+parent = "ex_shapes"
+[entities.shapes_chute_wall_s.transform]
+position = [-1.45, 1.35, 0.37]
+rotation = [0.0, 0.0, -32.0]
+[entities.shapes_chute_wall_s.bounds]
+min = [-1.2, -0.15, -0.02]
+max = [1.2, 0.15, 0.02]
+[entities.shapes_chute_wall_s.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.shapes_chute_wall_s.collider]
+shape = "box"
+size = [2.4, 0.3, 0.04]
+[entities.shapes_chute_wall_s.rigidbody]
+body_type = "static"
+
+# The bowl: a static `mesh` collider, its own triangles (models/cascade_bowl.glb)
+[entities.shapes_bowl]
+parent = "ex_shapes"
+[entities.shapes_bowl.transform]
+position = [1.0, 0.03, 0.0]
+scale = [1.45, 1.0, 1.45]
+[entities.shapes_bowl.model]
+asset = "cascade_bowl"
+[entities.shapes_bowl.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.25
+metallic = 1.0
+[entities.shapes_bowl.collider]
+shape = "mesh"
+friction = 0.4
+restitution = 0.15
+[entities.shapes_bowl.rigidbody]
+body_type = "static"
+
+# Exhibit 3, bounce and grip: restitution 0 to 0.95, friction 0.05 to 0.8
+[entities.ex_bounce]
+[entities.ex_bounce.transform]
+position = [5.0081, 0.5, 13.28]
+rotation = [0.0, 204.5455, 0.0]
+
+[entities.plinth_bounce]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.plinth_bounce.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_bounce.bounds]
+min = [-3.2, -0.25, -1.8]
+max = [3.2, 0.25, 1.8]
+[entities.plinth_bounce.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_bounce.collider]
+shape = "box"
+size = [6.4, 0.5, 3.6]
+[entities.plinth_bounce.rigidbody]
+body_type = "static"
+
+[entities.plinth_bounce_lip]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.plinth_bounce_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_bounce_lip.bounds]
+min = [-3.21, -0.02, -0.01]
+max = [3.21, 0.02, 0.01]
+[entities.plinth_bounce_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# Bounce pads: restitution 0; each ball says restitution_combine = max, so it bounces as itself
+[entities.bounce_pad_0]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_pad_0.transform]
+position = [-2.6, 0.04, -0.6]
+[entities.bounce_pad_0.bounds]
+min = [-0.3, -0.04, -0.3]
+max = [0.3, 0.04, 0.3]
+[entities.bounce_pad_0.material]
+color = [0.25, 0.22, 0.2, 1.0]
+roughness = 0.4
+metallic = 0.0
+[entities.bounce_pad_0.collider]
+shape = "box"
+size = [0.6, 0.08, 0.6]
+restitution = 0.0
+[entities.bounce_pad_0.rigidbody]
+body_type = "static"
+
+[entities.bounce_tube_0]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_tube_0.transform]
+position = [-2.6, 1.6, -0.6]
+scale = [0.34, 3.0, 0.34]
+[entities.bounce_tube_0.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.bounce_tube_0.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.05
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+
+[entities.bounce_pad_1]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_pad_1.transform]
+position = [-1.85, 0.04, -0.6]
+[entities.bounce_pad_1.bounds]
+min = [-0.3, -0.04, -0.3]
+max = [0.3, 0.04, 0.3]
+[entities.bounce_pad_1.material]
+color = [0.2875, 0.22, 0.225, 1.0]
+roughness = 0.4
+metallic = 0.0
+[entities.bounce_pad_1.collider]
+shape = "box"
+size = [0.6, 0.08, 0.6]
+restitution = 0.0
+[entities.bounce_pad_1.rigidbody]
+body_type = "static"
+
+[entities.bounce_tube_1]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_tube_1.transform]
+position = [-1.85, 1.6, -0.6]
+scale = [0.34, 3.0, 0.34]
+[entities.bounce_tube_1.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.bounce_tube_1.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.05
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+
+[entities.bounce_pad_2]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_pad_2.transform]
+position = [-1.1, 0.04, -0.6]
+[entities.bounce_pad_2.bounds]
+min = [-0.3, -0.04, -0.3]
+max = [0.3, 0.04, 0.3]
+[entities.bounce_pad_2.material]
+color = [0.325, 0.22, 0.25, 1.0]
+roughness = 0.4
+metallic = 0.0
+[entities.bounce_pad_2.collider]
+shape = "box"
+size = [0.6, 0.08, 0.6]
+restitution = 0.0
+[entities.bounce_pad_2.rigidbody]
+body_type = "static"
+
+[entities.bounce_tube_2]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_tube_2.transform]
+position = [-1.1, 1.6, -0.6]
+scale = [0.34, 3.0, 0.34]
+[entities.bounce_tube_2.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.bounce_tube_2.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.05
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+
+[entities.bounce_pad_3]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_pad_3.transform]
+position = [-0.35, 0.04, -0.6]
+[entities.bounce_pad_3.bounds]
+min = [-0.3, -0.04, -0.3]
+max = [0.3, 0.04, 0.3]
+[entities.bounce_pad_3.material]
+color = [0.3625, 0.22, 0.275, 1.0]
+roughness = 0.4
+metallic = 0.0
+[entities.bounce_pad_3.collider]
+shape = "box"
+size = [0.6, 0.08, 0.6]
+restitution = 0.0
+[entities.bounce_pad_3.rigidbody]
+body_type = "static"
+
+[entities.bounce_tube_3]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_tube_3.transform]
+position = [-0.35, 1.6, -0.6]
+scale = [0.34, 3.0, 0.34]
+[entities.bounce_tube_3.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.bounce_tube_3.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.05
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+
+[entities.bounce_pad_4]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_pad_4.transform]
+position = [0.4, 0.04, -0.6]
+[entities.bounce_pad_4.bounds]
+min = [-0.3, -0.04, -0.3]
+max = [0.3, 0.04, 0.3]
+[entities.bounce_pad_4.material]
+color = [0.3925, 0.22, 0.295, 1.0]
+roughness = 0.4
+metallic = 0.0
+[entities.bounce_pad_4.collider]
+shape = "box"
+size = [0.6, 0.08, 0.6]
+restitution = 0.0
+[entities.bounce_pad_4.rigidbody]
+body_type = "static"
+
+[entities.bounce_tube_4]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.bounce_tube_4.transform]
+position = [0.4, 1.6, -0.6]
+scale = [0.34, 3.0, 0.34]
+[entities.bounce_tube_4.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.bounce_tube_4.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.05
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+
+# The grip slope: 25 degrees, rising away, friction 0; each block says friction_combine = max, so it grips as itself and holds over tan 25 = 0.47
+[entities.grip_slope]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.grip_slope.transform]
+position = [1.85, 0.62, -0.25]
+rotation = [25.0, 0.0, 0.0]
+[entities.grip_slope.bounds]
+min = [-1.2, -0.04, -1.2]
+max = [1.2, 0.04, 1.2]
+[entities.grip_slope.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.grip_slope.collider]
+shape = "box"
+size = [2.4, 0.08, 2.4]
+friction = 0.0
+[entities.grip_slope.rigidbody]
+body_type = "static"
+
+[entities.grip_stop]
+archetype = "furniture"
+parent = "ex_bounce"
+[entities.grip_stop.transform]
+position = [1.85, 0.12, 0.95]
+[entities.grip_stop.bounds]
+min = [-1.2, -0.12, -0.05]
+max = [1.2, 0.12, 0.05]
+[entities.grip_stop.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.grip_stop.collider]
+shape = "box"
+size = [2.4, 0.24, 0.1]
+[entities.grip_stop.rigidbody]
+body_type = "static"
+
+# Exhibit 4, dominoes: momentum passed along a line of bodies
+[entities.ex_dominoes]
+[entities.ex_dominoes.transform]
+position = [-2.5213, 0.5, 14.3626]
+rotation = [0.0, 171.8182, 0.0]
+
+[entities.plinth_dominoes]
+archetype = "furniture"
+parent = "ex_dominoes"
+[entities.plinth_dominoes.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_dominoes.bounds]
+min = [-3.3, -0.25, -1.8]
+max = [3.3, 0.25, 1.8]
+[entities.plinth_dominoes.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_dominoes.collider]
+shape = "box"
+size = [6.6, 0.5, 3.6]
+[entities.plinth_dominoes.rigidbody]
+body_type = "static"
+
+[entities.plinth_dominoes_lip]
+archetype = "furniture"
+parent = "ex_dominoes"
+[entities.plinth_dominoes_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_dominoes_lip.bounds]
+min = [-3.31, -0.02, -0.01]
+max = [3.31, 0.02, 0.01]
+[entities.plinth_dominoes_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.dominoes_post]
+archetype = "furniture"
+parent = "ex_dominoes"
+[entities.dominoes_post.transform]
+position = [-2.62, 0.6, -0.62]
+[entities.dominoes_post.bounds]
+min = [-0.06, -0.6, -0.06]
+max = [0.06, 0.6, 0.06]
+[entities.dominoes_post.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.dominoes_post.collider]
+shape = "box"
+size = [0.12, 1.2, 0.12]
+[entities.dominoes_post.rigidbody]
+body_type = "static"
+
+[entities.dominoes_bracket]
+archetype = "furniture"
+parent = "ex_dominoes"
+[entities.dominoes_bracket.transform]
+position = [-2.62, 0.99, -0.48]
+[entities.dominoes_bracket.bounds]
+min = [-0.04, -0.03, -0.15]
+max = [0.04, 0.03, 0.15]
+[entities.dominoes_bracket.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# The hammer: a hinge with a motor; the director swings its motor_target
+[entities.dominoes_hammer]
+archetype = "furniture"
+parent = "ex_dominoes"
+[entities.dominoes_hammer.transform]
+position = [-2.62, 0.62, -0.35]
+[entities.dominoes_hammer.bounds]
+min = [-0.04, -0.35, -0.04]
+max = [0.04, 0.35, 0.04]
+[entities.dominoes_hammer.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.dominoes_hammer.collider]
+shape = "box"
+size = [0.08, 0.7, 0.08]
+[entities.dominoes_hammer.rigidbody]
+body_type = "dynamic"
+mass = 0.5
+
+[entities.dominoes_hammer.joint]
+type = "hinge"
+parent = "dominoes_post"
+anchor = [0.0, 0.35, 0.0]
+axis = [0.0, 0.0, 1.0]
+motor_stiffness = 60.0
+motor_damping = 6.0
+
+# Exhibit 5, joints: hinge, prismatic, spherical and fixed
+[entities.ex_joints]
+[entities.ex_joints.transform]
+position = [-9.4406, 0.5, 11.2026]
+rotation = [0.0, 139.0909, 0.0]
+
+[entities.plinth_joints]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.plinth_joints.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_joints.bounds]
+min = [-3.2, -0.25, -1.8]
+max = [3.2, 0.25, 1.8]
+[entities.plinth_joints.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_joints.collider]
+shape = "box"
+size = [6.4, 0.5, 3.6]
+[entities.plinth_joints.rigidbody]
+body_type = "static"
+
+[entities.plinth_joints_lip]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.plinth_joints_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_joints_lip.bounds]
+min = [-3.21, -0.02, -0.01]
+max = [3.21, 0.02, 0.01]
+[entities.plinth_joints_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.joints_beam]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_beam.transform]
+position = [0.0, 2.6, -0.4]
+[entities.joints_beam.bounds]
+min = [-2.8, -0.07, -0.07]
+max = [2.8, 0.07, 0.07]
+[entities.joints_beam.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_beam.collider]
+shape = "box"
+size = [5.6, 0.14, 0.14]
+[entities.joints_beam.rigidbody]
+body_type = "static"
+
+[entities.joints_leg_w]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_leg_w.transform]
+position = [-2.75, 1.3, -0.4]
+[entities.joints_leg_w.bounds]
+min = [-0.06, -1.3, -0.06]
+max = [0.06, 1.3, 0.06]
+[entities.joints_leg_w.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_leg_w.collider]
+shape = "box"
+size = [0.12, 2.6, 0.12]
+[entities.joints_leg_w.rigidbody]
+body_type = "static"
+
+[entities.joints_leg_e]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_leg_e.transform]
+position = [2.75, 1.3, -0.4]
+[entities.joints_leg_e.bounds]
+min = [-0.06, -1.3, -0.06]
+max = [0.06, 1.3, 0.06]
+[entities.joints_leg_e.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_leg_e.collider]
+shape = "box"
+size = [0.12, 2.6, 0.12]
+[entities.joints_leg_e.rigidbody]
+body_type = "static"
+
+# Hinge: a pendulum let go from 70 degrees, undamped, so it swings on
+[entities.joints_hinge_bob]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_hinge_bob.transform]
+position = [-0.8663, 2.1538, -0.4]
+rotation = [0.0, 0.0, 70.0]
+[entities.joints_hinge_bob.bounds]
+min = [-0.15, -0.15, -0.15]
+max = [0.15, 0.15, 0.15]
+shape = "sphere"
+[entities.joints_hinge_bob.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.2
+metallic = 0.0
+[entities.joints_hinge_bob.collider]
+shape = "sphere"
+size = [0.3, 0.3, 0.3]
+[entities.joints_hinge_bob.rigidbody]
+body_type = "dynamic"
+mass = 1.0
+
+[entities.joints_hinge_bob.joint]
+type = "hinge"
+parent = "joints_beam"
+anchor = [0.0, 1.1, 0.0]
+axis = [0.0, 0.0, 1.0]
+
+[entities.joints_hinge_rod]
+archetype = "furniture"
+parent = "joints_hinge_bob"
+[entities.joints_hinge_rod.transform]
+position = [0.0, 0.55, 0.0]
+[entities.joints_hinge_rod.bounds]
+min = [-0.0175, -0.55, -0.0175]
+max = [0.0175, 0.55, 0.0175]
+shape = "cylinder"
+[entities.joints_hinge_rod.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.joints_spring_base]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_spring_base.transform]
+position = [-0.55, 0.05, -0.4]
+[entities.joints_spring_base.bounds]
+min = [-0.35, -0.05, -0.35]
+max = [0.35, 0.05, 0.35]
+[entities.joints_spring_base.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_spring_base.collider]
+shape = "box"
+size = [0.7, 0.1, 0.7]
+[entities.joints_spring_base.rigidbody]
+body_type = "static"
+
+# Prismatic: a plate on a vertical slider, held up by its motor as a spring
+[entities.joints_spring_plate]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_spring_plate.transform]
+position = [-0.55, 0.6, -0.4]
+[entities.joints_spring_plate.bounds]
+min = [-0.3, -0.03, -0.3]
+max = [0.3, 0.03, 0.3]
+[entities.joints_spring_plate.material]
+color = [0.12, 0.58, 0.56, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.joints_spring_plate.collider]
+shape = "box"
+size = [0.6, 0.06, 0.6]
+[entities.joints_spring_plate.rigidbody]
+body_type = "dynamic"
+mass = 1.0
+
+[entities.joints_spring_plate.joint]
+type = "prismatic"
+parent = "joints_spring_base"
+axis = [0.0, 1.0, 0.0]
+limits = [-0.45, 0.6]
+motor_stiffness = 90.0
+motor_damping = 1.2
+
+[entities.joints_spring_rod]
+archetype = "furniture"
+parent = "joints_spring_base"
+[entities.joints_spring_rod.transform]
+position = [0.0, 0.3, 0.0]
+[entities.joints_spring_rod.bounds]
+min = [-0.025, -0.3, -0.025]
+max = [0.025, 0.3, 0.025]
+shape = "cylinder"
+[entities.joints_spring_rod.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.joints_crank_hub]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_crank_hub.transform]
+position = [0.75, 2.5, -0.4]
+[entities.joints_crank_hub.bounds]
+min = [-0.035, -0.03, -0.035]
+max = [0.035, 0.03, 0.035]
+shape = "cylinder"
+[entities.joints_crank_hub.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# The crank: drawn only, turned by the director; the rope's anchor rides its tip
+[entities.joints_crank]
+parent = "ex_joints"
+[entities.joints_crank.transform]
+position = [0.75, 2.49, -0.4]
+
+[entities.joints_crank_arm]
+archetype = "furniture"
+parent = "joints_crank"
+[entities.joints_crank_arm.transform]
+position = [0.16, 0.0, 0.0]
+[entities.joints_crank_arm.bounds]
+min = [-0.17, -0.015, -0.0225]
+max = [0.17, 0.015, 0.0225]
+[entities.joints_crank_arm.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# Spherical: five links on ball joints from an anchor at the crank's tip
+[entities.joints_rope_anchor]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_rope_anchor.transform]
+position = [1.07, 2.45, -0.4]
+[entities.joints_rope_anchor.bounds]
+min = [-0.06, -0.04, -0.06]
+max = [0.06, 0.04, 0.06]
+[entities.joints_rope_anchor.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_rope_anchor.collider]
+shape = "box"
+size = [0.12, 0.08, 0.12]
+[entities.joints_rope_anchor.rigidbody]
+body_type = "kinematic"
+
+[entities.joints_link_0]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_link_0.transform]
+position = [1.07, 2.23, -0.4]
+[entities.joints_link_0.bounds]
+min = [-0.035, -0.18, -0.035]
+max = [0.035, 0.18, 0.035]
+shape = "capsule"
+[entities.joints_link_0.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_link_0.collider]
+shape = "capsule"
+size = [0.07, 0.36, 0.07]
+[entities.joints_link_0.rigidbody]
+body_type = "dynamic"
+mass = 0.2
+angular_damping = 0.3
+
+[entities.joints_link_0.joint]
+type = "spherical"
+parent = "joints_rope_anchor"
+anchor = [0.0, 0.18, 0.0]
+
+[entities.joints_link_1]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_link_1.transform]
+position = [1.07, 1.87, -0.4]
+[entities.joints_link_1.bounds]
+min = [-0.035, -0.18, -0.035]
+max = [0.035, 0.18, 0.035]
+shape = "capsule"
+[entities.joints_link_1.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_link_1.collider]
+shape = "capsule"
+size = [0.07, 0.36, 0.07]
+[entities.joints_link_1.rigidbody]
+body_type = "dynamic"
+mass = 0.2
+angular_damping = 0.3
+
+[entities.joints_link_1.joint]
+type = "spherical"
+parent = "joints_link_0"
+anchor = [0.0, 0.18, 0.0]
+
+[entities.joints_link_2]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_link_2.transform]
+position = [1.07, 1.51, -0.4]
+[entities.joints_link_2.bounds]
+min = [-0.035, -0.18, -0.035]
+max = [0.035, 0.18, 0.035]
+shape = "capsule"
+[entities.joints_link_2.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_link_2.collider]
+shape = "capsule"
+size = [0.07, 0.36, 0.07]
+[entities.joints_link_2.rigidbody]
+body_type = "dynamic"
+mass = 0.2
+angular_damping = 0.3
+
+[entities.joints_link_2.joint]
+type = "spherical"
+parent = "joints_link_1"
+anchor = [0.0, 0.18, 0.0]
+
+[entities.joints_link_3]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_link_3.transform]
+position = [1.07, 1.15, -0.4]
+[entities.joints_link_3.bounds]
+min = [-0.035, -0.18, -0.035]
+max = [0.035, 0.18, 0.035]
+shape = "capsule"
+[entities.joints_link_3.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_link_3.collider]
+shape = "capsule"
+size = [0.07, 0.36, 0.07]
+[entities.joints_link_3.rigidbody]
+body_type = "dynamic"
+mass = 0.2
+angular_damping = 0.3
+
+[entities.joints_link_3.joint]
+type = "spherical"
+parent = "joints_link_2"
+anchor = [0.0, 0.18, 0.0]
+
+[entities.joints_link_4]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_link_4.transform]
+position = [1.07, 0.79, -0.4]
+[entities.joints_link_4.bounds]
+min = [-0.035, -0.18, -0.035]
+max = [0.035, 0.18, 0.035]
+shape = "capsule"
+[entities.joints_link_4.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.joints_link_4.collider]
+shape = "capsule"
+size = [0.07, 0.36, 0.07]
+[entities.joints_link_4.rigidbody]
+body_type = "dynamic"
+mass = 0.2
+angular_damping = 0.3
+
+[entities.joints_link_4.joint]
+type = "spherical"
+parent = "joints_link_3"
+anchor = [0.0, 0.18, 0.0]
+
+[entities.joints_rope_bob]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_rope_bob.transform]
+position = [1.07, 0.46, -0.4]
+[entities.joints_rope_bob.bounds]
+min = [-0.15, -0.15, -0.15]
+max = [0.15, 0.15, 0.15]
+shape = "sphere"
+[entities.joints_rope_bob.material]
+color = [0.16, 0.27, 0.56, 1.0]
+roughness = 0.2
+metallic = 0.0
+[entities.joints_rope_bob.collider]
+shape = "sphere"
+size = [0.3, 0.3, 0.3]
+[entities.joints_rope_bob.rigidbody]
+body_type = "dynamic"
+mass = 1.0
+
+[entities.joints_rope_bob.joint]
+type = "spherical"
+parent = "joints_link_4"
+anchor = [0.0, 0.15, 0.0]
+
+# Fixed: a pendulum whose bob is two blocks, the second welded to the first (a fixed joint)
+[entities.joints_fixed_bob]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_fixed_bob.transform]
+position = [1.234, 1.8872, -0.4]
+rotation = [0.0, 0.0, -50.0]
+[entities.joints_fixed_bob.bounds]
+min = [-0.18, -0.1, -0.18]
+max = [0.18, 0.1, 0.18]
+[entities.joints_fixed_bob.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.4
+metallic = 0.0
+[entities.joints_fixed_bob.collider]
+shape = "box"
+size = [0.36, 0.2, 0.36]
+[entities.joints_fixed_bob.rigidbody]
+body_type = "dynamic"
+mass = 1.0
+
+[entities.joints_fixed_bob.joint]
+type = "hinge"
+parent = "joints_beam"
+anchor = [0.0, 1.0, 0.0]
+axis = [0.0, 0.0, 1.0]
+
+[entities.joints_fixed_rod]
+archetype = "furniture"
+parent = "joints_fixed_bob"
+[entities.joints_fixed_rod.transform]
+position = [0.0, 0.5, 0.0]
+[entities.joints_fixed_rod.bounds]
+min = [-0.0175, -0.5, -0.0175]
+max = [0.0175, 0.5, 0.0175]
+shape = "cylinder"
+[entities.joints_fixed_rod.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.joints_fixed_weld]
+archetype = "furniture"
+parent = "ex_joints"
+[entities.joints_fixed_weld.transform]
+position = [1.4139, 1.6727, -0.4]
+rotation = [0.0, 0.0, -50.0]
+[entities.joints_fixed_weld.bounds]
+min = [-0.1, -0.18, -0.1]
+max = [0.1, 0.18, 0.1]
+[entities.joints_fixed_weld.material]
+color = [0.5, 0.2, 0.38, 1.0]
+roughness = 0.4
+metallic = 0.0
+[entities.joints_fixed_weld.collider]
+shape = "box"
+size = [0.2, 0.36, 0.2]
+[entities.joints_fixed_weld.rigidbody]
+body_type = "dynamic"
+mass = 0.6
+
+[entities.joints_fixed_weld.joint]
+type = "fixed"
+parent = "joints_fixed_bob"
+anchor = [-0.1, 0.0, 0.0]
+
+# Exhibit 6, a chain and a wrecking ball: ball joints, a heavy body, a wall to knock down
+[entities.ex_chain]
+[entities.ex_chain.transform]
+position = [-13.5532, 0.5, 4.8034]
+rotation = [0.0, 106.3636, 0.0]
+
+[entities.plinth_chain]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.plinth_chain.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_chain.bounds]
+min = [-3.3, -0.25, -1.8]
+max = [3.3, 0.25, 1.8]
+[entities.plinth_chain.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_chain.collider]
+shape = "box"
+size = [6.6, 0.5, 3.6]
+[entities.plinth_chain.rigidbody]
+body_type = "static"
+
+[entities.plinth_chain_lip]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.plinth_chain_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_chain_lip.bounds]
+min = [-3.31, -0.02, -0.01]
+max = [3.31, 0.02, 0.01]
+[entities.plinth_chain_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.chain_beam]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_beam.transform]
+position = [-0.5, 3.4, -0.6]
+[entities.chain_beam.bounds]
+min = [-2.5, -0.08, -0.08]
+max = [2.5, 0.08, 0.08]
+[entities.chain_beam.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_beam.collider]
+shape = "box"
+size = [5.0, 0.16, 0.16]
+[entities.chain_beam.rigidbody]
+body_type = "static"
+
+[entities.chain_leg_w]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_leg_w.transform]
+position = [-2.95, 1.7, -0.6]
+[entities.chain_leg_w.bounds]
+min = [-0.07, -1.7, -0.07]
+max = [0.07, 1.7, 0.07]
+[entities.chain_leg_w.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_leg_w.collider]
+shape = "box"
+size = [0.14, 3.4, 0.14]
+[entities.chain_leg_w.rigidbody]
+body_type = "static"
+
+[entities.chain_leg_e]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_leg_e.transform]
+position = [1.95, 1.7, -0.6]
+[entities.chain_leg_e.bounds]
+min = [-0.07, -1.7, -0.07]
+max = [0.07, 1.7, 0.07]
+[entities.chain_leg_e.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_leg_e.collider]
+shape = "box"
+size = [0.14, 3.4, 0.14]
+[entities.chain_leg_e.rigidbody]
+body_type = "static"
+
+# The trolley: kinematic, run along the beam by the director, so the ball swings
+[entities.chain_trolley]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_trolley.transform]
+position = [-1.6, 3.27, -0.6]
+[entities.chain_trolley.bounds]
+min = [-0.15, -0.05, -0.12]
+max = [0.15, 0.05, 0.12]
+[entities.chain_trolley.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_trolley.collider]
+shape = "box"
+size = [0.3, 0.1, 0.24]
+[entities.chain_trolley.rigidbody]
+body_type = "kinematic"
+
+[entities.chain_link_0]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_link_0.transform]
+position = [-1.6, 3.07, -0.6]
+[entities.chain_link_0.bounds]
+min = [-0.04, -0.15, -0.04]
+max = [0.04, 0.15, 0.04]
+shape = "capsule"
+[entities.chain_link_0.material]
+color = [0.08, 0.08, 0.09, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_link_0.collider]
+shape = "capsule"
+size = [0.08, 0.3, 0.08]
+[entities.chain_link_0.rigidbody]
+body_type = "dynamic"
+mass = 2.0
+angular_damping = 0.2
+
+[entities.chain_link_0.joint]
+type = "spherical"
+parent = "chain_trolley"
+anchor = [0.0, 0.15, 0.0]
+
+[entities.chain_link_1]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_link_1.transform]
+position = [-1.6, 2.77, -0.6]
+[entities.chain_link_1.bounds]
+min = [-0.04, -0.15, -0.04]
+max = [0.04, 0.15, 0.04]
+shape = "capsule"
+[entities.chain_link_1.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_link_1.collider]
+shape = "capsule"
+size = [0.08, 0.3, 0.08]
+[entities.chain_link_1.rigidbody]
+body_type = "dynamic"
+mass = 2.0
+angular_damping = 0.2
+
+[entities.chain_link_1.joint]
+type = "spherical"
+parent = "chain_link_0"
+anchor = [0.0, 0.15, 0.0]
+
+[entities.chain_link_2]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_link_2.transform]
+position = [-1.6, 2.47, -0.6]
+[entities.chain_link_2.bounds]
+min = [-0.04, -0.15, -0.04]
+max = [0.04, 0.15, 0.04]
+shape = "capsule"
+[entities.chain_link_2.material]
+color = [0.08, 0.08, 0.09, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_link_2.collider]
+shape = "capsule"
+size = [0.08, 0.3, 0.08]
+[entities.chain_link_2.rigidbody]
+body_type = "dynamic"
+mass = 2.0
+angular_damping = 0.2
+
+[entities.chain_link_2.joint]
+type = "spherical"
+parent = "chain_link_1"
+anchor = [0.0, 0.15, 0.0]
+
+[entities.chain_link_3]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_link_3.transform]
+position = [-1.6, 2.17, -0.6]
+[entities.chain_link_3.bounds]
+min = [-0.04, -0.15, -0.04]
+max = [0.04, 0.15, 0.04]
+shape = "capsule"
+[entities.chain_link_3.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_link_3.collider]
+shape = "capsule"
+size = [0.08, 0.3, 0.08]
+[entities.chain_link_3.rigidbody]
+body_type = "dynamic"
+mass = 2.0
+angular_damping = 0.2
+
+[entities.chain_link_3.joint]
+type = "spherical"
+parent = "chain_link_2"
+anchor = [0.0, 0.15, 0.0]
+
+[entities.chain_link_4]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_link_4.transform]
+position = [-1.6, 1.87, -0.6]
+[entities.chain_link_4.bounds]
+min = [-0.04, -0.15, -0.04]
+max = [0.04, 0.15, 0.04]
+shape = "capsule"
+[entities.chain_link_4.material]
+color = [0.08, 0.08, 0.09, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_link_4.collider]
+shape = "capsule"
+size = [0.08, 0.3, 0.08]
+[entities.chain_link_4.rigidbody]
+body_type = "dynamic"
+mass = 2.0
+angular_damping = 0.2
+
+[entities.chain_link_4.joint]
+type = "spherical"
+parent = "chain_link_3"
+anchor = [0.0, 0.15, 0.0]
+
+[entities.chain_link_5]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_link_5.transform]
+position = [-1.6, 1.57, -0.6]
+[entities.chain_link_5.bounds]
+min = [-0.04, -0.15, -0.04]
+max = [0.04, 0.15, 0.04]
+shape = "capsule"
+[entities.chain_link_5.material]
+color = [0.7, 0.72, 0.75, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_link_5.collider]
+shape = "capsule"
+size = [0.08, 0.3, 0.08]
+[entities.chain_link_5.rigidbody]
+body_type = "dynamic"
+mass = 2.0
+angular_damping = 0.2
+
+[entities.chain_link_5.joint]
+type = "spherical"
+parent = "chain_link_4"
+anchor = [0.0, 0.15, 0.0]
+
+[entities.chain_link_6]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_link_6.transform]
+position = [-1.6, 1.27, -0.6]
+[entities.chain_link_6.bounds]
+min = [-0.04, -0.15, -0.04]
+max = [0.04, 0.15, 0.04]
+shape = "capsule"
+[entities.chain_link_6.material]
+color = [0.08, 0.08, 0.09, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.chain_link_6.collider]
+shape = "capsule"
+size = [0.08, 0.3, 0.08]
+[entities.chain_link_6.rigidbody]
+body_type = "dynamic"
+mass = 2.0
+angular_damping = 0.2
+
+[entities.chain_link_6.joint]
+type = "spherical"
+parent = "chain_link_5"
+anchor = [0.0, 0.15, 0.0]
+
+# The wrecking ball: 12 kg on 2 kg links (25 kg on 0.4 kg links stretched the joints half a metre) against 0.4 kg blocks
+[entities.chain_ball]
+archetype = "furniture"
+parent = "ex_chain"
+[entities.chain_ball.transform]
+position = [-1.6, 0.845, -0.6]
+[entities.chain_ball.bounds]
+min = [-0.275, -0.275, -0.275]
+max = [0.275, 0.275, 0.275]
+shape = "sphere"
+[entities.chain_ball.material]
+color = [0.08, 0.08, 0.09, 1.0]
+roughness = 0.35
+metallic = 1.0
+[entities.chain_ball.collider]
+shape = "sphere"
+size = [0.55, 0.55, 0.55]
+restitution = 0.05
+[entities.chain_ball.rigidbody]
+body_type = "dynamic"
+mass = 12.0
+
+[entities.chain_ball.joint]
+type = "spherical"
+parent = "chain_link_6"
+anchor = [0.0, 0.275, 0.0]
+
+# Exhibit 7, motors: three arms chasing one target at three stiffnesses
+[entities.ex_motors]
+[entities.ex_motors.transform]
+position = [-13.5532, 0.5, -2.8034]
+rotation = [0.0, 73.6364, 0.0]
+
+[entities.plinth_motors]
+archetype = "furniture"
+parent = "ex_motors"
+[entities.plinth_motors.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_motors.bounds]
+min = [-3.2, -0.25, -1.8]
+max = [3.2, 0.25, 1.8]
+[entities.plinth_motors.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_motors.collider]
+shape = "box"
+size = [6.4, 0.5, 3.6]
+[entities.plinth_motors.rigidbody]
+body_type = "static"
+
+[entities.plinth_motors_lip]
+archetype = "furniture"
+parent = "ex_motors"
+[entities.plinth_motors_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_motors_lip.bounds]
+min = [-3.21, -0.02, -0.01]
+max = [3.21, 0.02, 0.01]
+[entities.plinth_motors_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.motors_post_0]
+archetype = "furniture"
+parent = "ex_motors"
+[entities.motors_post_0.transform]
+position = [-1.9, 0.5, -0.4]
+[entities.motors_post_0.bounds]
+min = [-0.08, -0.5, -0.08]
+max = [0.08, 0.5, 0.08]
+[entities.motors_post_0.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.motors_post_0.collider]
+shape = "box"
+size = [0.16, 1.0, 0.16]
+[entities.motors_post_0.rigidbody]
+body_type = "static"
+
+# Motor arms: the same target, stiffness 800, 90 and 30
+[entities.motors_arm_0]
+archetype = "furniture"
+parent = "ex_motors"
+[entities.motors_arm_0.transform]
+position = [-1.9, 1.6, -0.28]
+[entities.motors_arm_0.bounds]
+min = [-0.05, -0.6, -0.03]
+max = [0.05, 0.6, 0.03]
+[entities.motors_arm_0.material]
+color = [0.12, 0.58, 0.56, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.motors_arm_0.collider]
+shape = "box"
+size = [0.1, 1.2, 0.06]
+[entities.motors_arm_0.rigidbody]
+body_type = "dynamic"
+mass = 0.6
+
+[entities.motors_arm_0.joint]
+type = "hinge"
+parent = "motors_post_0"
+anchor = [0.0, -0.6, 0.0]
+axis = [0.0, 0.0, 1.0]
+motor_stiffness = 800.0
+motor_damping = 40.0
+
+[entities.motors_tip_0]
+archetype = "furniture"
+parent = "motors_arm_0"
+[entities.motors_tip_0.transform]
+position = [0.0, 0.6, 0.0]
+[entities.motors_tip_0.bounds]
+min = [-0.09, -0.09, -0.09]
+max = [0.09, 0.09, 0.09]
+shape = "sphere"
+[entities.motors_tip_0.material]
+color = [0.12, 0.58, 0.56, 1.0]
+roughness = 0.2
+metallic = 0.0
+
+[entities.motors_post_1]
+archetype = "furniture"
+parent = "ex_motors"
+[entities.motors_post_1.transform]
+position = [0.0, 0.5, -0.4]
+[entities.motors_post_1.bounds]
+min = [-0.08, -0.5, -0.08]
+max = [0.08, 0.5, 0.08]
+[entities.motors_post_1.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.motors_post_1.collider]
+shape = "box"
+size = [0.16, 1.0, 0.16]
+[entities.motors_post_1.rigidbody]
+body_type = "static"
+
+[entities.motors_arm_1]
+archetype = "furniture"
+parent = "ex_motors"
+[entities.motors_arm_1.transform]
+position = [0.0, 1.6, -0.28]
+[entities.motors_arm_1.bounds]
+min = [-0.05, -0.6, -0.03]
+max = [0.05, 0.6, 0.03]
+[entities.motors_arm_1.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.motors_arm_1.collider]
+shape = "box"
+size = [0.1, 1.2, 0.06]
+[entities.motors_arm_1.rigidbody]
+body_type = "dynamic"
+mass = 0.6
+
+[entities.motors_arm_1.joint]
+type = "hinge"
+parent = "motors_post_1"
+anchor = [0.0, -0.6, 0.0]
+axis = [0.0, 0.0, 1.0]
+motor_stiffness = 90.0
+motor_damping = 6.0
+
+[entities.motors_tip_1]
+archetype = "furniture"
+parent = "motors_arm_1"
+[entities.motors_tip_1.transform]
+position = [0.0, 0.6, 0.0]
+[entities.motors_tip_1.bounds]
+min = [-0.09, -0.09, -0.09]
+max = [0.09, 0.09, 0.09]
+shape = "sphere"
+[entities.motors_tip_1.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.2
+metallic = 0.0
+
+[entities.motors_post_2]
+archetype = "furniture"
+parent = "ex_motors"
+[entities.motors_post_2.transform]
+position = [1.9, 0.5, -0.4]
+[entities.motors_post_2.bounds]
+min = [-0.08, -0.5, -0.08]
+max = [0.08, 0.5, 0.08]
+[entities.motors_post_2.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.motors_post_2.collider]
+shape = "box"
+size = [0.16, 1.0, 0.16]
+[entities.motors_post_2.rigidbody]
+body_type = "static"
+
+[entities.motors_arm_2]
+archetype = "furniture"
+parent = "ex_motors"
+[entities.motors_arm_2.transform]
+position = [1.9, 1.6, -0.28]
+[entities.motors_arm_2.bounds]
+min = [-0.05, -0.6, -0.03]
+max = [0.05, 0.6, 0.03]
+[entities.motors_arm_2.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.motors_arm_2.collider]
+shape = "box"
+size = [0.1, 1.2, 0.06]
+[entities.motors_arm_2.rigidbody]
+body_type = "dynamic"
+mass = 0.6
+
+[entities.motors_arm_2.joint]
+type = "hinge"
+parent = "motors_post_2"
+anchor = [0.0, -0.6, 0.0]
+axis = [0.0, 0.0, 1.0]
+motor_stiffness = 30.0
+motor_damping = 1.5
+
+[entities.motors_tip_2]
+archetype = "furniture"
+parent = "motors_arm_2"
+[entities.motors_tip_2.transform]
+position = [0.0, 0.6, 0.0]
+[entities.motors_tip_2.bounds]
+min = [-0.09, -0.09, -0.09]
+max = [0.09, 0.09, 0.09]
+shape = "sphere"
+[entities.motors_tip_2.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.2
+metallic = 0.0
+
+# Exhibit 8, collision layers: a sieve that sorts by layer, not by size
+[entities.ex_layers]
+[entities.ex_layers.transform]
+position = [-9.4406, 0.5, -9.2026]
+rotation = [0.0, 40.9091, 0.0]
+
+[entities.plinth_layers]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.plinth_layers.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_layers.bounds]
+min = [-3.0, -0.25, -1.8]
+max = [3.0, 0.25, 1.8]
+[entities.plinth_layers.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_layers.collider]
+shape = "box"
+size = [6.0, 0.5, 3.6]
+[entities.plinth_layers.rigidbody]
+body_type = "static"
+
+[entities.plinth_layers_lip]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.plinth_layers_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_layers_lip.bounds]
+min = [-3.01, -0.02, -0.01]
+max = [3.01, 0.02, 0.01]
+[entities.plinth_layers_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# Grate 1: layer `sieve`, mask ["red"]: only red balls meet it
+[entities.layers_grate_red]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_grate_red.transform]
+position = [0.0, 2.3, 0.0]
+rotation = [0.0, 0.0, 8.0]
+[entities.layers_grate_red.bounds]
+min = [-1.1, -0.02, -0.7]
+max = [1.1, 0.02, 0.7]
+[entities.layers_grate_red.material]
+color = [0.86, 0.24, 0.14, 0.55]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.55
+cast_shadows = false
+[entities.layers_grate_red.collider]
+shape = "box"
+size = [2.2, 0.04, 1.4]
+friction = 0.2
+layer = "sieve"
+mask = ["red"]
+[entities.layers_grate_red.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_red]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_red.transform]
+position = [-1.55, 1.95, 0.0]
+[entities.layers_tray_red.bounds]
+min = [-0.4, -0.02, -0.65]
+max = [0.4, 0.02, 0.65]
+[entities.layers_tray_red.material]
+color = [0.516, 0.144, 0.084, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.layers_tray_red.collider]
+shape = "box"
+size = [0.8, 0.04, 1.3]
+[entities.layers_tray_red.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_red_wall_n]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_red_wall_n.transform]
+position = [-1.55, 2.1, -0.67]
+[entities.layers_tray_red_wall_n.bounds]
+min = [-0.4, -0.15, -0.02]
+max = [0.4, 0.15, 0.02]
+[entities.layers_tray_red_wall_n.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_tray_red_wall_n.collider]
+shape = "box"
+size = [0.8, 0.3, 0.04]
+[entities.layers_tray_red_wall_n.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_red_wall_s]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_red_wall_s.transform]
+position = [-1.55, 2.1, 0.67]
+[entities.layers_tray_red_wall_s.bounds]
+min = [-0.4, -0.15, -0.02]
+max = [0.4, 0.15, 0.02]
+[entities.layers_tray_red_wall_s.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_tray_red_wall_s.collider]
+shape = "box"
+size = [0.8, 0.3, 0.04]
+[entities.layers_tray_red_wall_s.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_red_end]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_red_end.transform]
+position = [-1.97, 2.1, 0.0]
+[entities.layers_tray_red_end.bounds]
+min = [-0.02, -0.15, -0.65]
+max = [0.02, 0.15, 0.65]
+[entities.layers_tray_red_end.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_tray_red_end.collider]
+shape = "box"
+size = [0.04, 0.3, 1.3]
+[entities.layers_tray_red_end.rigidbody]
+body_type = "static"
+
+[entities.layers_count_red]
+parent = "ex_layers"
+[entities.layers_count_red.transform]
+position = [-1.55, 2.1, 0.0]
+[entities.layers_count_red.collider]
+shape = "box"
+size = [0.7, 0.25, 1.2]
+is_sensor = true
+[entities.layers_count_red.rigidbody]
+body_type = "static"
+[entities.layers_count_red.script]
+source = "tray.rhai"
+
+# Grate 2: layer `sieve`, mask ["gold"]: only gold balls meet it
+[entities.layers_grate_gold]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_grate_gold.transform]
+position = [0.0, 1.55, 0.0]
+rotation = [0.0, 0.0, -8.0]
+[entities.layers_grate_gold.bounds]
+min = [-1.1, -0.02, -0.7]
+max = [1.1, 0.02, 0.7]
+[entities.layers_grate_gold.material]
+color = [0.95, 0.63, 0.1, 0.55]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.55
+cast_shadows = false
+[entities.layers_grate_gold.collider]
+shape = "box"
+size = [2.2, 0.04, 1.4]
+friction = 0.2
+layer = "sieve"
+mask = ["gold"]
+[entities.layers_grate_gold.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_gold]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_gold.transform]
+position = [1.55, 1.2, 0.0]
+[entities.layers_tray_gold.bounds]
+min = [-0.4, -0.02, -0.65]
+max = [0.4, 0.02, 0.65]
+[entities.layers_tray_gold.material]
+color = [0.57, 0.378, 0.06, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.layers_tray_gold.collider]
+shape = "box"
+size = [0.8, 0.04, 1.3]
+[entities.layers_tray_gold.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_gold_wall_n]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_gold_wall_n.transform]
+position = [1.55, 1.35, -0.67]
+[entities.layers_tray_gold_wall_n.bounds]
+min = [-0.4, -0.15, -0.02]
+max = [0.4, 0.15, 0.02]
+[entities.layers_tray_gold_wall_n.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_tray_gold_wall_n.collider]
+shape = "box"
+size = [0.8, 0.3, 0.04]
+[entities.layers_tray_gold_wall_n.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_gold_wall_s]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_gold_wall_s.transform]
+position = [1.55, 1.35, 0.67]
+[entities.layers_tray_gold_wall_s.bounds]
+min = [-0.4, -0.15, -0.02]
+max = [0.4, 0.15, 0.02]
+[entities.layers_tray_gold_wall_s.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_tray_gold_wall_s.collider]
+shape = "box"
+size = [0.8, 0.3, 0.04]
+[entities.layers_tray_gold_wall_s.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_gold_end]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_gold_end.transform]
+position = [1.97, 1.35, 0.0]
+[entities.layers_tray_gold_end.bounds]
+min = [-0.02, -0.15, -0.65]
+max = [0.02, 0.15, 0.65]
+[entities.layers_tray_gold_end.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_tray_gold_end.collider]
+shape = "box"
+size = [0.04, 0.3, 1.3]
+[entities.layers_tray_gold_end.rigidbody]
+body_type = "static"
+
+[entities.layers_count_gold]
+parent = "ex_layers"
+[entities.layers_count_gold.transform]
+position = [1.55, 1.35, 0.0]
+[entities.layers_count_gold.collider]
+shape = "box"
+size = [0.7, 0.25, 1.2]
+is_sensor = true
+[entities.layers_count_gold.rigidbody]
+body_type = "static"
+[entities.layers_count_gold.script]
+source = "tray.rhai"
+
+# Grate 3: layer `sieve`, mask ["teal"]: only teal balls meet it
+[entities.layers_grate_teal]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_grate_teal.transform]
+position = [0.0, 0.8, 0.0]
+rotation = [0.0, 0.0, 8.0]
+[entities.layers_grate_teal.bounds]
+min = [-1.1, -0.02, -0.7]
+max = [1.1, 0.02, 0.7]
+[entities.layers_grate_teal.material]
+color = [0.12, 0.58, 0.56, 0.55]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.55
+cast_shadows = false
+[entities.layers_grate_teal.collider]
+shape = "box"
+size = [2.2, 0.04, 1.4]
+friction = 0.2
+layer = "sieve"
+mask = ["teal"]
+[entities.layers_grate_teal.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_teal]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_teal.transform]
+position = [-1.55, 0.45, 0.0]
+[entities.layers_tray_teal.bounds]
+min = [-0.4, -0.02, -0.65]
+max = [0.4, 0.02, 0.65]
+[entities.layers_tray_teal.material]
+color = [0.072, 0.348, 0.336, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.layers_tray_teal.collider]
+shape = "box"
+size = [0.8, 0.04, 1.3]
+[entities.layers_tray_teal.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_teal_wall_n]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_teal_wall_n.transform]
+position = [-1.55, 0.6, -0.67]
+[entities.layers_tray_teal_wall_n.bounds]
+min = [-0.4, -0.15, -0.02]
+max = [0.4, 0.15, 0.02]
+[entities.layers_tray_teal_wall_n.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_tray_teal_wall_n.collider]
+shape = "box"
+size = [0.8, 0.3, 0.04]
+[entities.layers_tray_teal_wall_n.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_teal_wall_s]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_teal_wall_s.transform]
+position = [-1.55, 0.6, 0.67]
+[entities.layers_tray_teal_wall_s.bounds]
+min = [-0.4, -0.15, -0.02]
+max = [0.4, 0.15, 0.02]
+[entities.layers_tray_teal_wall_s.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_tray_teal_wall_s.collider]
+shape = "box"
+size = [0.8, 0.3, 0.04]
+[entities.layers_tray_teal_wall_s.rigidbody]
+body_type = "static"
+
+[entities.layers_tray_teal_end]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_tray_teal_end.transform]
+position = [-1.97, 0.6, 0.0]
+[entities.layers_tray_teal_end.bounds]
+min = [-0.02, -0.15, -0.65]
+max = [0.02, 0.15, 0.65]
+[entities.layers_tray_teal_end.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_tray_teal_end.collider]
+shape = "box"
+size = [0.04, 0.3, 1.3]
+[entities.layers_tray_teal_end.rigidbody]
+body_type = "static"
+
+[entities.layers_count_teal]
+parent = "ex_layers"
+[entities.layers_count_teal.transform]
+position = [-1.55, 0.6, 0.0]
+[entities.layers_count_teal.collider]
+shape = "box"
+size = [0.7, 0.25, 1.2]
+is_sensor = true
+[entities.layers_count_teal.rigidbody]
+body_type = "static"
+[entities.layers_count_teal.script]
+source = "tray.rhai"
+
+[entities.layers_glass_n]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_glass_n.transform]
+position = [0.0, 1.5, -0.72]
+[entities.layers_glass_n.bounds]
+min = [-1.2, -1.5, -0.02]
+max = [1.2, 1.5, 0.02]
+[entities.layers_glass_n.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_glass_n.collider]
+shape = "box"
+size = [2.4, 3.0, 0.04]
+[entities.layers_glass_n.rigidbody]
+body_type = "static"
+
+[entities.layers_glass_s]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_glass_s.transform]
+position = [0.0, 1.5, 0.72]
+[entities.layers_glass_s.bounds]
+min = [-1.2, -1.5, -0.02]
+max = [1.2, 1.5, 0.02]
+[entities.layers_glass_s.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.layers_glass_s.collider]
+shape = "box"
+size = [2.4, 3.0, 0.04]
+[entities.layers_glass_s.rigidbody]
+body_type = "static"
+
+[entities.layers_floor]
+archetype = "furniture"
+parent = "ex_layers"
+[entities.layers_floor.transform]
+position = [0.0, 0.05, 0.0]
+[entities.layers_floor.bounds]
+min = [-1.2, -0.05, -0.7]
+max = [1.2, 0.05, 0.7]
+[entities.layers_floor.material]
+color = [0.22, 0.21, 0.2, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.layers_floor.collider]
+shape = "box"
+size = [2.4, 0.1, 1.4]
+[entities.layers_floor.rigidbody]
+body_type = "static"
+
+# Exhibit 9, rays: a spinning head casts 64 rays a frame at what stands round it
+[entities.ex_rays]
+[entities.ex_rays.transform]
+position = [-2.5213, 0.5, -12.3626]
+rotation = [0.0, 8.1818, 0.0]
+
+[entities.plinth_rays]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.plinth_rays.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_rays.bounds]
+min = [-3.2, -0.25, -1.8]
+max = [3.2, 0.25, 1.8]
+[entities.plinth_rays.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_rays.collider]
+shape = "box"
+size = [6.4, 0.5, 3.6]
+[entities.plinth_rays.rigidbody]
+body_type = "static"
+
+[entities.plinth_rays_lip]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.plinth_rays_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_rays_lip.bounds]
+min = [-3.21, -0.02, -0.01]
+max = [3.21, 0.02, 0.01]
+[entities.plinth_rays_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# The head: drawn only; its rays are raycast() calls from the director
+[entities.rays_head]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.rays_head.transform]
+position = [0.0, 0.9, 0.0]
+scale = [0.3, 0.3, 0.3]
+[entities.rays_head.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.rays_head.material]
+color = [0.08, 0.08, 0.09, 1.0]
+roughness = 0.3
+metallic = 0.8
+
+[entities.rays_mast]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.rays_mast.transform]
+position = [0.0, 0.37, 0.0]
+[entities.rays_mast.bounds]
+min = [-0.04, -0.37, -0.04]
+max = [0.04, 0.37, 0.04]
+[entities.rays_mast.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.rays_box]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.rays_box.transform]
+position = [1.6, 0.35, -0.6]
+rotation = [0.0, 20.0, 0.0]
+[entities.rays_box.bounds]
+min = [-0.3, -0.35, -0.3]
+max = [0.3, 0.35, 0.3]
+[entities.rays_box.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.rays_box.collider]
+shape = "box"
+size = [0.6, 0.7, 0.6]
+[entities.rays_box.rigidbody]
+body_type = "static"
+
+[entities.rays_pillar]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.rays_pillar.transform]
+position = [-1.7, 0.6, -0.9]
+scale = [0.4, 1.2, 0.4]
+[entities.rays_pillar.bounds]
+min = [-0.5, -0.5, -0.5]
+max = [0.5, 0.5, 0.5]
+shape = "cylinder"
+[entities.rays_pillar.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.rays_pillar.collider]
+shape = "cylinder"
+size = [1, 1, 1]
+[entities.rays_pillar.rigidbody]
+body_type = "static"
+
+[entities.rays_ball]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.rays_ball.transform]
+position = [-1.4, 0.3, 0.9]
+[entities.rays_ball.bounds]
+min = [-0.3, -0.3, -0.3]
+max = [0.3, 0.3, 0.3]
+shape = "sphere"
+[entities.rays_ball.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.18
+metallic = 0.0
+[entities.rays_ball.collider]
+shape = "sphere"
+size = [0.6, 0.6, 0.6]
+friction = 0.4
+restitution = 0.3
+[entities.rays_ball.rigidbody]
+body_type = "static"
+
+[entities.rays_capsule]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.rays_capsule.transform]
+position = [1.2, 0.3, 1.0]
+rotation = [90.0, 30.0, 0.0]
+scale = [0.3, 0.3, 0.3]
+[entities.rays_capsule.bounds]
+min = [-0.5, -1.0, -0.5]
+max = [0.5, 1.0, 0.5]
+shape = "capsule"
+[entities.rays_capsule.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.rays_capsule.collider]
+shape = "capsule"
+size = [1, 2, 1]
+[entities.rays_capsule.rigidbody]
+body_type = "static"
+
+[entities.rays_barrel]
+parent = "ex_rays"
+[entities.rays_barrel.transform]
+position = [-2.4, 0.3, 0.2]
+scale = [0.3, 0.3, 0.3]
+[entities.rays_barrel.model]
+asset = "barrel"
+[entities.rays_barrel.collider]
+shape = "mesh"
+[entities.rays_barrel.rigidbody]
+body_type = "static"
+
+[entities.rays_wall]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.rays_wall.transform]
+position = [2.6, 0.4, 0.4]
+rotation = [0.0, -10.0, 0.0]
+[entities.rays_wall.bounds]
+min = [-0.075, -0.4, -0.8]
+max = [0.075, 0.4, 0.8]
+[entities.rays_wall.material]
+color = [0.56, 0.53, 0.49, 1.0]
+roughness = 0.6
+metallic = 0.0
+[entities.rays_wall.collider]
+shape = "box"
+size = [0.15, 0.8, 1.6]
+[entities.rays_wall.rigidbody]
+body_type = "static"
+
+# A kinematic block the director slides through the rays
+[entities.rays_slider]
+archetype = "furniture"
+parent = "ex_rays"
+[entities.rays_slider.transform]
+position = [0.0, 0.25, -1.3]
+[entities.rays_slider.bounds]
+min = [-0.25, -0.25, -0.15]
+max = [0.25, 0.25, 0.15]
+[entities.rays_slider.material]
+color = [0.95, 0.63, 0.1, 1.0]
+roughness = 0.4
+metallic = 0.0
+[entities.rays_slider.collider]
+shape = "box"
+size = [0.5, 0.5, 0.3]
+[entities.rays_slider.rigidbody]
+body_type = "kinematic"
+
+# Exhibit 10, paths: find_path over the fixed colliders, and a door that opens
+[entities.ex_paths]
+[entities.ex_paths.transform]
+position = [5.0081, 0.5, -11.28]
+rotation = [0.0, -24.5455, 0.0]
+
+[entities.plinth_paths]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.plinth_paths.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_paths.bounds]
+min = [-3.3, -0.25, -1.9]
+max = [3.3, 0.25, 1.9]
+[entities.plinth_paths.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_paths.collider]
+shape = "box"
+size = [6.6, 0.5, 3.8]
+[entities.plinth_paths.rigidbody]
+body_type = "static"
+
+[entities.plinth_paths_lip]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.plinth_paths_lip.transform]
+position = [0.0, -0.02, 1.91]
+[entities.plinth_paths_lip.bounds]
+min = [-3.31, -0.02, -0.01]
+max = [3.31, 0.02, 0.01]
+[entities.plinth_paths_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# The maze: static walls, which find_path walks round
+[entities.paths_wall_0]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_wall_0.transform]
+position = [-1.6, 0.2, -0.6]
+[entities.paths_wall_0.bounds]
+min = [-0.06, -0.2, -1.2]
+max = [0.06, 0.2, 1.2]
+[entities.paths_wall_0.material]
+color = [0.93, 0.9, 0.84, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.paths_wall_0.collider]
+shape = "box"
+size = [0.12, 0.4, 2.4]
+[entities.paths_wall_0.rigidbody]
+body_type = "static"
+
+[entities.paths_wall_1]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_wall_1.transform]
+position = [-0.4, 0.2, 0.7]
+[entities.paths_wall_1.bounds]
+min = [-0.06, -0.2, -1.1]
+max = [0.06, 0.2, 1.1]
+[entities.paths_wall_1.material]
+color = [0.93, 0.9, 0.84, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.paths_wall_1.collider]
+shape = "box"
+size = [0.12, 0.4, 2.2]
+[entities.paths_wall_1.rigidbody]
+body_type = "static"
+
+[entities.paths_wall_2]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_wall_2.transform]
+position = [0.8, 0.2, -0.7]
+[entities.paths_wall_2.bounds]
+min = [-0.06, -0.2, -1.1]
+max = [0.06, 0.2, 1.1]
+[entities.paths_wall_2.material]
+color = [0.93, 0.9, 0.84, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.paths_wall_2.collider]
+shape = "box"
+size = [0.12, 0.4, 2.2]
+[entities.paths_wall_2.rigidbody]
+body_type = "static"
+
+[entities.paths_wall_3]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_wall_3.transform]
+position = [2.0, 0.2, 0.6]
+[entities.paths_wall_3.bounds]
+min = [-0.06, -0.2, -1.2]
+max = [0.06, 0.2, 1.2]
+[entities.paths_wall_3.material]
+color = [0.93, 0.9, 0.84, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.paths_wall_3.collider]
+shape = "box"
+size = [0.12, 0.4, 2.4]
+[entities.paths_wall_3.rigidbody]
+body_type = "static"
+
+[entities.paths_wall_4]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_wall_4.transform]
+position = [-0.4, 0.2, -1.75]
+[entities.paths_wall_4.bounds]
+min = [-1.25, -0.2, -0.06]
+max = [1.25, 0.2, 0.06]
+[entities.paths_wall_4.material]
+color = [0.93, 0.9, 0.84, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.paths_wall_4.collider]
+shape = "box"
+size = [2.5, 0.4, 0.12]
+[entities.paths_wall_4.rigidbody]
+body_type = "static"
+
+[entities.paths_wall_5]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_wall_5.transform]
+position = [1.4, 0.2, 1.75]
+[entities.paths_wall_5.bounds]
+min = [-1.7, -0.2, -0.06]
+max = [1.7, 0.2, 0.06]
+[entities.paths_wall_5.material]
+color = [0.93, 0.9, 0.84, 1.0]
+roughness = 0.7
+metallic = 0.0
+[entities.paths_wall_5.collider]
+shape = "box"
+size = [3.4, 0.4, 0.12]
+[entities.paths_wall_5.rigidbody]
+body_type = "static"
+
+# The door: the director makes it a sensor (open) and solid again; the grid bakes again round it
+[entities.paths_door]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_door.transform]
+position = [0.8, 0.2, 1.05]
+[entities.paths_door.bounds]
+min = [-0.06, -0.2, -0.4]
+max = [0.06, 0.2, 0.4]
+[entities.paths_door.material]
+color = [0.86, 0.24, 0.14, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.paths_door.collider]
+shape = "box"
+size = [0.12, 0.4, 0.8]
+[entities.paths_door.rigidbody]
+body_type = "static"
+
+# The walker: no body, moved by move_along_path. It has no parent: move_along_path
+# reads and writes the position as world space, so a child of the turned exhibit would walk off (Flint#1778)
+[entities.paths_walker]
+archetype = "furniture"
+[entities.paths_walker.transform]
+position = [3.1416, 0.8, -13.4517]
+scale = [0.3, 0.3, 0.3]
+[entities.paths_walker.bounds]
+min = [-0.5, -1.0, -0.5]
+max = [0.5, 1.0, 0.5]
+shape = "capsule"
+[entities.paths_walker.material]
+color = [0.16, 0.27, 0.56, 1.0]
+roughness = 0.35
+metallic = 0.0
+
+[entities.paths_mark_0]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_mark_0.transform]
+position = [-2.6, 0.01, -1.2]
+[entities.paths_mark_0.bounds]
+min = [-0.15, -0.01, -0.15]
+max = [0.15, 0.01, 0.15]
+[entities.paths_mark_0.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.paths_mark_1]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_mark_1.transform]
+position = [2.7, 0.01, 1.2]
+[entities.paths_mark_1.bounds]
+min = [-0.15, -0.01, -0.15]
+max = [0.15, 0.01, 0.15]
+[entities.paths_mark_1.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.paths_mark_2]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_mark_2.transform]
+position = [2.7, 0.01, -1.3]
+[entities.paths_mark_2.bounds]
+min = [-0.15, -0.01, -0.15]
+max = [0.15, 0.01, 0.15]
+[entities.paths_mark_2.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.paths_mark_3]
+archetype = "furniture"
+parent = "ex_paths"
+[entities.paths_mark_3.transform]
+position = [-2.6, 0.01, 1.3]
+[entities.paths_mark_3.bounds]
+min = [-0.15, -0.01, -0.15]
+max = [0.15, 0.01, 0.15]
+[entities.paths_mark_3.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# Exhibit 11, the bench: a body of any shape and settings, dropped from any height
+[entities.ex_bench]
+[entities.ex_bench.transform]
+position = [10.7569, 0.5, -6.2987]
+rotation = [0.0, -57.2727, 0.0]
+
+[entities.plinth_bench]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.plinth_bench.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_bench.bounds]
+min = [-3.0, -0.25, -1.8]
+max = [3.0, 0.25, 1.8]
+[entities.plinth_bench.material]
+color = [0.3, 0.17, 0.09, 1.0]
+roughness = 0.65
+metallic = 0.0
+[entities.plinth_bench.collider]
+shape = "box"
+size = [6.0, 0.5, 3.6]
+[entities.plinth_bench.rigidbody]
+body_type = "static"
+
+[entities.plinth_bench_lip]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.plinth_bench_lip.transform]
+position = [0.0, -0.02, 1.81]
+[entities.plinth_bench_lip.bounds]
+min = [-3.01, -0.02, -0.01]
+max = [3.01, 0.02, 0.01]
+[entities.plinth_bench_lip.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# The bench's pad, and a 2 cm pane of glass over it that a fast body goes through, unless it says ccd.
+# Both have friction and restitution 0, and each body says max: its own values are the contact's
+[entities.bench_pad]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pad.transform]
+position = [0.4, 0.04, 0.0]
+[entities.bench_pad.bounds]
+min = [-0.8, -0.04, -0.8]
+max = [0.8, 0.04, 0.8]
+[entities.bench_pad.material]
+color = [0.22, 0.21, 0.2, 1.0]
+roughness = 0.5
+metallic = 0.0
+[entities.bench_pad.collider]
+shape = "box"
+size = [1.6, 0.08, 1.6]
+friction = 0.0
+restitution = 0.0
+[entities.bench_pad.rigidbody]
+body_type = "static"
+
+[entities.bench_pane]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pane.transform]
+position = [0.4, 1.2, 0.0]
+[entities.bench_pane.bounds]
+min = [-0.8, -0.01, -0.8]
+max = [0.8, 0.01, 0.8]
+[entities.bench_pane.material]
+color = [0.75, 0.85, 0.95, 0.16]
+roughness = 0.6
+metallic = 0.0
+opacity = 0.16
+cast_shadows = false
+[entities.bench_pane.collider]
+shape = "box"
+size = [1.6, 0.02, 1.6]
+friction = 0.0
+restitution = 0.0
+[entities.bench_pane.rigidbody]
+body_type = "static"
+
+[entities.bench_pane_frame_n]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pane_frame_n.transform]
+position = [0.4, 1.2, -0.82]
+[entities.bench_pane_frame_n.bounds]
+min = [-0.84, -0.025, -0.02]
+max = [0.84, 0.025, 0.02]
+[entities.bench_pane_frame_n.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_pane_frame_s]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pane_frame_s.transform]
+position = [0.4, 1.2, 0.82]
+[entities.bench_pane_frame_s.bounds]
+min = [-0.84, -0.025, -0.02]
+max = [0.84, 0.025, 0.02]
+[entities.bench_pane_frame_s.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_pane_frame_w]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pane_frame_w.transform]
+position = [-0.42, 1.2, 0.0]
+[entities.bench_pane_frame_w.bounds]
+min = [-0.02, -0.025, -0.8]
+max = [0.02, 0.025, 0.8]
+[entities.bench_pane_frame_w.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_pane_frame_e]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pane_frame_e.transform]
+position = [1.22, 1.2, 0.0]
+[entities.bench_pane_frame_e.bounds]
+min = [-0.02, -0.025, -0.8]
+max = [0.02, 0.025, 0.8]
+[entities.bench_pane_frame_e.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_pane_leg_0]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pane_leg_0.transform]
+position = [-0.42, 0.6, -0.82]
+[entities.bench_pane_leg_0.bounds]
+min = [-0.02, -0.6, -0.02]
+max = [0.02, 0.6, 0.02]
+[entities.bench_pane_leg_0.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_pane_leg_1]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pane_leg_1.transform]
+position = [1.22, 0.6, -0.82]
+[entities.bench_pane_leg_1.bounds]
+min = [-0.02, -0.6, -0.02]
+max = [0.02, 0.6, 0.02]
+[entities.bench_pane_leg_1.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_pane_leg_2]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pane_leg_2.transform]
+position = [-0.42, 0.6, 0.82]
+[entities.bench_pane_leg_2.bounds]
+min = [-0.02, -0.6, -0.02]
+max = [0.02, 0.6, 0.02]
+[entities.bench_pane_leg_2.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_pane_leg_3]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_pane_leg_3.transform]
+position = [1.22, 0.6, 0.82]
+[entities.bench_pane_leg_3.bounds]
+min = [-0.02, -0.6, -0.02]
+max = [0.02, 0.6, 0.02]
+[entities.bench_pane_leg_3.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_mast]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_mast.transform]
+position = [-1.6, 2.0, -1.0]
+[entities.bench_mast.bounds]
+min = [-0.05, -2.0, -0.05]
+max = [0.05, 2.0, 0.05]
+[entities.bench_mast.material]
+color = [0.86, 0.64, 0.33, 1.0]
+roughness = 0.3
+metallic = 1.0
+[entities.bench_mast.collider]
+shape = "box"
+size = [0.1, 4.0, 0.1]
+[entities.bench_mast.rigidbody]
+body_type = "static"

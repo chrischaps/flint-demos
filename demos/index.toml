@@ -32,6 +32,11 @@ topic = "place"
 purpose = "Relief: an island grown from one terrain recipe, toured in nine stations (chunks, splat layers, grass, the heightfield, terrain_height, light, looks) or walked"
 
 [[example]]
+scene = "cascade/cascade.scene.toml"
+topic = "place"
+purpose = "Cascade: a hall of physics round a marble machine that plays itself, thirteen stations (bodies, shapes, bounce and grip, dominoes, joints, a wrecking ball, motors, layers, rays, paths, a live bench) or walked"
+
+[[example]]
 scene = "relief/strata/1_perlin.scene.toml"
 topic = "bench"
 purpose = "Relief's recipe after height layer 1, the bones: perlin hills"

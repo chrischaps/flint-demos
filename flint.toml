@@ -10,3 +10,8 @@ id = "flint-demos"
 schemas = ["engine/schemas", "engine/schemas/examples"]
 # What `flint play` opens when no scene is named.
 scene = "demos/plaintext/plaintext.scene.toml"
+
+# Collision layers (collider.layer / mask). A game names them once, for every
+# scene; Cascade's sieve sorts its balls with them (demos/cascade/).
+[project.physics]
+layers = ["red", "gold", "teal", "sieve"]

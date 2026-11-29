@@ -1,0 +1,18 @@
+# Written by tools/build_scene.py: the machine's numbers, read by
+# scripts/cascade.rhai with load_data. Edit the builder, not this.
+
+[lift]
+n = 14
+x0 = -3.0
+w = 0.34
+h = 0.2
+base = 0.9
+travel = 0.2723
+slat_h = 3.2
+period = 2.0
+
+[machine]
+marbles = 22
+chimes = 8
+glock = [2.0, 2.045, 2.3, -3.6, 1.632]
+helix = [2.45, 1.15, 1.15, 3.6723, 2.08]

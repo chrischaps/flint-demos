@@ -1,0 +1,303 @@
+# Cascade's tour: thirteen stations, read by scripts/cascade.rhai with
+# load_data. Edit a station's words or camera here and reload the scene.
+#
+#   camera = "orbit"    round `center` at `radius`, `height` above it,
+#                       from `start_deg` at `deg_per_s`
+#   camera = "exhibit"  in front of exhibit `slot`, `dist` out, at `eye`
+#                       metres up, looking at `look` above the plinth's top
+#                       (and `look_in` toward the middle), swaying by `sway`
+#                       degrees over `sway_s` seconds
+#   camera = "point"    from `from` to `at`, drifting by `drift` metres
+#
+# `readout` is the live line under the words: the director fills the ones
+# it knows by name (machine, contacts, bounce, motors, ...).
+
+[tour]
+hold = 16.0          # seconds a station lasts on autoplay
+flight = 2.6         # seconds the camera takes between stations
+ring = 13.5          # tools/build_scene.py's RING, SLOTS, TOP, CENTRE
+slots = 11
+top = 0.5
+centre = [-0.6, 0.0, 1.0]
+roller_impulse = 2.6 # N·s: the kick that sends the 1 kg roller back up its ramp
+
+[[station]]
+id = "cascade"
+title = "A machine that plays itself"
+camera = "orbit"
+center = [-0.4, 1.4, 1.0]
+radius = 10.0
+height = 3.2
+start_deg = 20.0
+deg_per_s = 3.0
+readout = "machine"
+lines = [
+  "Twenty-two marbles, and nothing in the machine is scripted to move them.",
+  "Fourteen kinematic slats step them up the lift; gravity, friction and contact",
+  "do the rest: down a helix, over eight chimes, round the return, and up again.",
+]
+
+[[station]]
+id = "contacts"
+title = "Contacts, and a sensor"
+camera = "point"
+from = [-0.6, 3.4, 5.8]
+at = [-0.9, 1.3, 2.0]
+drift = 0.9
+readout = "contacts"
+lines = [
+  "Each chime is a static box with a script. When a marble lands on it, Flint calls",
+  "on_collision(other, contact): the bar plays its note as loud as the impulse, and glows.",
+  "The brass ring at the top of the lift holds a sensor: on_trigger_enter counts laps.",
+]
+
+[[station]]
+id = "bodies"
+title = "Three kinds of body"
+camera = "exhibit"
+slot = 0
+dist = 6.2
+eye = 2.7
+look = -0.4
+sway = 10.0
+sway_s = 14.0
+readout = "bodies"
+lines = [
+  "Static bodies never move: the stone arch, the plinth. Kinematic bodies move only",
+  "where a script puts them: the turntable turns, the crate breathes with set_scale.",
+  "Dynamic bodies are Rapier's to move: a script can only push one (apply_impulse).",
+]
+entities = ["bodies"]
+
+[[station]]
+id = "shapes"
+title = "Shapes"
+camera = "exhibit"
+slot = 1
+dist = 5.6
+eye = 2.9
+look = -0.2
+sway = 8.0
+sway_s = 12.0
+readout = "shapes"
+lines = [
+  "Box, sphere, capsule, cylinder and a barrel on its hull (shape = \"convex\"),",
+  "dropped down a chute into a bowl whose collider is its own triangles (\"mesh\").",
+  "Each is drawn as its collider is. Space drops one now.",
+]
+entities = ["shapes"]
+
+[[station]]
+id = "bounce"
+title = "Bounce and grip"
+camera = "exhibit"
+slot = 2
+dist = 6.0
+eye = 2.2
+look = 0.1
+sway = 6.0
+sway_s = 14.0
+readout = "bounce"
+lines = [
+  "Five balls dropped from 2.8 m: restitution 0, 0.25, 0.5, 0.75 and 0.95, each saying",
+  "restitution_combine = \"max\", so it bounces as itself. Four blocks on a 25-degree slope,",
+  "friction 0.3, 0.38, 0.44 and 0.7 against tan 25 = 0.47: three slide, slower the nearer; one holds.",
+]
+entities = ["bounce"]
+
+[[station]]
+id = "dominoes"
+title = "Momentum, passed on"
+camera = "exhibit"
+slot = 3
+dist = 5.0
+eye = 2.5
+look = -0.5
+sway = 12.0
+sway_s = 16.0
+readout = "dominoes"
+lines = [
+  "Thirty-two dominoes and a hammer on a hinge with a motor. Each domino",
+  "is a dynamic body that knows nothing of the others until it hits one.",
+  "R stands them up again.",
+]
+entities = ["dominoes"]
+
+[[station]]
+id = "joints"
+title = "Four joints"
+camera = "exhibit"
+slot = 4
+dist = 6.2
+eye = 2.3
+look = 0.8
+sway = 6.0
+sway_s = 14.0
+readout = "joints"
+lines = [
+  "A hinge (the pendulum), a prismatic slider held up by its motor as a spring,",
+  "spherical ball joints (a rope from a crank the script turns), and a fixed",
+  "joint welding a second block to the last pendulum's bob.",
+]
+entities = ["joints"]
+
+[[station]]
+id = "chain"
+title = "A heavy thing on a chain"
+camera = "exhibit"
+slot = 5
+dist = 6.4
+eye = 2.5
+look = 0.6
+sway = 6.0
+sway_s = 16.0
+readout = "chain"
+lines = [
+  "Seven 2 kg links on ball joints and a 12 kg ball, hung from a kinematic trolley.",
+  "The script only runs the trolley along the beam; the swing is Rapier's.",
+  "The wall is thirty 0.4 kg blocks. R builds it again.",
+]
+entities = ["chain"]
+
+[[station]]
+id = "motors"
+title = "Motors"
+camera = "exhibit"
+slot = 6
+dist = 5.6
+eye = 2.0
+look = 0.7
+sway = 5.0
+sway_s = 14.0
+readout = "motors"
+lines = [
+  "Three hinges chase one target, set_joint_target each frame, at stiffness",
+  "800, 90 and 30. The plot is the target and get_joint_position for each.",
+  "A stiff motor tracks it; a soft one lags and overshoots.",
+]
+entities = ["motors"]
+
+[[station]]
+id = "layers"
+title = "Collision layers"
+camera = "exhibit"
+slot = 7
+dist = 5.4
+eye = 2.5
+look = 0.6
+sway = 6.0
+sway_s = 14.0
+readout = "layers"
+lines = [
+  "Each grate is on layer \"sieve\" and its mask holds one colour, so it stops",
+  "only that colour's balls: a sieve that sorts by layer, not by size.",
+  "L opens the top grate (set_collision_mask) and closes it again.",
+]
+entities = ["layers"]
+
+[[station]]
+id = "rays"
+title = "Rays"
+camera = "exhibit"
+slot = 8
+dist = 5.6
+eye = 3.3
+look = -0.4
+sway = 10.0
+sway_s = 16.0
+readout = "rays"
+lines = [
+  "A head turning at 90 degrees a second casts 64 rays a frame with raycast().",
+  "Each hit is a point and a normal: the lines show the rays, the dots",
+  "what they found, fading over two seconds. The block slides through them.",
+]
+entities = ["rays"]
+
+[[station]]
+id = "paths"
+title = "Paths"
+camera = "exhibit"
+slot = 9
+dist = 5.6
+eye = 4.5
+look = -0.7
+sway = 8.0
+sway_s = 16.0
+readout = "paths"
+lines = [
+  "find_path reads the floor from the fixed colliders and walks round the walls.",
+  "Every eight seconds the red door turns sensor (open), then solid: the grid bakes",
+  "again round it, and the walker's next path goes through it instead of round.",
+]
+entities = ["paths"]
+
+[[station]]
+id = "bench"
+title = "The bench"
+camera = "exhibit"
+slot = 10
+dist = 6.4
+eye = 2.9
+look = 0.9
+sway = 5.0
+sway_s = 14.0
+readout = "bench"
+lines = [
+  "One body with every setting you can give it. Up and Down pick a key, - and =",
+  "change it, Space drops it. From 30 m it goes through the 2 cm glass, unless it says",
+  "ccd (continuous collision detection). Gravity is the world's: the Moon is 1.62.",
+]
+entities = ["bench"]
+
+# The bench: each key's values, and where it starts
+[[bench]]
+key = "shape"
+values = ["box", "sphere", "capsule", "cylinder"]
+at = 1
+[[bench]]
+key = "size"
+values = [0.2, 0.35, 0.5, 0.7]
+at = 1
+[[bench]]
+key = "height"
+values = [1.0, 2.5, 6.0, 30.0]
+at = 1
+[[bench]]
+key = "restitution"
+values = [0.0, 0.3, 0.6, 0.9]
+at = 1
+[[bench]]
+key = "friction"
+values = [0.0, 0.3, 0.6, 1.0]
+at = 2
+[[bench]]
+key = "mass"
+values = [0.1, 1.0, 10.0]
+at = 1
+[[bench]]
+key = "linear_damping"
+values = [0.0, 0.5, 2.0, 8.0]
+at = 0
+[[bench]]
+key = "gravity_scale"
+values = [0.2, 0.5, 1.0, 2.0]
+at = 2
+[[bench]]
+key = "ccd"
+values = [false, true]
+at = 0
+[[bench]]
+key = "gravity"      # the world's, set_gravity: Earth, Mars, the Moon
+values = [9.81, 3.71, 1.62]
+at = 0
+
+# What the bench does on autoplay: [seconds in, key, value's index, then drop?].
+# A bouncy ball on the glass; the same ball from 30 m, through it; again with
+# ccd, held; then the Moon. Each drop takes the last one away.
+[bench_demo]
+steps = [
+  [2.6, "restitution", 3, true],
+  [4.4, "restitution", 1, false], [4.6, "height", 3, true],
+  [7.6, "ccd", 1, true],
+  [12.6, "gravity", 2, false], [12.7, "height", 1, false], [12.8, "restitution", 3, true],
+]
