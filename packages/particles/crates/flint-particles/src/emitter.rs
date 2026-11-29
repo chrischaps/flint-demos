@@ -12,9 +12,9 @@ use crate::particle::ParticlePool;
 use crate::rand::ParticleRng;
 use serde::{Deserialize, Serialize};
 
-/// Blend mode for particle rendering: the renderer's since #1615, which keys
-/// its pipelines by it (ADR 0138 decision 5); an emitter names one.
-pub use flint_render::ParticleBlendMode;
+/// Blend mode for particle rendering (`crate::frame`), which keys the
+/// render half's pipelines; an emitter names one.
+pub use crate::frame::ParticleBlendMode;
 
 /// Per-emitter draw ordering of alive particles.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -101,6 +101,17 @@ pub struct SubEmitter {
     pub inherit_velocity: f32,
 }
 
+/// Spawn into a sibling emitter all the while a particle lives (#1730): a
+/// rocket's trail, a spark's smoke. Each live particle keeps its own
+/// accumulator, fed by `rate` a second and `per_meter` a metre it travels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LifeEmitter {
+    pub emitter: String,
+    pub rate: f32,
+    pub per_meter: f32,
+    pub inherit_velocity: f32,
+}
+
 /// Resolved runtime emitter configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmitterConfig {
@@ -118,6 +129,9 @@ pub struct EmitterConfig {
     pub autoplay: bool,
     pub playing: bool,
     pub bursts: Vec<Burst>,
+    /// As written (#1728): the instance turns it into seconds, with the
+    /// effect's and the component's `prewarm` (`sync::prewarm_plan`).
+    pub prewarm: Option<crate::effect::PrewarmDef>,
 
     // Shape
     pub shape: EmissionShape,
@@ -184,6 +198,7 @@ pub struct EmitterConfig {
     // Sub-emitters
     pub on_death: Option<SubEmitter>,
     pub on_birth: Option<SubEmitter>,
+    pub on_life: Option<LifeEmitter>,
 }
 
 impl Default for EmitterConfig {
@@ -201,6 +216,7 @@ impl Default for EmitterConfig {
             autoplay: true,
             playing: false,
             bursts: Vec::new(),
+            prewarm: None,
             shape: EmissionShape::Point,
             shape_offset: [0.0; 3],
             shape_axis_u: [0.0; 3],
@@ -243,6 +259,7 @@ impl Default for EmitterConfig {
             stretch: 0.0,
             on_death: None,
             on_birth: None,
+            on_life: None,
         }
     }
 }
@@ -311,9 +328,11 @@ pub struct EmitterState {
     pub bursts: Vec<BurstRuntime>,
     /// Per-emitter RNG (see [`ParticleRng`] docs)
     pub rng: ParticleRng,
-    /// Sibling emitter indices resolved from `on_death` / `on_birth`
+    /// Sibling emitter indices resolved from `on_death` / `on_birth` /
+    /// `on_life`
     pub on_death_target: Option<usize>,
     pub on_birth_target: Option<usize>,
+    pub on_life_target: Option<usize>,
 }
 
 impl EmitterState {
@@ -344,6 +363,7 @@ impl EmitterState {
             rng: ParticleRng::new(seed),
             on_death_target: None,
             on_birth_target: None,
+            on_life_target: None,
         }
     }
 

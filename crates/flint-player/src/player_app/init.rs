@@ -273,6 +273,7 @@ impl PlayerApp {
     pub fn apply_scene_settings(&mut self, scene_file: &flint_scene::SceneFile) {
         self.scene.preload_audio = scene_file.scene.preload_audio;
         self.scene.input_config = scene_file.scene.input_config.clone();
+        self.scene.prewarm = scene_file.scene.prewarm;
 
         // No shadows, no built-in lights (#627)
         let env = scene_file.environment.as_ref();
@@ -813,6 +814,11 @@ impl PlayerApp {
                 &render_context,
                 flint_render::RendererConfig {
                     sample_count: self.launch.msaa_sample_count,
+                    // The packages' render features (ADR 0141, #1736)
+                    features: crate::packages::registry().render_features().make("player"),
+                    composer: crate::packages::registry()
+                        .render_features()
+                        .composer("player"),
                     ..Default::default()
                 },
             )
@@ -822,6 +828,8 @@ impl PlayerApp {
             tracing::info!(target: "player", "pass knobs: {}", knobs.describe());
             scene_renderer.set_pass_knobs(Some(knobs.clone()));
         }
+        // `--debug-mode` (#1770)
+        self.lay_debug_mode(&mut scene_renderer);
 
         // Gamepad backend and the egui overlay
         load_report::timed(Stage::Hud, String::new, || {

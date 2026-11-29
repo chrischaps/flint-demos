@@ -39,7 +39,7 @@ pub fn for_scene(ctx: &mut SceneCtx) -> Option<Box<dyn Subsystem>> {
             .initialize(ctx.world)
             .unwrap_or_else(|e| tracing::warn!("Particles init failed: {:?}", e));
         if let (Some(renderer), Some((device, queue))) = (ctx.renderer.as_deref_mut(), ctx.gpu) {
-            flint_render::load_scene_particle_textures(
+            crate::render::load_scene_particle_textures(
                 renderer,
                 device,
                 queue,
@@ -77,9 +77,14 @@ impl Particles {
                 handle,
                 name,
                 position,
+                prewarm,
             } => {
                 let pos = [position.0 as f32, position.1 as f32, position.2 as f32];
-                if !particles.sync.spawn_effect(*handle, name, pos) {
+                let prewarm = prewarm.map(|s| crate::effect::PrewarmDef::Seconds(s as f32));
+                if !particles
+                    .sync
+                    .spawn_effect_prewarmed(*handle, name, pos, prewarm)
+                {
                     tracing::warn!(
                         target: "script",
                         "play_effect: {}",

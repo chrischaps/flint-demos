@@ -468,7 +468,7 @@ pub struct ViewerApp {
     // components show immediately. Controls live in the F4 menu. The
     // particles package's (#1622, `flint_package::particles::Particles` on
     // the command line): `None` in a viewer without it, which draws none.
-    particles: Option<Box<dyn flint_render::ParticleSource>>,
+    particles: Option<Box<dyn flint_package::particles::ParticleSource>>,
     show_particles: bool,
     particles_paused: bool,
     particle_speed: f32,
@@ -519,7 +519,7 @@ impl Default for LoadSummary {
 /// The scene's effects registered, then its emitters found (ADR 0068), as
 /// the player loads them.
 fn load_particles(
-    particles: &mut dyn flint_render::ParticleSource,
+    particles: &mut dyn flint_package::particles::ParticleSource,
     project: &flint_core::project::Project,
     scene_path: &str,
     world: &FlintWorld,
@@ -598,7 +598,7 @@ fn stage_scene(
                 device,
                 queue,
             },
-            world: &state.world,
+            world: &mut state.world,
             bound: &mut bound,
         },
     );
@@ -613,6 +613,17 @@ fn scene_binders() -> SceneBinders {
         .get::<SceneBinders>()
         .cloned()
         .unwrap_or_default()
+}
+
+/// The viewer's renderer: the grid as the window asks, and the render
+/// features the run's packages registered (ADR 0141, #1736), which `points`
+/// carry from the player's registry. The viewer names none of them.
+pub(crate) fn renderer_config(points: &flint_package::cli::Points, grid: bool) -> RendererConfig {
+    RendererConfig {
+        show_grid: grid,
+        features: flint_package::render::RenderFeatures::from_points(points, "edit"),
+        ..Default::default()
+    }
 }
 
 /// The scene as the renderer binds it (#739), which registers the
@@ -895,10 +906,10 @@ impl ViewerApp {
 
         self.camera.update_orbit();
 
-        let mut scene_renderer = render_context.scene_renderer(RendererConfig {
-            show_grid: self.window_opts.grid,
-            ..Default::default()
-        });
+        let mut scene_renderer = render_context.scene_renderer(renderer_config(
+            flint_package::cli::points(),
+            self.window_opts.grid,
+        ));
 
         // Load models and update meshes from world
         {
@@ -918,11 +929,10 @@ impl ViewerApp {
             let project = &config.project;
             if let Some(particles) = self.particles.as_mut() {
                 load_particles(particles.as_mut(), project, &state.scene_path, &state.world);
-                flint_render::load_scene_particle_textures(
+                particles.load_textures(
                     &mut scene_renderer,
                     &render_context.device,
                     &render_context.queue,
-                    &particles.texture_names(),
                     project,
                     scene_dir_of(&state.scene_path),
                 );
@@ -1142,12 +1152,7 @@ impl ViewerApp {
         renderer.set_selected_entity(self.scene_tree.selected_entity());
         let state = self.state.lock().unwrap();
         let woozy = state.wooze.is_some();
-        // Each emitter's draw, as the renderer takes it (#1615)
-        let particles = match (&self.particles, self.show_particles) {
-            (Some(particles), true) => particles.draw_data(),
-            _ => Vec::new(),
-        };
-        let inputs = FrameInputs {
+        let mut inputs = FrameInputs {
             time: self.motion_clock.elapsed().as_secs_f64(),
             // History styles decay by the frame's time (#342)
             dt: self.frame_dt,
@@ -1165,9 +1170,12 @@ impl ViewerApp {
                 .window
                 .as_ref()
                 .map_or(1.0, |w| w.scale_factor() as f32),
-            particles: self.show_particles.then_some(particles.as_slice()),
             ..Default::default()
         };
+        // The particles, lent to the package's render feature (#1738)
+        if let (Some(particles), true) = (&self.particles, self.show_particles) {
+            particles.lend(&mut inputs.features);
+        }
         renderer.prepare(&context.device, &context.queue, &state.world, &inputs);
     }
 
@@ -1465,6 +1473,8 @@ impl ViewerApp {
             );
         }
         rp.set_style_ids(renderer.style_ids());
+        // The render features' rows (ADR 0141, #1736)
+        rp.sync_features(renderer);
     }
 
     /// The frame's dt, and while the host's turntable turns, the orbit
@@ -2372,11 +2382,10 @@ impl ViewerApp {
                                 &state.scene_path,
                                 &state.world,
                             );
-                            flint_render::load_scene_particle_textures(
+                            particles.load_textures(
                                 renderer,
                                 &context.device,
                                 &context.queue,
-                                &particles.texture_names(),
                                 project,
                                 scene_dir_of(&state.scene_path),
                             );
@@ -2990,21 +2999,20 @@ fn render_stats_overlay(
                     if stats.skinned_draws > 0 {
                         ui.label(format!("Skinned: {}", stats.skinned_draws));
                     }
-                    ui.label(format!(
-                        "Terrain: {}/{} chunks",
-                        stats.terrain_draws, stats.terrain_total_chunks
-                    ));
                     if stats.transparent_draws > 0 {
                         ui.label(format!("Transparent: {}", stats.transparent_draws));
                     }
                     if stats.billboard_draws > 0 {
                         ui.label(format!("Billboards: {}", stats.billboard_draws));
                     }
-                    if stats.particle_draws > 0 {
+                    // Each render feature kind's draws (#1738: particles';
+                    // #1740: the terrain's chunks)
+                    for kind in &stats.kinds {
                         ui.label(format!(
-                            "Particles: {} ({} inst)",
-                            stats.particle_draws,
-                            format_count(stats.particle_instances)
+                            "{}: {} ({} tris)",
+                            kind.name,
+                            kind.draws,
+                            format_count(kind.triangles)
                         ));
                     }
                     if stats.sprite_batches > 0 {

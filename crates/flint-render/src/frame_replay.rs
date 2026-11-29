@@ -159,6 +159,11 @@ pub struct ReplayRenderer {
     /// and the files under `replay/` that hold their textures
     /// ([`crate::stylize::history`]).
     pub style_history: Vec<crate::stylize::history::StyleHistoryState>,
+    /// Each render feature's section (ADR 0141 section 9), by its name:
+    /// what its `RenderFeature::capture` wrote. Left out when empty, so a
+    /// capture without features reads as it did.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<String, serde_json::Value>,
 }
 
 /// A palette copied in the frame's encoder, not yet read.
@@ -415,8 +420,11 @@ pub struct FrameInputsState {
     pub view_2d_offset: [f32; 2],
     pub view_2d_ortho_height: f32,
     pub view_2d_aspect_ratio: f32,
-    /// Whether particles were drawn: they are `particles.bin` (see
-    /// [`ParticlesState`]).
+    /// A capture's before #1738: whether particles were drawn, as
+    /// `replay/particles.bin` and [`ReplayInputs::particles`]. The particles
+    /// package's feature reads it from such a capture
+    /// ([`InputSection::Legacy`](crate::feature::InputSection::Legacy));
+    /// written false since, so a frame with no feature keeps its format.
     pub particles: bool,
     pub world_lines: Vec<WorldLineState>,
     /// What bent the grass, each a position.
@@ -426,10 +434,31 @@ pub struct FrameInputsState {
     pub ocean_tint: Option<OceanTintState>,
     /// The screen field the game filled (#859), each shape tagged by kind.
     pub style_field: Vec<flint_core::style_field::FieldShape>,
+    /// Each render feature's input (`FrameInputs::features`, ADR 0141
+    /// section 9, #1737), by the feature's name: what its
+    /// `RenderFeature::capture_input` wrote. Left out when empty, so a
+    /// frame without features writes what it did; a capture with none
+    /// hands each feature the fields above instead
+    /// ([`InputSection::Legacy`](crate::feature::InputSection::Legacy)).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<String, serde_json::Value>,
+    /// Each render feature's files (#1738), by the feature's name: written
+    /// under `replay/<name>/`, listed here by name, read back by
+    /// [`read_feature_files`]. Left out when empty.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub feature_files: BTreeMap<String, crate::feature::InputFiles>,
+    /// A capture's with no sections: the files its `replay/` held besides
+    /// the core's own, for its features' legacy read
+    /// ([`read_feature_files`]). Never written.
+    #[serde(skip)]
+    pub legacy_files: crate::feature::InputFiles,
 }
 
 impl FrameInputsState {
-    /// `inputs` as data, its entities named from `world`.
+    /// `inputs`' core fields as data, its entities named from `world`. The
+    /// features' sections need the renderer that has the features: a host
+    /// takes the whole frame with
+    /// [`SceneRenderer::frame_inputs_state`](crate::SceneRenderer::frame_inputs_state).
     pub fn of(inputs: &crate::FrameInputs<'_>, world: &FlintWorld) -> Self {
         let name = |id: flint_core::EntityId| entity_name(world, id);
         Self {
@@ -453,7 +482,7 @@ impl FrameInputsState {
             view_2d_offset: inputs.view_2d.camera_offset,
             view_2d_ortho_height: inputs.view_2d.ortho_height,
             view_2d_aspect_ratio: inputs.view_2d.aspect_ratio,
-            particles: inputs.particles.is_some(),
+            particles: false,
             world_lines: inputs
                 .world_lines
                 .iter()
@@ -484,6 +513,9 @@ impl FrameInputsState {
                 below: t.below,
             }),
             style_field: inputs.style_field.to_vec(),
+            features: BTreeMap::new(),
+            feature_files: BTreeMap::new(),
+            legacy_files: Default::default(),
         }
     }
 }
@@ -497,14 +529,25 @@ pub struct OwnedFrameInputs {
     pub world_lines: Vec<flint_core::world_line::WorldLine>,
     pub grass_benders: Vec<crate::GrassEntityPosition>,
     pub contact_velocities: Vec<(flint_core::EntityId, [f32; 3])>,
+    /// Each render feature's input made again from its section (#1737),
+    /// lent by [`inputs`](Self::inputs): empty unless made by
+    /// [`SceneRenderer::replay_inputs`](crate::SceneRenderer::replay_inputs).
+    pub features: Vec<crate::feature::OwnedInput>,
     /// The names the replay's world has no entity of.
     pub unknown: Vec<String>,
+    /// What else a replay should say, a line each: a section for a feature
+    /// the build lacks (`feature-missing: <name>`).
+    pub notes: Vec<String>,
 }
 
 impl OwnedFrameInputs {
-    /// The frame's inputs, particles none (a replay uploads its own).
+    /// The frame's inputs, each feature's lent as its section made it.
     pub fn inputs(&self) -> crate::FrameInputs<'_> {
         let s = &self.state;
+        let mut features = crate::feature::FeatureInputs::default();
+        for input in &self.features {
+            features.give_owned(input);
+        }
         crate::FrameInputs {
             time: s.time,
             dt: s.dt,
@@ -523,7 +566,6 @@ impl OwnedFrameInputs {
                 ortho_height: s.view_2d_ortho_height,
                 aspect_ratio: s.view_2d_aspect_ratio,
             },
-            particles: None,
             world_lines: &self.world_lines,
             grass_benders: &self.grass_benders,
             contact_velocities: &self.contact_velocities,
@@ -545,6 +587,7 @@ impl OwnedFrameInputs {
                 }),
             draw_controls: None,
             style_field: &s.style_field,
+            features,
         }
     }
 }
@@ -604,7 +647,9 @@ impl FrameInputsState {
                 })
                 .collect(),
             contact_velocities,
+            features: Vec::new(),
             unknown,
+            notes: Vec::new(),
         }
     }
 }
@@ -682,128 +727,6 @@ impl CameraState {
     }
 }
 
-/// `particles.bin` read back (#1089): its instances, and each emitter's
-/// draw as the renderer uploads it.
-pub struct ReplayParticles {
-    pub instances: Vec<crate::ParticleInstance>,
-    pub emitters: Vec<EmitterDraw>,
-}
-
-impl ReplayParticles {
-    /// The stream `bytes` (as `particles.bin` holds it) and the draws
-    /// `emitters` index into it. An emitter past the stream's end is left
-    /// out.
-    pub fn read(bytes: &[u8], emitters: &[EmitterDraw]) -> Self {
-        let size = std::mem::size_of::<crate::ParticleInstance>();
-        let whole = bytes.len() / size * size;
-        Self {
-            instances: bytemuck::pod_collect_to_vec(&bytes[..whole]),
-            emitters: emitters.to_vec(),
-        }
-    }
-
-    /// What [`SceneRenderer::update_particles`](crate::SceneRenderer::update_particles) takes:
-    /// each emitter's draw as it was captured (a capture names its entity,
-    /// so `entity_id` is `None`).
-    pub fn draws(&self) -> Vec<crate::ParticleDraw<'_>> {
-        use crate::ParticleBlendMode as B;
-        self.emitters
-            .iter()
-            .filter_map(|e| {
-                let (first, count) = (e.first as usize, e.count as usize);
-                Some(crate::ParticleDraw {
-                    entity_id: None,
-                    emitter_index: e.emitter_index,
-                    emitter_name: &e.emitter,
-                    instances: self.instances.get(first..first + count)?,
-                    blend_mode: match e.blend.as_str() {
-                        "Additive" => B::Additive,
-                        "Premultiplied" => B::Premultiplied,
-                        "Multiply" => B::Multiply,
-                        _ => B::Alpha,
-                    },
-                    texture: &e.texture,
-                    frames_x: e.frames[0],
-                    frames_y: e.frames[1],
-                    sort_key: e.sort_key,
-                    soft_distance: e.soft_distance,
-                    fade_near: e.fade_near,
-                    fade_far: e.fade_far,
-                    lighting: e.lighting,
-                    fog: e.fog,
-                    stretch: e.stretch,
-                })
-            })
-            .collect()
-    }
-}
-
-/// One emitter's draw in `replay/particles.bin`: `count` packed
-/// `ParticleInstance`s (16 little-endian f32 each: `pos_size`, `color`,
-/// `rotation_frame`, `vel_stretch`) from instance `first`, with the draw
-/// data the renderer took with them. The file is the frame's whole packed
-/// stream, camera-sorted as drawn.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct EmitterDraw {
-    /// The emitting entity by name; `None` for a detached burst.
-    pub entity: Option<String>,
-    pub emitter: String,
-    pub emitter_index: usize,
-    pub first: u32,
-    pub count: u32,
-    /// The blend, as Rust prints it (`Alpha`, `Additive`...).
-    pub blend: String,
-    pub texture: String,
-    pub frames: [u32; 2],
-    pub sort_key: f32,
-    pub soft_distance: f32,
-    pub fade_near: f32,
-    pub fade_far: f32,
-    pub lighting: f32,
-    pub fog: bool,
-    pub stretch: f32,
-}
-
-/// The frame's particles: the packed stream and each emitter's draw.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct ParticlesState {
-    pub emitters: Vec<EmitterDraw>,
-    /// `particles.bin`'s bytes.
-    pub bytes: Vec<u8>,
-}
-
-impl ParticlesState {
-    /// The frame's particle draws (`FrameInputs::particles`), named from
-    /// `world`.
-    pub fn of(draws: &[crate::ParticleDraw<'_>], world: &FlintWorld) -> Self {
-        let mut out = Self::default();
-        for d in draws {
-            let first = (out.bytes.len() / std::mem::size_of::<crate::ParticleInstance>()) as u32;
-            out.bytes
-                .extend_from_slice(bytemuck::cast_slice(d.instances));
-            out.emitters.push(EmitterDraw {
-                entity: d.entity_id.map(|id| entity_name(world, id)),
-                emitter: d.emitter_name.to_string(),
-                emitter_index: d.emitter_index,
-                first,
-                count: d.instances.len() as u32,
-                blend: format!("{:?}", d.blend_mode),
-                texture: d.texture.to_string(),
-                frames: [d.frames_x, d.frames_y],
-                sort_key: d.sort_key,
-                soft_distance: d.soft_distance,
-                fade_near: d.fade_near,
-                fade_far: d.fade_far,
-                lighting: d.lighting,
-                fog: d.fog,
-                stretch: d.stretch,
-            });
-        }
-        out
-    }
-}
-
 /// `replay/inputs.json`: what the host gave the frame, and what the
 /// renderer held.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -819,8 +742,60 @@ pub struct ReplayInputs {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub camera: Option<CameraState>,
     pub renderer: ReplayRenderer,
-    /// The particle draws of `particles.bin`.
-    pub particles: Vec<EmitterDraw>,
+    /// A capture's before #1738: the particle draws `replay/particles.bin`
+    /// held, which the particles package's feature reads from such a
+    /// capture (its legacy read, ADR 0141 section 9). Since, the draws are
+    /// the feature's section and `replay/particles/particles.bin`, and this
+    /// is written empty, so a frame with no feature keeps its format.
+    pub particles: Vec<serde_json::Value>,
+}
+
+/// Read each render feature's files back into `inputs` (#1738): for a
+/// capture with sections, the files `frame.feature_files` names, from
+/// `replay/<feature>/`; for one with none, `listed` (the manifest's
+/// `replay.files`) less the core's own, from `replay/`, for the features'
+/// legacy read. What doesn't read is said, a line each.
+pub fn read_feature_files(
+    replay_dir: &std::path::Path,
+    listed: &[String],
+    inputs: &mut ReplayInputs,
+) -> Vec<String> {
+    let mut said = Vec::new();
+    let state = &mut inputs.frame;
+    if state.features.is_empty() {
+        let core = [
+            "replay/world.toml",
+            "replay/inputs.json",
+            "replay/skinning.bin",
+        ];
+        for file in listed {
+            let Some(name) = file.strip_prefix("replay/") else {
+                continue;
+            };
+            if core.contains(&file.as_str()) || !crate::feature::InputFiles::plain(name) {
+                continue;
+            }
+            match flint_core::vfs::read(replay_dir.join(name)) {
+                Ok(bytes) => state.legacy_files.put(name, bytes),
+                Err(e) => said.push(format!("{file}: {e}")),
+            }
+        }
+        return said;
+    }
+    for (feature, files) in state.feature_files.iter_mut() {
+        let names: Vec<String> = files.iter().map(|(n, _)| n.to_string()).collect();
+        for name in names {
+            if !crate::feature::InputFiles::plain(&name) {
+                said.push(format!("replay/{feature}/{name}: not a plain file name"));
+                continue;
+            }
+            match flint_core::vfs::read(replay_dir.join(feature).join(&name)) {
+                Ok(bytes) => files.put(&name, bytes),
+                Err(e) => said.push(format!("replay/{feature}/{name}: {e}")),
+            }
+        }
+    }
+    said
 }
 
 impl ReplayInputs {
@@ -1010,5 +985,23 @@ mod tests {
         // A capture from before the grid was recorded replays as it always
         // did, without one (#1211)
         assert!(!old.grid);
+    }
+
+    /// A capture made on `main` before render features had sections
+    /// (#1737), frozen: its `inputs.json` reads with no sections and is
+    /// written back byte for byte, so a frame with no feature keeps its
+    /// format, and a replay hands its features the old fields.
+    #[test]
+    fn a_capture_from_before_feature_sections_reads_and_writes_as_it_was() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+            "../../tests/fixtures/frames/two_crates_before_1737.flintframe/replay/inputs.json",
+        );
+        let text = flint_core::vfs::read_to_string(&path).expect("the frozen capture's inputs");
+        // Git may check it out CRLF; the writer wrote LF
+        let text = text.replace("\r\n", "\n");
+        let inputs: ReplayInputs = serde_json::from_str(&text).unwrap();
+        assert!(inputs.frame.features.is_empty());
+        assert!(inputs.renderer.features.is_empty());
+        assert_eq!(serde_json::to_string_pretty(&inputs).unwrap(), text);
     }
 }

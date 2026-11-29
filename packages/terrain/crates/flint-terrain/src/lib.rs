@@ -7,7 +7,9 @@
 //! crate (#1615).
 //!
 //! The terrain package's crate (#1623, `packages/terrain/`). The `render`
-//! feature adds [`scene`]: a scene's terrain built into a renderer, after
+//! feature adds [`render`], the terrain's GPU half (its pipeline, shader and
+//! draw kind, a render feature on ADR 0141's seam since #1740), and
+//! [`scene`]: a scene's terrain built into it, after
 //! `SceneRenderer::bind_scene` (the renderer built it itself until #1615).
 //! `player` is the package's player part ([`player::PACKAGE`]: that build
 //! as the kernel's scene binder, and the `terrain` script module), `cli` its
@@ -28,6 +30,9 @@ pub mod heightmap;
 #[cfg(feature = "player")]
 pub mod player;
 pub mod procgen;
+#[cfg(feature = "render")]
+pub mod render;
+pub mod scatter;
 #[cfg(feature = "render")]
 pub mod scene;
 pub mod source;
@@ -120,6 +125,15 @@ mod tests {
             held += 1;
         }
         assert!(held >= 27, "only {held} described defaults found");
+        // Every grass key a reader takes is a field here (#1788), so
+        // `flint render --set`, `flint schema` and `flint check` know it
+        for field in GrassConfig::fields() {
+            let described = fields
+                .get(&field)
+                .and_then(|f| f["description"].as_str())
+                .unwrap_or_else(|| panic!("the schema has no `{field}`"));
+            assert!(described.contains("(default "), "{field}: {described}");
+        }
     }
 
     #[test]
@@ -171,7 +185,7 @@ mod tests {
             assert_eq!(terrain.heightmap_path, "h.png");
             let grass = GrassConfig::from_component(&world.view(id, comp::TERRAIN), false);
             assert!(grass.enabled);
-            assert_eq!(grass.density, 8.0);
+            assert_eq!(grass.density, 16.0);
             assert_eq!(grass.color_tip, GrassConfig::default().color_tip);
         }
         let said: Vec<String> = world

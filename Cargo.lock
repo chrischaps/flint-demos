@@ -2013,6 +2013,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "flint-panels"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "flint-core",
+ "flint-ecs",
+ "flint-import",
+ "flint-package",
+ "flint-render",
+ "flint-schema",
+ "flint-script",
+ "image",
+ "pollster",
+ "rhai",
+ "toml",
+ "tracing",
+ "wgpu",
+]
+
+[[package]]
 name = "flint-particles"
 version = "0.1.0"
 dependencies = [
@@ -2031,8 +2051,10 @@ dependencies = [
  "flint-viewer",
  "flint-widgets",
  "image",
+ "naga",
  "rhai",
  "serde",
+ "serde_json",
  "toml",
  "toml_edit 0.22.27",
  "tracing",
@@ -2061,6 +2083,7 @@ dependencies = [
  "thiserror 2.0.18",
  "toml",
  "tracing",
+ "web-time",
 ]
 
 [[package]]
@@ -2093,6 +2116,7 @@ dependencies = [
  "flint-living",
  "flint-music",
  "flint-package",
+ "flint-panels",
  "flint-particles",
  "flint-physics",
  "flint-pixels",
@@ -2230,6 +2254,7 @@ dependencies = [
  "flint-ecs",
  "flint-geometry",
  "flint-import",
+ "flint-particles",
  "flint-pixels",
  "flint-scene",
  "flint-schema",
@@ -2386,6 +2411,7 @@ name = "flint-terrain"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
  "clap",
  "egui",
  "flint-core",
@@ -2396,11 +2422,13 @@ dependencies = [
  "flint-script",
  "flint-viewer",
  "image",
+ "naga",
  "noise",
  "rand 0.9.2",
  "rand_chacha",
  "rhai",
  "serde",
+ "serde_json",
  "toml",
  "tracing",
  "web-time",

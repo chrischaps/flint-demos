@@ -9,16 +9,16 @@ mod draw_list;
 mod draw_times;
 mod draws;
 mod extract;
+mod features;
 mod fog_veil;
 mod frame;
 mod grass;
 mod grass_ground;
 mod helpers;
+mod instancing;
 mod lights;
 mod msaa;
 mod overdraw;
-mod panels;
-mod particles;
 mod pipelines;
 mod post;
 mod render_passes;
@@ -28,22 +28,23 @@ mod sky;
 mod splines;
 mod stats;
 mod style_mask;
-mod terrain;
+mod views;
 mod water;
 
 pub use binding::{BoundGrass, BoundScene, SceneBinding};
 pub use capture::HeldFrameCapture;
 pub use describe::FrameHost;
-use draw_list::{Blend, Draw, DrawItem, DrawList, Layer, VertexStage};
+pub use draw_list::Blend;
+use draw_list::{Draw, DrawItem, DrawList, Layer, Slot, Stage, VertexStage};
 pub use draw_times::DrawTimesRead;
-pub(crate) use fog_veil::FOG_VEIL_FORMAT;
+pub(crate) use features::ItemSink;
+pub(crate) use fog_veil::{FOG_VEIL_BLEND, FOG_VEIL_FORMAT};
 pub use frame::{DrawControls, DrawLimit, FrameInputs, SteppedPass, View2d};
 pub use grass_ground::{load_grass_ground_in, load_scene_grass_ground, LoadedGrassGround};
-pub use particles::load_scene_particle_textures;
+pub(crate) use helpers::mat4_inv_transpose;
 use post::next_post_config_generation;
 use render_passes::RenderPhase;
 pub use splines::{load_scene_splines, LoadedSplines, SplineCollider};
-pub use terrain::TerrainSplat;
 
 pub use lights::LightingLevers;
 use skinning::{CachedBoneBind, SHADOW_BONE_KEY};
@@ -57,7 +58,6 @@ use crate::gpu_mesh::MeshCache;
 use crate::grass_pipeline::{
     GrassEntityPosition, GrassGround, GrassHeight, GrassInstanceGpu, MAX_GRASS_ENTITIES,
 };
-use crate::particle_pipeline::{ParticleBuffers, ParticleDrawCall};
 use crate::pipeline::{MaterialUniforms, SceneLayouts, TransformUniforms};
 use crate::postprocess::{
     PostProcessConfig, PostProcessPipeline, PostProcessResources, HDR_FORMAT,
@@ -128,6 +128,11 @@ pub(super) struct DrawCall {
     /// Drawn with no face culled, in the scene and shadow passes: its
     /// material is glTF `doubleSided` (#623).
     double_sided: bool,
+    /// One of a `model`'s meshes (imported, made by a spec, or a runtime
+    /// mesh): what may join an instanced batch (#1824). A procedural box
+    /// draws alone: blockout boxes lie flush on each other (a kerb on a
+    /// road), and a batch would change which wins their depth ties.
+    model_mesh: bool,
 }
 
 /// A draw's level of detail in world space: the band of camera distances it
@@ -501,6 +506,15 @@ pub struct RendererConfig {
     /// shadow/blit passes stay single-sample; depth consumers read a
     /// sample-0 resolve.
     pub sample_count: u32,
+    /// The render features it draws (ADR 0141, #1736), in the launcher's
+    /// package order: what the packages' makers made for this renderer
+    /// (`flint_package::render::RenderFeatures`). None: the kernel's frame.
+    pub features: Vec<Box<dyn crate::feature::RenderFeature>>,
+    /// What draws the frame as several views laid on one page (ADR 0141
+    /// section 13, #1739): the package's that registered one
+    /// (`flint_package::render::RenderFeatures::composer`). None: the
+    /// frame is one view.
+    pub composer: Option<Box<dyn crate::view_composer::ViewComposer>>,
 }
 
 impl Default for RendererConfig {
@@ -508,6 +522,8 @@ impl Default for RendererConfig {
         Self {
             show_grid: false,
             sample_count: 1,
+            features: Vec::new(),
+            composer: None,
         }
     }
 }
@@ -519,6 +535,9 @@ pub struct SceneRenderer {
     /// Every pipeline that bakes in the MSAA sample count, and that count,
     /// replaced whole by `set_msaa` (ADR 0118, #735).
     pipelines: ScenePipelines,
+    /// The render features it draws (ADR 0141, #1736), each with its
+    /// kinds as draw-list slots.
+    features: features::FeatureSet,
     /// Shallow wooze (#215): each entity's drift this frame, from the caller.
     /// Its pipelines are in `pipelines`, built when the first draw needs them.
     shallow_wooze: HashMap<flint_core::EntityId, ShallowWoozeDraw>,
@@ -530,6 +549,8 @@ pub struct SceneRenderer {
     /// Per-(entity, sub-mesh) transform/material resources reused across
     /// frames; see `CachedDrawBinds`.
     draw_bind_cache: DrawBindCache,
+    /// The frame's instanced batches of opaque statics (#1824).
+    instancing: instancing::Instancing,
     /// Uploaded procedural boxes keyed by size/colour/wireframe.
     box_mesh_cache: HashMap<u64, CachedBoxMesh>,
     /// Bumped once per `update_from_world`; stamps cache entries.
@@ -565,8 +586,6 @@ pub struct SceneRenderer {
     selection_outline: Option<crate::selection_outline::SelectionOutline>,
     /// The procedural sky and the texture skybox (ADR 0118, #736).
     sky: sky::SkyRenderer,
-    /// The loaded terrain's chunk draws and material (ADR 0118, #736).
-    terrain: terrain::TerrainRenderer,
     camera_frustum: Option<crate::frustum::Frustum>,
     /// Draws the last `render_to` set aside by level of detail
     lod_culled: u32,
@@ -596,8 +615,9 @@ pub struct SceneRenderer {
     draw_times: draw_times::DrawTimes,
     /// A replay's overdraw view of the scene pass (#1203).
     overdraw: overdraw::Overdraw,
-    /// Comic panels (#880, ADR 0120): the layout and each panel's view
-    panel_state: panels::PanelState,
+    /// The view composer and each of its views (ADR 0120, ADR 0141
+    /// section 13): comic panels' page
+    views: views::ViewState,
     /// Per-entity styles (#263): who is styled, how far, the mask and
     /// albedo passes (ADR 0118, #736).
     style_mask: style_mask::StyleMaskState,
@@ -629,14 +649,6 @@ pub struct SceneRenderer {
     /// A split view's other side's boil (`prepare_again`), drawn by the
     /// next `encode_again_to` only.
     again_boil: Option<flint_core::field_frame::BoilFrame>,
-    // Particles (ADR 0068): their pipeline is in `pipelines`, and what it
-    // draws from here, so instances uploaded before an MSAA change still draw.
-    particle_buffers: Option<ParticleBuffers>,
-    particle_draws: Vec<ParticleDrawCall>,
-    /// Texture bind groups keyed by texture-cache name ("" = white).
-    particle_texture_bind_groups: HashMap<String, std::sync::Arc<wgpu::BindGroup>>,
-    /// Reused CPU staging for the per-frame instance upload.
-    particle_upload_scratch: Vec<crate::particles::ParticleInstance>,
     /// Editor/gizmo line overlay, drawn on top regardless of debug mode.
     debug_overlay_draws: Vec<DrawCall>,
     /// Depth-tested script lines for the next frame (ADR 0083), and the
@@ -764,8 +776,21 @@ impl SceneRenderer {
         let sample_count = Self::resolve_sample_count(config.sample_count);
 
         let layouts = SceneLayouts::new(device);
-        let pipelines =
-            ScenePipelines::build(device, scene_format, sample_count, &layouts, Present::NEW);
+        // The features before the first pipeline: `ScenePipelines::build`
+        // builds theirs too (ADR 0141 section 5)
+        let mut features = features::FeatureSet::new(config.features);
+        let pipelines = ScenePipelines::build(
+            device,
+            scene_format,
+            sample_count,
+            &layouts,
+            Present::NEW,
+            &mut features,
+        );
+        let mut draws = DrawList::default();
+        if !features.is_empty() {
+            draws.set_kinds(features.order.clone(), features.sorts());
+        }
         let archetype_visuals = HashMap::new();
         let texture_cache = TextureCache::new(device, queue);
 
@@ -795,10 +820,6 @@ impl SceneRenderer {
             &layouts.transform_bind_group_layout,
         );
         let sky = sky::SkyRenderer::new(device, pipelines.sky.as_deref());
-        let particle_buffers = pipelines
-            .particle
-            .as_ref()
-            .map(|p| ParticleBuffers::new(device, p));
 
         // Create post-processing pipeline and resources
         let postprocess_config = PostProcessConfig::default();
@@ -808,10 +829,12 @@ impl SceneRenderer {
         Self {
             layouts,
             pipelines,
+            features,
             shallow_wooze: HashMap::new(),
             archetype_visuals,
             mesh_cache: MeshCache::new(),
             draw_bind_cache: DrawBindCache::default(),
+            instancing: instancing::Instancing::default(),
             box_mesh_cache: HashMap::new(),
             extract_frame: 0,
             ray_meshes: HashMap::new(),
@@ -819,7 +842,7 @@ impl SceneRenderer {
             ray_scene: Arc::default(),
             skinning: Default::default(),
             grid_draw,
-            draws: DrawList::default(),
+            draws,
             debug_state: DebugState::default(),
             wireframe_overlay_draws: Vec::new(),
             normal_arrow_draws: Vec::new(),
@@ -832,7 +855,6 @@ impl SceneRenderer {
             entity_children: HashMap::new(),
             selection_outline: None,
             sky,
-            terrain: Default::default(),
             camera_frustum: None,
             lod_culled: 0,
             gpu_timer: None,
@@ -844,7 +866,7 @@ impl SceneRenderer {
             pass_knobs: None,
             draw_times: Default::default(),
             overdraw: Default::default(),
-            panel_state: Default::default(),
+            views: views::ViewState::new(config.composer),
             style_mask: style_mask::StyleMaskState::new(),
             fog_veil: fog_veil::FogVeilState::default(),
             mask_view_forced: false,
@@ -855,12 +877,6 @@ impl SceneRenderer {
             style_dt: 1.0 / 60.0,
             frame_boil: None,
             again_boil: None,
-            // Particles (ADR 0068): no instances until a caller steps a
-            // ParticleSystem, so a scene without one draws none.
-            particle_buffers,
-            particle_draws: Vec::new(),
-            particle_texture_bind_groups: HashMap::new(),
-            particle_upload_scratch: Vec::new(),
             debug_overlay_draws: Vec::new(),
             world_lines: Vec::new(),
             world_line_px_per_point: 1.0,
@@ -905,128 +921,6 @@ impl SceneRenderer {
             grass_wooze: None,
             device_lost: false,
         }
-    }
-
-    /// Load terrain chunks and create GPU resources for terrain rendering.
-    #[allow(clippy::too_many_arguments)]
-    pub fn load_terrain(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        chunks: &[flint_geometry::terrain_chunk::TerrainChunk],
-        transform: &Transform,
-        texture_tile: f32,
-        metallic: f32,
-        roughness: f32,
-        splat: terrain::TerrainSplat<'_>,
-        layer_paths: &[String; 4],
-        scene_dir: &Path,
-    ) {
-        let scope = self.asset_scope();
-        self.terrain.load_terrain(
-            device,
-            queue,
-            self.pipelines.terrain.as_deref(),
-            &mut self.texture_cache,
-            &self.layouts.transform_bind_group_layout,
-            &scope,
-            chunks,
-            transform,
-            texture_tile,
-            metallic,
-            roughness,
-            splat,
-            layer_paths,
-            scene_dir,
-        );
-    }
-
-    /// Reload only the terrain geometry (vertex/index buffers) without rebuilding
-    /// the material bind group. Used for brush sculpting where only the mesh changes.
-    pub fn reload_terrain_geometry(
-        &mut self,
-        device: &wgpu::Device,
-        chunks: &[flint_geometry::terrain_chunk::TerrainChunk],
-        transform: &Transform,
-    ) {
-        self.terrain.reload_terrain_geometry(
-            device,
-            &self.layouts.transform_bind_group_layout,
-            chunks,
-            transform,
-        );
-    }
-
-    /// Load terrain from raw data (heightmap-generated chunks + raw splat RGBA).
-    /// Like `load_terrain()` but accepts raw splat data instead of a file path.
-    #[allow(clippy::too_many_arguments)]
-    pub fn load_terrain_from_data(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        chunks: &[flint_geometry::terrain_chunk::TerrainChunk],
-        transform: &Transform,
-        texture_tile: f32,
-        metallic: f32,
-        roughness: f32,
-        splat_data: &[u8],
-        splat_res: u32,
-        layer_paths: &[String; 4],
-        spec_dir: &Path,
-    ) {
-        self.terrain.load_terrain_from_data(
-            device,
-            queue,
-            self.pipelines.terrain.as_deref(),
-            &mut self.texture_cache,
-            &self.layouts.transform_bind_group_layout,
-            chunks,
-            transform,
-            texture_tile,
-            metallic,
-            roughness,
-            splat_data,
-            splat_res,
-            layer_paths,
-            spec_dir,
-        );
-    }
-
-    /// Name the entity the loaded terrain belongs to (#310): a
-    /// `style_mask` (or a style's own component) on it, or on an ancestor,
-    /// then masks the terrain's chunks like any styled mesh. Hosts call it
-    /// beside [`load_terrain`](Self::load_terrain); `None` leaves the
-    /// terrain unmasked, as it was before. Public since #1615: the terrain
-    /// package builds the terrain (its scene binder, #1623).
-    pub fn set_terrain_entity(&mut self, entity: Option<flint_core::EntityId>) {
-        self.terrain.entity = entity;
-    }
-
-    /// Change the loaded terrain's material at run time (#1698): its
-    /// `texture_tile`, `metallic` and `roughness`, written into the
-    /// uniform every chunk shares, so the next frame draws them. One
-    /// 12-byte write, no new buffer or bind group; nothing with no terrain.
-    pub fn set_terrain_material(
-        &mut self,
-        queue: &wgpu::Queue,
-        texture_tile: f32,
-        metallic: f32,
-        roughness: f32,
-    ) {
-        if let Some(buf) = &self.terrain.material_buffer {
-            // texture_tile, metallic, roughness lead TerrainUniforms;
-            // the per-frame tonemapping flag at byte 12 is left as it is
-            queue.write_buffer_counted(
-                buf,
-                0,
-                bytemuck::cast_slice(&[texture_tile, metallic, roughness]),
-            );
-        }
-    }
-
-    /// Clear terrain draw calls (for scene transitions)
-    pub fn clear_terrain(&mut self) {
-        self.terrain.clear();
     }
 
     /// Upload an entity's bone matrices to the GPU.
@@ -1330,8 +1224,6 @@ impl SceneRenderer {
             return;
         }
         self.draws.clear_extracted();
-        self.draws
-            .sync_terrain(self.terrain.draws.len(), self.terrain.entity);
         self.sprite2d_batches.clear();
         self.wireframe_overlay_draws.clear();
         self.normal_arrow_draws.clear();
@@ -1560,12 +1452,18 @@ impl SceneRenderer {
             self.apply_shallow_wooze(device);
         }
 
-        // A debug view of a terrain (#1692): its pipelines and, for the two
-        // wireframes, each chunk shape's edges, made the first frame one draws
-        if !self.terrain.draws.is_empty() && (need_overlay || self.debug_state.mode.as_u32() != 0) {
-            self.pipelines.ensure_terrain_debug(device);
-            if need_overlay {
-                self.terrain.ensure_wires(device);
+        // The opaque statics that share a mesh and a material, as batches
+        // (#1824), after shallow wooze has marked its own; their pipelines
+        // the first frame a scene has one
+        let selected = self.selection_set();
+        let styled = &self.style_mask.by_entity;
+        self.instancing.group(&mut self.draws, |id| {
+            styled.contains_key(&id) || selected.contains(&id)
+        });
+        if self.instancing.any() {
+            self.pipelines.ensure_instanced(device, &self.layouts);
+            if let Some(sp) = &mut self.shadow_pass {
+                sp.ensure_instanced(device);
             }
         }
 

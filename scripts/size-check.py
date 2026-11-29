@@ -85,12 +85,14 @@ TREE_BYTES = 107 * MB
 # its own repository since #1753; what is left of it here is a package's
 # pages (packages/<name>/docs/, #1563) and docs/' notes and ADRs.
 AREAS = [
-    ("book", ("docs/",), 11 * MB),  # 70.2; 75.3 at #1753, then 9.5 (7.9 the packages' pages)
-    ("tests", ("tests/", "crates/flint-cli/tests/golden/"), 50 * MB),  # 45.7 (#984: the 19.2 MB the fixtures borrowed)
+    # 70.2; 75.3 at #1753, then 9.5 (7.9 the packages' pages); 11.0 at #1842,
+    # with room for Phase 4a's pages and their images (#1734)
+    ("book", ("docs/",), 14 * MB),
+    ("tests", ("tests/", "crates/flint-cli/tests/golden/"), 50 * MB),  # and packages/<name>/goldens/ (#1745)  # 45.7 (#984: the 19.2 MB the fixtures borrowed)
     ("showcase_game", ("showcase_game/",), 18 * MB),  # 16.2 (#984: its own YBot)
-    # 16.1; 20.5 at #1303 (on a CRLF disk); 23.1 at #1599 as git stores it.
-    # All source: crates, schemas, styles, scripts, tools
-    ("engine", ("",), 25 * MB),
+    # 16.1; 20.5 at #1303 (on a CRLF disk); 23.1 at #1599 as git stores it;
+    # 25.2 at #1842. All source: crates, schemas, styles, scripts, tools
+    ("engine", ("",), 28 * MB),
 ]
 
 BINARY = {
@@ -201,9 +203,18 @@ def is_book(path: str) -> bool:
     return path.startswith("docs/") or (len(parts) > 3 and parts[0] == "packages" and parts[2] == "docs")
 
 
+def is_package_golden(path: str) -> bool:
+    """A package's goldens, their PNGs and scenes, kept in its folder (#1745):
+    tests, as the kernel's list beside crates/flint-cli/tests/golden/ is."""
+    parts = path.split("/")
+    return len(parts) > 3 and parts[0] == "packages" and parts[2] == "goldens"
+
+
 def area_of(path: str) -> str:
     if is_book(path):
         return "book"
+    if is_package_golden(path):
+        return "tests"
     for name, prefixes, _ in AREAS:
         if any(path.startswith(p) for p in prefixes):
             return name
@@ -227,14 +238,17 @@ def check(files: list[Path], names: set[str], report: bool) -> list[str]:
         if ext not in BINARY:
             continue
         data = f.read_bytes()
-        by_hash[hashlib.sha256(data).hexdigest()].append(p)
+        # An empty file holds no bytes to share (a frozen capture's empty
+        # replay/skinning.bin and particles.bin, which its reader asks for, #1737)
+        if data:
+            by_hash[hashlib.sha256(data).hexdigest()].append(p)
         # colour type 4 or 6: grey or RGB with alpha
         if is_book(p) and png_size(data) and data[25] in (4, 6) and p not in ALPHA_EXCEPTIONS:
             problems.append(
                 f"{p}: a book PNG with an alpha channel; a render's is 255 everywhere, about 8% of the file "
                 f"(python tools/assets/pack_book_images.py {p}: same pixels; a needed alpha: ALPHA_EXCEPTIONS)"
             )
-        if p.startswith(NOT_TEXTURES) or is_book(p):
+        if p.startswith(NOT_TEXTURES) or is_book(p) or is_package_golden(p):
             continue
         textures = []
         if ext in IMAGES:

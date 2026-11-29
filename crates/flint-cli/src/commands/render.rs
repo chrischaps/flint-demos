@@ -26,6 +26,7 @@ use anyhow::{anyhow, Context, Result};
 use flint_core::components as comp;
 use flint_core::load_report;
 use flint_core::Vec3;
+use flint_package::debug_view::DebugChoice;
 use flint_package::CapturePose;
 use flint_player::{ExpressionTimeline, HeadlessGame, ScriptLook};
 use flint_render::model_loader::{self, ModelLoadConfig};
@@ -398,6 +399,15 @@ pub(super) fn render(
     drop(read);
     say!("Loaded scene: {}", scene_file.scene.name);
     say!("Entities: {}", world.entity_count());
+    // A scene that opens already running (#1760) is the player's to warm: a
+    // capture's clock starts at the scene's start, so say where its first
+    // frame is
+    if let Some(seconds) = scene_file.scene.prewarm.filter(|s| *s > 0.0) {
+        eprintln!(
+            "Warning: the scene prewarms {seconds} s in the player; a render starts at its \
+             start, so --script-time {seconds} draws what the player's first frame shows"
+        );
+    }
     // The particles are the particles package's (#1622): a flint without it
     // can't step any, so a render that asks for them names the package
     if args.clock.particle_time.is_some() && particles().is_none() {
@@ -705,16 +715,18 @@ fn pose_still(world: &mut flint_ecs::FlintWorld) {
 /// The renderer's share of a capture's scene, the same for the one-renderer
 /// path and every stage (#739): the scene bound (its project and folder,
 /// nothing of a last scene, its `[environment]` levers, its terrain and
-/// grass), with the CLI's levers over them.
+/// grass), with the CLI's levers over them. Returns the ground the
+/// packages' bind made, which a stage's game keeps for its scripts'
+/// `terrain_height`, as the player does (#1731).
 fn bind_capture_scene(
     args: &RenderArgs,
     ctx: &HeadlessContext,
     renderer: &mut SceneRenderer,
-    world: &flint_ecs::FlintWorld,
+    world: &mut flint_ecs::FlintWorld,
     scene_file: &flint_scene::SceneFile,
     binding: &flint_render::SceneBinding,
     packages: Option<&flint_core::package::InUse>,
-) {
+) -> Option<flint_package::bind::SceneGround> {
     let binding = binding
         .clone()
         .with_environment(scene_file.environment.as_ref());
@@ -767,6 +779,7 @@ fn bind_capture_scene(
     if let Some(strength) = args.shading.sheen_strength {
         renderer.set_sheen(args.shading.sheen_color.unwrap_or([1.0; 3]), strength);
     }
+    terrain
 }
 
 /// What [`set_up_capture`] sets beyond the flags.
@@ -791,7 +804,9 @@ fn set_up_capture(
     renderer: &mut SceneRenderer,
     setup: CaptureSetup,
 ) -> Result<()> {
-    if let Some(mode) = args.debug.debug_mode {
+    // A package's view is lines over the frame (`DebugViewRun`), not a
+    // shading mode
+    if let Some(mode) = shading_mode(args) {
         if setup.first
             && matches!(mode, DebugMode::StyleMask | DebugMode::StyleEdges)
             && args.no_postprocess
@@ -825,10 +840,12 @@ fn set_up_capture(
     }
 
     renderer.set_post_process_config(setup.config);
-    // A scene laid out as comic panels (#880, ADR 0120); its scripts may cut
-    // between layouts as it plays
-    renderer.set_panels(
-        flint_render::panels::PanelLayout::from_scene_tables(&setup.scene_file.tables, &args.scene),
+    // The view composer's share of the scene (ADR 0141 section 13): a scene
+    // laid out as comic panels (the panels package's [panels]); its scripts
+    // may cut between layouts as it plays
+    renderer.bind_scene_views(
+        &setup.scene_file.tables,
+        &args.scene,
         setup.scene_file.post_process.as_ref(),
     );
     renderer.set_style_text_capture(setup.text_capture);
@@ -880,6 +897,78 @@ fn capture_view_2d(camera: &Camera) -> flint_render::View2d {
         camera_offset: [0.0, 0.0],
         ortho_height: camera.ortho_height,
         aspect_ratio: camera.aspect,
+    }
+}
+
+/// `--debug-mode`'s shading mode, when it names one rather than a view.
+fn shading_mode(args: &RenderArgs) -> Option<DebugMode> {
+    match args.debug.debug_mode? {
+        DebugChoice::Shading(mode) => Some(mode),
+        DebugChoice::View(_) => None,
+    }
+}
+
+/// A package's debug view in a capture (#1770, `--debug-mode physics`). No
+/// game runs, so the view is lent a scratch set of the packages' run
+/// resources, with each package's scene read taken before the models load
+/// (a mesh collider names its model before the loader expands it), and
+/// draws from the world as authored once they have. Its lines are the
+/// frame's world lines.
+pub(super) struct DebugViewRun {
+    view: flint_package::debug_view::DebugView,
+    resources: flint_package::Resources,
+    lines: Vec<flint_core::world_line::WorldLine>,
+}
+
+impl DebugViewRun {
+    /// The view `--debug-mode` names, if it names one, with its resources
+    /// read from `world` before its models load.
+    pub(super) fn before_models(
+        args: &RenderArgs,
+        world: &flint_ecs::FlintWorld,
+        packages: Option<&flint_core::package::InUse>,
+    ) -> Option<Self> {
+        let DebugChoice::View(name) = args.debug.debug_mode? else {
+            return None;
+        };
+        let registry = flint_player::packages::registry();
+        let view = *registry.debug_views()?.named(name)?;
+        let mut resources = flint_package::Resources::new();
+        registry.make_resources(&mut resources);
+        for read in registry.scene_reads_in(packages) {
+            read(world, None, &mut resources);
+        }
+        Some(Self {
+            view,
+            resources,
+            lines: Vec::new(),
+        })
+    }
+
+    /// The view's lines, made once from `world` with its models loaded,
+    /// and what it says it drew.
+    pub(super) fn draw(
+        &mut self,
+        world: &mut flint_ecs::FlintWorld,
+        models: &ModelLoadConfig,
+    ) -> &[flint_core::world_line::WorldLine] {
+        self.lines.clear();
+        let mut cx = flint_package::debug_view::ViewCx {
+            world,
+            resources: &mut self.resources,
+            live: false,
+            models: Some(models),
+            out: &mut self.lines,
+        };
+        if let Some(line) = (self.view.draw)(&mut cx) {
+            say!("{line}");
+        }
+        &self.lines
+    }
+
+    /// The lines the last [`draw`](Self::draw) made.
+    pub(super) fn lines(&self) -> &[flint_core::world_line::WorldLine] {
+        &self.lines
     }
 }
 

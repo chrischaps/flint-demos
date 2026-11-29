@@ -169,9 +169,67 @@ Asset emitters can add `[[emitters.forces]]`:
 
 `[[emitters.bursts]]` entries fire `count` particles (scalar or `[min, max]`) at `time` seconds into the emitter's timeline, then every `interval` for `cycles` repeats (`0` = forever, with `probability` per firing). The timeline restarts when a looping `duration` wraps, so a burst at `time = 0` with `duration = 1.5` is a metronome. `start_delay` holds emission after play begins. The legacy inline `burst_count` is a single burst at `t = 0`.
 
+## Prewarm
+
+An effect starts empty, so one whose particles live for seconds needs those seconds to fill: a flock of motes that live 14 s takes 14 s to gather. `prewarm` places it already that old. `prewarm = 14` on an emitter, on an effect file's top level, or on the `particle_effect` component simulates those seconds before the effect's first frame, so a scene opens on the steady state and `play_effect` of a looping ambience is already there rather than popping in. `prewarm = true` is the longest lifetime (the emitter's own, or the effect's longest), `false` or `0` none.
+
+```toml
+name = "fireflies"
+prewarm = true            # every emitter naming none of its own
+
+[[emitters]]
+name = "motes"
+lifetime = [12.0, 16.0]
+emission_rate = 250.0
+
+[[emitters]]
+name = "intro_flash"      # a one-shot: fires on the first frame, not during the prewarm
+prewarm = 0
+burst_count = 40
+looping = false
+duration = 0.1
+```
+
+Each emitter starts its own seconds before the end, so a one-shot beside a warmed ambience still fires when the effect appears; a sub-emitter's target runs at least as long as the emitter feeding it. The component's `prewarm` stands in for the effect file's (`play_effect(name, x, y, z, prewarm)` likewise), and an emitter that names its own keeps it.
+
+The seconds run at the fixed 1/60 s step through the same step as play, with the per-effect `budget`, the global cap and sub-emitters all binding as they do in play, so a prewarmed effect's first frame is, bit for bit, the frame that many seconds of fixed-step play draw with the same seed, and its noise goes on from there. It is computed when the effect is placed (the scene load, `play_effect`, a restart), so a long prewarm of a dense effect is a load-time cost: 14 s is 840 steps, and Murmuration's flock (3,787 motes by then) took about a second of a debug build's load. An effect that is placed stopped (`autoplay = false`) has nothing to warm, and starting it later doesn't. A prewarm is at most 120 s.
+
+### Warming a moving emitter
+
+An effect's `prewarm` warms the emitter where it stands. An emitter a script flies can't be warmed that way, because its shape is the path it flew: a flock carrying an attractor gathers into a knot round its first position, and a trail emitted by the metre (`emission_per_meter`) draws nothing standing still. Warm the scene instead. `prewarm` under `[scene]` runs the whole game for that many seconds before the first frame: the scripts fly their emitters, physics steps, the particles follow, and the scene opens as if it had been playing all along.
+
+```toml
+[scene]
+name = "Murmuration"
+prewarm = 14              # the director has flown the flock for 14 s by frame 1
+```
+
+`flint play --prewarm 14` does the same for one run (`?prewarm=14` on the web page), over the scene's key, and `--prewarm 0` turns a scene's off. The frames run at the run's step (`--frame-step`, else 1/60 s) through the player's own frame, so a take whose scene prewarms 14 s draws on its first frame exactly what the same take draws 14 s in, frame for frame after it: Murmuration's prewarmed take is byte-identical to frames 421 to 451 of a cold one at 30 fps. Nothing is drawn and nothing is heard while it runs (sounds a script plays are dropped, sources start with the first frame), and no scene transition moves on until it ends. Scripts see the time: `total_time()` reads 14 on the first frame. The run's own clocks don't: `--exit-after`, `--screenshot-at`, `--screenshot-every`, an input script's times and `flint capture`'s takes count from the first frame drawn, so a shot list needs no change to start mid-scene. The cost is load time, the whole game's frames rather than one effect's: Murmuration's 14 s are 420 frames of 1/30 s, about 1.8 s of a debug build's load. A scene prewarm is at most 120 s, like an effect's. The effects' own prewarm runs first, when each is placed, and the scene's seconds go on from there. `flint render` doesn't warm a scene: its clock starts at the scene's start, and it says so, so `flint render --script-time 14` draws the moment a 14 s prewarm opens on.
+
 ## Sub-emitters
 
 `on_death = { emitter = "puff", count = 1, inherit_velocity = 0.2 }` spawns into a sibling emitter where each particle dies; `on_birth` does the same at spawn. Targets are resolved by name inside the effect, self-targeting is rejected, and chains are bounded to one hop per frame with the global budget applied, so an effect cannot run away.
+
+`on_life = { emitter = "trail", rate = 0, per_meter = 6, inherit_velocity = 0 }` spawns into a sibling emitter all the while a particle lives: `rate` a second and `per_meter` a metre it travels (either or both; one of them must be above 0). Each spawn lands where along the particle's path through the step it fell due, so a fast rocket's trail is evenly spaced at any frame rate, and each particle starts part-way to its first spawn so a burst's trails don't drop motes in step. It runs under the same one-hop bound and budgets as `on_death`: a thousand trailing particles fill the budget and no more.
+
+```toml
+[[emitters]]
+name = "rocket"
+emission_rate = 0.0
+lifetime = 1.2
+speed = 12.0
+spread = 0.0
+gravity = [0, -6, 0]
+on_life = { emitter = "trail", per_meter = 6 }
+on_death = { emitter = "bloom", count = 40 }
+bursts = [{ time = 0.0, count = 1 }]
+
+[[emitters]]
+name = "trail"           # emits nothing itself; the rocket feeds it
+emission_rate = 0.0
+lifetime = [0.4, 0.8]
+speed = [0.0, 0.3]
+```
 
 ## Variations: `extends`
 
@@ -241,6 +299,7 @@ The system keeps a global alive cap (default 100 000; the F3 Particles panel exp
 | `scale` | f32 | 1.0 | Multiplies size, speed and shape distances |
 | `emission_scale` | f32 | 1.0 | Multiplies every emitter's rate |
 | `seed` | i32 | 0 | RNG seed override (0 = derive from the effect seed and this entity) |
+| `prewarm` | any | unset | In place of the effect's own [prewarm](#prewarm): seconds already run when placed, or `true` for the effect's longest lifetime |
 
 ### `particle_emitter`
 
@@ -253,7 +312,7 @@ The system keeps a global alive cap (default 100 000; the F3 Particles panel exp
 | `size_scale`, `brightness` | any | 1 | Per-particle multipliers: a number or `[min, max]` |
 | `rotation`, `angular_velocity` | any | [0, 360] / 0 | Initial rotation and spin, degrees (per second): a number or `[min, max]` |
 | `bursts`, `forces` | array of tables | unset | [Bursts](#bursts) and [forces](#motion-and-forces), as in an effect asset |
-| `on_death`, `on_birth` | table | unset | [Sub-emitters](#sub-emitters); `trail` is reserved |
+| `on_death`, `on_birth`, `on_life` | table | unset | [Sub-emitters](#sub-emitters); `trail` is reserved |
 | `lighting` / `fog` | f32 / bool | 0 / false | Scene lighting and fog on the particles |
 | `emission_rate` | f32 | 10.0 | Particles per second (0 = burst-only) |
 | `emission_per_meter` | f32 | 0.0 | Particles per metre of emitter travel |
@@ -289,6 +348,7 @@ The system keeps a global alive cap (default 100 000; the F3 Particles panel exp
 | `duration` | f32 | 0.0 | Emitter duration (0 = infinite) |
 | `looping` | bool | true | Loop when duration expires |
 | `start_delay` | f32 | 0.0 | Seconds before emission begins |
+| `prewarm` | any | unset | Seconds the emitter has already run when the scene opens, or `true` for its longest lifetime ([Prewarm](#prewarm)) |
 | `playing` / `autoplay` | bool | false / true | Playback state |
 | `soft_distance`, `fade_near`, `fade_far` | f32 | 0 | Reserved for the soft-particle pass |
 
@@ -304,6 +364,7 @@ The particle system fingerprints each component and re-resolves it only when the
 | `start_emitter(entity_id)` / `stop_emitter(entity_id)` | Set `playing` on the component (works for both component kinds) |
 | `set_emission_rate(entity_id, rate)` | Change an inline emitter's rate |
 | `play_effect(name, x, y, z)` | Spawn a detached one-shot instance of a registered effect; returns a handle |
+| `play_effect(name, x, y, z, prewarm)` | The same, already `prewarm` seconds old (0 for none), in place of the effect's own [prewarm](#prewarm) |
 | `stop_effect(handle)` | Stop emission; particles in flight finish and the instance is removed when empty |
 | `set_effect_param(handle, param, value)` | `emission_scale`, `scale`, `playing` (> 0.5), or `x` / `y` / `z` to move it |
 | `particle_count(entity_id)` | Particles alive across all emitters of the entity's emitter or effect; 0 for none |
@@ -349,7 +410,7 @@ fn on_update() {
 
 ## Headless Verification
 
-`flint render scene.scene.toml --particle-time 2.0` steps every emitter and effect for two seconds at 1/60 s before capturing, so the frame shows an established effect rather than an empty emitter. Without the flag no particles are simulated and existing snapshots are unchanged. The editor's `flint edit fx.particles.toml --render out.png --anim-time 1.5` does the same for one asset in isolation.
+`flint render scene.scene.toml --particle-time 2.0` steps every emitter and effect for two seconds at 1/60 s before capturing, so the frame shows an established effect rather than an empty emitter. Without the flag no particles are simulated and existing snapshots are unchanged, except that a [prewarmed](#prewarm) effect is warm at load, so `--particle-time 0` shows it in its steady state. The editor's `flint edit fx.particles.toml --render out.png --anim-time 1.5` does the same for one asset in isolation.
 
 ## Architecture
 

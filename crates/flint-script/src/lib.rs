@@ -263,6 +263,7 @@ impl ScriptSystem {
             actions_just_pressed: snapshot_actions(input, false),
             actions_just_released: snapshot_actions_released(input),
             action_values: snapshot_action_values(input),
+            action_vec2s: snapshot_action_vec2s(input),
             any_just_pressed: input.any_just_pressed(),
             last_device: input.last_device().as_str().to_string(),
             gamepad_connected: input.gamepad_connected(),
@@ -380,6 +381,14 @@ impl ScriptSystem {
     /// `SetLodScales` with [`set_lod_state`](Self::set_lod_state).
     pub fn drain_commands(&mut self) -> Vec<ScriptCommand> {
         self.engine.drain_commands()
+    }
+
+    /// The module commands marked [`ModuleCommand::before_steps`] since the
+    /// last drain (#1648), in the order they were asked, for the host to
+    /// hand over before the frame's fixed steps; every other command waits
+    /// for [`drain_commands`](Self::drain_commands).
+    pub fn drain_before_steps(&mut self) -> Vec<ScriptCommand> {
+        self.engine.drain_before_steps()
     }
 
     /// The quality settings in force, for `get_quality()`.
@@ -930,6 +939,20 @@ fn snapshot_action_values(input: &InputState) -> std::collections::HashMap<Strin
         }
     }
     map
+}
+
+/// The `axis2d` actions pushed this frame (#1820).
+fn snapshot_action_vec2s(input: &InputState) -> std::collections::HashMap<String, (f64, f64)> {
+    input
+        .config()
+        .actions
+        .iter()
+        .filter(|(_, cfg)| cfg.kind == flint_runtime::ActionKind::Axis2d)
+        .filter_map(|(name, _)| {
+            let (x, y) = input.action_vec2(name);
+            (x != 0.0 || y != 0.0).then(|| (name.clone(), (x as f64, y as f64)))
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -108,6 +108,13 @@ pub const PRESENTATION_ONLY: &[Skipped] = &[
     noted("unload_chunk", "a capture draws the scene as it loaded"),
     noted("quit_game", "a capture ends at its last frame"),
     noted("set_velocity_2d", "physics doesn't step in a capture"),
+    noted("set_velocity", "physics doesn't step in a capture"),
+    noted("set_angular_velocity", "physics doesn't step in a capture"),
+    noted("apply_impulse", "physics doesn't step in a capture"),
+    noted("apply_force", "physics doesn't step in a capture"),
+    noted("apply_torque_impulse", "physics doesn't step in a capture"),
+    noted("apply_torque", "physics doesn't step in a capture"),
+    noted("set_gravity", "physics doesn't step in a capture"),
 ];
 
 /// What a capture asks of its scene's subsystems (#1252), handed to each
@@ -293,6 +300,15 @@ impl HeadlessGame {
         );
     }
 
+    /// The ground the capture's bind made (#1623: the terrain package's
+    /// scene binder hands it back), kept as the player keeps it (#1731), so
+    /// the terrain's subsystem gives the scripts the ground and
+    /// `terrain_height` reads what the player reads. Call it before
+    /// [`start_subsystems`](Self::start_subsystems), which builds them.
+    pub fn keep_scene_ground(&mut self, ground: Option<flint_geometry::ground::SceneGround>) {
+        self.core.keep_scene_ground(ground);
+    }
+
     /// The run's resources (ADR 0137 decision 2): what a package's render
     /// part reads and leaves for its subsystem (living's props, the
     /// capture's wooze field, #1558).
@@ -445,12 +461,12 @@ impl HeadlessGame {
     /// particles package's system, through the kernel's point (#1622);
     /// `None` in a run without the package. Until
     /// [`Self::set_particles_drawn`], what scripts emit is dropped with a note.
-    pub fn particles(&self) -> Option<&dyn flint_render::ParticleSource> {
+    pub fn particles(&self) -> Option<&dyn flint_package::particles::ParticleSource> {
         let point = crate::packages::registry().point::<flint_package::particles::Particles>()?;
         (point.of)(&self.core.resources)
     }
 
-    pub fn particles_mut(&mut self) -> Option<&mut dyn flint_render::ParticleSource> {
+    pub fn particles_mut(&mut self) -> Option<&mut dyn flint_package::particles::ParticleSource> {
         super::frame::particles_mut(&mut self.core.resources)
     }
 
@@ -459,7 +475,7 @@ impl HeadlessGame {
         &mut self,
     ) -> (
         &mut FlintWorld,
-        Option<&mut dyn flint_render::ParticleSource>,
+        Option<&mut dyn flint_package::particles::ParticleSource>,
     ) {
         (
             &mut self.core.world,

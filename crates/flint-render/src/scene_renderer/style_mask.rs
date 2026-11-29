@@ -118,7 +118,7 @@ impl StyleMaskState {
             .map(|p| (p.draw_buffer_bytes(), p.last_draws()))
     }
 
-    /// Trade this view's passes for a panel's (`panels::ViewSlot`).
+    /// Trade this view's passes for a panel's (`views::ViewSlot`).
     pub(crate) fn swap_passes(&mut self, other: &mut StylePasses) {
         std::mem::swap(&mut self.passes, other);
     }
@@ -141,13 +141,9 @@ impl SceneRenderer {
         flint_core::scope!("encode_style_mask");
         self.style_mask.veiled = false;
         // A replay stepping the mask (#1204): its styled draws past the limit
-        let (state, terrain, frustum) = (
-            &self.style_mask,
-            &self.terrain.draws,
-            self.camera_frustum.as_ref(),
-        );
+        let (state, frustum) = (&self.style_mask, self.camera_frustum.as_ref());
         self.draws.cut_pass(SteppedPass::StyleMask, |item| {
-            item.drawn() && mask_draw(item, state, terrain, frustum).is_some()
+            item.drawn() && mask_draw(item, state, frustum).is_some()
         });
         let Some(resources) = &self.postprocess_resources else {
             return;
@@ -203,9 +199,7 @@ impl SceneRenderer {
                 self.draws
                     .drawn()
                     .filter(|item| self.draws.within(item, SteppedPass::StyleMask))
-                    .filter_map(|item| {
-                        mask_draw(item, &self.style_mask, &self.terrain.draws, frustum)
-                    }),
+                    .filter_map(|item| mask_draw(item, &self.style_mask, frustum)),
             );
         }
         for d in &mut draws {
@@ -240,10 +234,11 @@ impl SceneRenderer {
         let mut veil = crate::style_mask::Veil {
             light_bind_group: &self.lights.bind_group,
             meshes: Vec::new(),
-            particles: None,
+            own: None,
         };
+        // The feature items that draw their own coverage (ADR 0141)
+        let mut own: Vec<&DrawItem> = Vec::new();
         if !draws.is_empty() {
-            let mut particles = false;
             let veils =
                 |item: &&super::DrawItem| item.blend.blends() && id_of(&item.entity).is_none();
             for item in self.draws.drawn().filter(veils) {
@@ -289,24 +284,24 @@ impl SceneRenderer {
                         echo: true,
                         woozy: false,
                     }),
-                    // Every particle draw goes in, as the upload sorted them
-                    Draw::Particles(_) => particles = true,
-                    // Billboards and terrain don't blend (a billboard's alpha
-                    // cuts it out, and what's kept writes depth, so the mask's
-                    // own depth test leaves it out); a wireframe isn't a surface
-                    Draw::Static(_) | Draw::Billboard(_) | Draw::Terrain(_) => {}
+                    // Its kind's answer: its feature draws its coverage
+                    Draw::Feature(d) => match d.answers.coverage {
+                        crate::feature::Coverage::Own => own.push(item),
+                        crate::feature::Coverage::None => {}
+                    },
+                    // Billboards don't blend (a billboard's alpha cuts it out,
+                    // and what's kept writes depth, so the mask's own depth
+                    // test leaves it out); a wireframe isn't a surface
+                    Draw::Static(_) | Draw::Billboard(_) => {}
                 }
             }
-            veil.particles = match (&self.pipelines.particle, &self.particle_buffers) {
-                (Some(pipeline), Some(buffers)) if particles => {
-                    Some(crate::style_mask::VeilParticles {
-                        pipeline,
-                        buffers,
-                        draws: &self.particle_draws,
-                    })
-                }
-                _ => None,
-            };
+        }
+        let (features, lights) = (&self.features, &self.lights.bind_group);
+        let draw_own = |pass: &mut wgpu::RenderPass<'_>| {
+            features.draw_runs(pass, crate::feature::PassKind::StyleVeil, &own, lights)
+        };
+        if !own.is_empty() {
+            veil.own = Some(&draw_own);
         }
         if veil.meshes.iter().any(|m| m.woozy) {
             if let Some(pass) = &mut self.style_mask.passes.mask {
@@ -481,8 +476,7 @@ impl SceneRenderer {
         let frustum = self.camera_frustum.as_ref();
         if !self.style_mask.by_entity.is_empty() {
             for item in self.draws.drawn() {
-                let Some(d) = mask_draw(item, &self.style_mask, &self.terrain.draws, frustum)
-                else {
+                let Some(d) = mask_draw(item, &self.style_mask, frustum) else {
                     continue;
                 };
                 let name = match (d.is_billboard(), d.bones().is_some(), self.masks_woozy(&d)) {
@@ -541,8 +535,9 @@ impl SceneRenderer {
 }
 
 /// The mask's selector: what it draws `item` as, if anything. Every item of
-/// a styled entity this camera draws, in list order. Terrain comes first
-/// (#310), and the props on it after: each fragment's depth test decides
+/// a styled entity this camera draws, in list order. The ground comes first
+/// (#310: the terrain package's chunks, #1740), and the props on it after:
+/// each fragment's depth test decides
 /// who owns a pixel anyway. Styled blended meshes come last, back to front
 /// as the scene drew them (#310): they write no depth, so the depth test
 /// keeps them behind the opaques in front of them and nothing else, and
@@ -554,26 +549,12 @@ impl SceneRenderer {
 fn mask_draw<'a>(
     item: &'a DrawItem,
     state: &StyleMaskState,
-    terrain: &'a [crate::terrain_pipeline::TerrainDrawCall],
     frustum: Option<&crate::frustum::Frustum>,
 ) -> Option<crate::style_mask::MaskDraw<'a>> {
     use crate::style_mask::MaskShape;
     let entity = item.entity.as_ref()?;
     let id = state.by_entity.get(entity).copied()?;
     let shape = match &item.draw {
-        Draw::Terrain(n) => {
-            let d = terrain.get(*n as usize)?;
-            if frustum.is_some_and(|f| !f.aabb_visible(d.aabb_min, d.aabb_max)) {
-                return None;
-            }
-            MaskShape::Mesh {
-                vertex_buffer: &d.vertex_buffer,
-                index_buffer: &d.index_buffer,
-                index_count: d.index_count,
-                transform_bind_group: &d.transform_bind_group,
-                bones: None,
-            }
-        }
         Draw::Static(d) if !d.is_wireframe => MaskShape::Mesh {
             vertex_buffer: &d.vertex_buffer,
             index_buffer: &d.index_buffer,
@@ -595,8 +576,27 @@ fn mask_draw<'a>(
             billboard_bind_group: &d.billboard_bind_group,
             texture_bind_group: &d.texture_bind_group,
         },
+        // A feature's item, by its kind's answers (ADR 0141): as a mesh,
+        // where its bounds are in view
+        Draw::Feature(d) => match (d.answers.styled, d.answers.geometry, &d.mesh) {
+            (true, crate::feature::Redraw::AsMesh, Some(m)) => {
+                if let (Some(f), Some((min, max))) = (frustum, d.bounds) {
+                    if !f.aabb_visible(min, max) {
+                        return None;
+                    }
+                }
+                MaskShape::Mesh {
+                    vertex_buffer: &m.vertex,
+                    index_buffer: &m.index,
+                    index_count: m.index_count,
+                    transform_bind_group: &m.transform,
+                    bones: None,
+                }
+            }
+            _ => return None,
+        },
         // A styled entity's echoes and particles stay unmasked
-        Draw::Echo(_) | Draw::Particles(_) => return None,
+        Draw::Echo(_) => return None,
     };
     Some(crate::style_mask::MaskDraw {
         shape,
@@ -607,8 +607,8 @@ fn mask_draw<'a>(
     })
 }
 
-/// The albedo's selector: opaque meshes with a plain vertex stage; terrain
-/// and billboards read as no mesh. A billboard is never lit (its fragment
+/// The albedo's selector: opaque meshes with a plain vertex stage (and a
+/// feature's that answered `albedo`); billboards read as no mesh. A billboard is never lit (its fragment
 /// stage returns the texture's colour), so where it draws the picture is
 /// already its albedo, which is what a reader falls back on there: a
 /// styled billboard needs no albedo draw (#1011). Whether the camera draws
@@ -634,11 +634,19 @@ fn albedo_mesh(item: &DrawItem) -> Option<crate::style_albedo::AlbedoMesh<'_>> {
             &d.material_bind_group,
             Some(&*d.bone_bind_group),
         ),
-        Draw::Static(_)
-        | Draw::Terrain(_)
-        | Draw::Billboard(_)
-        | Draw::Echo(_)
-        | Draw::Particles(_) => return None,
+        // A feature's opaque mesh whose kind answered `albedo` (ADR 0141)
+        Draw::Feature(d) if d.answers.albedo => {
+            let m = d.mesh.as_ref()?;
+            (
+                &m.vertex,
+                &m.index,
+                m.index_count,
+                &m.transform,
+                m.material.as_ref()?,
+                None,
+            )
+        }
+        Draw::Static(_) | Draw::Billboard(_) | Draw::Echo(_) | Draw::Feature(_) => return None,
     };
     Some(crate::style_albedo::AlbedoMesh {
         vertex_buffer,
