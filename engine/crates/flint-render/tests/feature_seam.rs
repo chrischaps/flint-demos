@@ -16,6 +16,7 @@ use flint_ecs::FlintWorld;
 use flint_import::ImportedMaterial;
 use flint_render::feature::*;
 use flint_render::frame_capture::FrameDescription;
+use flint_render::view_composer::{ComposeCx, LayOutCx, View, ViewComposer, ViewSceneCx};
 use flint_render::{
     Camera, FrameHost, FrameInputs, QualitySettings, RendererConfig, SceneRenderer, TrustedShader,
 };
@@ -472,6 +473,7 @@ impl RenderFeature for Toy {
                     index: i as u32,
                     mesh: Some(m.mesh.clone()),
                     bounds: Some(m.bounds),
+                    triangles: 0,
                 },
             );
         }
@@ -539,19 +541,33 @@ impl RenderFeature for Toy {
         &self,
         inputs: &FeatureInputs<'_>,
         _: &FlintWorld,
+        files: &mut InputFiles,
     ) -> Option<serde_json::Value> {
         let input = inputs.get::<ToyInput>()?;
+        // Its tint as bytes too, a file of its own under replay/toy/ (#1738)
+        files.put("tint.bin", bytemuck::cast_slice(&input.tint).to_vec());
         Some(serde_json::json!({ "tint": input.tint }))
     }
 
-    fn restore_input(&self, section: InputSection<'_>, _: &FlintWorld) -> Option<OwnedInput> {
+    fn restore_input(
+        &self,
+        section: InputSection<'_>,
+        _: &FlintWorld,
+        files: &InputFiles,
+    ) -> Option<OwnedInput> {
         let tint = match section {
-            InputSection::Written(v) => serde_json::from_value(v.get("tint")?.clone()).ok()?,
+            // From its file, which a replay read back by its name: the
+            // section says the same, for the description
+            InputSection::Written(_) => {
+                let bytes = files.get("tint.bin")?;
+                let floats: &[f32] = bytemuck::try_cast_slice(bytes).ok()?;
+                floats.try_into().ok()?
+            }
             // The toy stands in for a feature that moved out of a core
             // field, as the ocean will move out of `ocean_tint` (#1741): a
             // capture from before sections holds its tint there
-            InputSection::Legacy(frame) => {
-                let t = frame.ocean_tint.as_ref()?;
+            InputSection::Legacy(inputs) => {
+                let t = inputs.frame.ocean_tint.as_ref()?;
                 [t.deep[0], t.deep[1], t.deep[2], t.amount]
             }
         };
@@ -660,6 +676,17 @@ impl Gpu {
     /// A renderer with `features` made, the ground loaded and the scene
     /// bound.
     fn renderer(&self, world: &FlintWorld, features: &[MakeFeature]) -> SceneRenderer {
+        self.composed(world, features, None)
+    }
+
+    /// [`renderer`](Self::renderer) with a view composer (ADR 0141 section
+    /// 13).
+    fn composed(
+        &self,
+        world: &FlintWorld,
+        features: &[MakeFeature],
+        composer: Option<Box<dyn ViewComposer>>,
+    ) -> SceneRenderer {
         let cx = FeatureCx { host: "test" };
         let mut renderer = SceneRenderer::new_headless(
             self.device,
@@ -669,6 +696,7 @@ impl Gpu {
             SIZE,
             RendererConfig {
                 features: features.iter().map(|make| make(&cx)).collect(),
+                composer,
                 ..Default::default()
             },
         );
@@ -1092,14 +1120,43 @@ fn the_toys_input_section_round_trips_through_a_capture() {
     assert_eq!(section.input, Some(serde_json::json!({ "tint": RED })));
     assert_eq!(section.state.as_ref().unwrap()["glow"], 1.0);
 
-    // Through the file and back: inputs.json's `frame` table
+    // Through the file and back: inputs.json's `frame` table, which names
+    // the toy's file; the bytes are the file's own (#1738)
     let json = serde_json::to_string(&state).unwrap();
     let back: flint_render::frame_replay::FrameInputsState = serde_json::from_str(&json).unwrap();
-    assert_eq!(back, state);
+    assert_eq!(back.features, state.features);
+    assert_eq!(
+        state.feature_files["toy"].get("tint.bin"),
+        Some(bytemuck::cast_slice::<f32, u8>(&RED))
+    );
+    let dir = std::env::temp_dir().join(format!("flint-feature-seam-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let written = flint_render::frame_replay::ReplayInputs {
+        version: 1,
+        frame: state.clone(),
+        ..Default::default()
+    };
+    let files = flint_render::frame_capture::ReplayFiles {
+        world_toml: "",
+        inputs: &written,
+        skinning: &[],
+        history: &[],
+    };
+    flint_render::frame_capture::write_replay(&dir, &files).unwrap();
+    assert!(files.listed().contains(&"replay/toy/tint.bin".to_string()));
+    assert!(dir.join("replay/toy/tint.bin").is_file());
+    let mut read: flint_render::frame_replay::ReplayInputs =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("replay/inputs.json")).unwrap())
+            .unwrap();
+    let said = flint_render::frame_replay::read_feature_files(&dir.join("replay"), &[], &mut read);
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(read.frame, state);
+    let _ = std::fs::remove_dir_all(&dir);
 
-    // A replay: a fresh renderer lends what the section reads back as
+    // A replay: a fresh renderer lends what the section and its file read
+    // back as
     let mut other = gpu.renderer(&world, &[toy]);
-    let owned = other.replay_inputs(&back, &world);
+    let owned = other.replay_inputs(&read, &world);
     assert!(owned.notes.is_empty(), "{:?}", owned.notes);
     let replayed = gpu.frame_with(&mut other, &world, &owned.inputs());
     assert_eq!(other.feature::<Toy>().unwrap().tint, RED);
@@ -1110,8 +1167,9 @@ fn the_toys_input_section_round_trips_through_a_capture() {
     );
 
     // A section for a feature this build lacks is said, and left out
-    let mut lacking = back.clone();
+    let mut lacking = read.clone();
     lacking
+        .frame
         .features
         .insert("ocean".into(), serde_json::json!({ "tint": 1 }));
     let owned = other.replay_inputs(&lacking, &world);
@@ -1123,6 +1181,10 @@ fn the_toys_input_section_round_trips_through_a_capture() {
     )
     .unwrap();
     assert!(old.features.is_empty());
+    let old = flint_render::frame_replay::ReplayInputs {
+        frame: old,
+        ..Default::default()
+    };
     let owned = other.replay_inputs(&old, &world);
     let legacy = gpu.frame_with(&mut other, &world, &owned.inputs());
     assert_eq!(other.feature::<Toy>().unwrap().tint, RED);
@@ -1150,27 +1212,101 @@ fn a_feature_on_a_taken_rank_is_left_out() {
     assert_eq!(renderer.feature_names().collect::<Vec<_>>(), ["toy"]);
 }
 
-/// A comic panel's view keeps the toy's size-keyed state apart (ADR 0141
-/// section 13): each panel draws through its own, swapped in with the
-/// panel's view, and the renderer's own is back after the page.
+/// The toy view composer (ADR 0141 section 13, #1739): with a `[toy_views]`
+/// table in the scene, the frame as two views side by side, the second
+/// looking down from above; without one, no views. Its page is nothing:
+/// it counts what it is asked.
+#[derive(Default)]
+struct TwoViews {
+    on: bool,
+    cameras: Vec<Camera>,
+    composed: Vec<usize>,
+}
+
+impl ViewComposer for TwoViews {
+    fn name(&self) -> &'static str {
+        "two-views"
+    }
+
+    fn page_pass(&self) -> &'static str {
+        "Two views"
+    }
+
+    fn bind_scene(&mut self, cx: &ViewSceneCx<'_>) {
+        self.on = cx.tables.contains_key("toy_views");
+    }
+
+    fn lay_out(&mut self, cx: &LayOutCx<'_>) -> usize {
+        self.cameras.clear();
+        if !self.on {
+            return 0;
+        }
+        let mut above = cx.camera.clone();
+        above.position = flint_core::Vec3::new(0.0, 8.0, 0.1);
+        self.cameras.extend([cx.camera.clone(), above]);
+        2
+    }
+
+    fn view(&self, index: usize) -> View<'_> {
+        View {
+            name: ["left", "right"][index],
+            size: (SIZE / 2, SIZE),
+            camera: self.cameras[index].clone(),
+            post: None,
+        }
+    }
+
+    fn picture(&self, _: &wgpu::Device, _: &wgpu::TextureView) -> Box<dyn std::any::Any + Send> {
+        Box::new(())
+    }
+
+    fn compose(&mut self, _: &mut ComposeCx<'_>, pictures: &[&(dyn std::any::Any + Send)]) {
+        self.composed.push(pictures.len());
+    }
+}
+
+/// A composer that lays out no views draws the frame `encode_to` draws,
+/// byte for byte: the kernel's one view.
 #[test]
-fn each_comic_panel_draws_the_toy_through_its_own_view() {
+fn a_composer_with_no_views_draws_the_one_view() {
     let gpu = gpu_or_skip!();
     let world = world();
-    let mut renderer = gpu.renderer(&world, &[toy]);
-    let layout: toml::Table = r#"
-        [panels]
-        [panels.panel.left]
-        rect = [0.0, 0.0, 0.5, 1.0]
-        [panels.panel.right]
-        rect = [0.5, 0.0, 0.5, 1.0]
-        position = [0.0, 8.0, 0.1]
-    "#
-    .parse()
-    .unwrap();
-    let layout =
-        flint_render::panels::PanelLayout::parse(layout["panels"].as_table().unwrap()).unwrap();
-    renderer.set_panels(layout, None);
+    let draw = |renderer: &mut SceneRenderer| {
+        renderer.prepare(gpu.device, gpu.queue, &world, &FrameInputs::default());
+        renderer.render_frame_to(
+            gpu.device,
+            gpu.queue,
+            &gpu.depth_view,
+            &Camera::default(),
+            &gpu.color_view,
+            Some(&world),
+        );
+        gpu.pixels()
+    };
+    let plain = draw(&mut gpu.renderer(&world, &[]));
+    let mut composed = gpu.composed(&world, &[], Some(Box::<TwoViews>::default()));
+    composed.bind_scene_views(&toml::Table::new(), "test", None);
+    let one = draw(&mut composed);
+    assert_eq!(differing(&plain, &one), 0);
+    assert_eq!(composed.views_kept(), 0);
+    let composer = composed.view_composer::<TwoViews>().unwrap();
+    assert!(
+        composer.composed.is_empty(),
+        "no page: {:?}",
+        composer.composed
+    );
+}
+
+/// A composer's view keeps the toy's size-keyed state apart (ADR 0141
+/// section 13): each view draws through its own, swapped in with the
+/// view, and the renderer's own is back after the page.
+#[test]
+fn each_view_draws_the_toy_through_its_own() {
+    let gpu = gpu_or_skip!();
+    let world = world();
+    let mut renderer = gpu.composed(&world, &[toy], Some(Box::<TwoViews>::default()));
+    let tables: toml::Table = "[toy_views]\n".parse().unwrap();
+    renderer.bind_scene_views(&tables, "test", None);
     let input = ToyInput { tint: RED };
     let mut inputs = FrameInputs::default();
     inputs.features.give(&input);
@@ -1186,19 +1322,25 @@ fn each_comic_panel_draws_the_toy_through_its_own_view() {
             Some(&world),
         );
     }
-    keep("panels", &gpu.pixels());
+    keep("views", &gpu.pixels());
     if let Some(e) = pollster::block_on(scope.pop()) {
         panic!("validation error: {e}");
     }
     let toy = renderer.feature::<Toy>().unwrap();
     let cameras = toy.log().cameras.clone();
-    assert_eq!(cameras.len(), 2, "one camera a panel: {cameras:?}");
+    assert_eq!(cameras.len(), 2, "one camera a view: {cameras:?}");
     assert!(
         cameras.iter().all(|v| *v != 0) && cameras[0] != cameras[1],
-        "each panel drew through a view of its own: {cameras:?}"
+        "each view drew through a view of its own: {cameras:?}"
     );
     assert_eq!(
         toy.view, 0,
         "the renderer's own view is back after the page"
     );
+    // One submission a view, two views kept, and the page asked twice
+    // with both pictures
+    assert_eq!(renderer.view_submissions(), 2);
+    assert_eq!(renderer.views_kept(), 2);
+    let composer = renderer.view_composer::<TwoViews>().unwrap();
+    assert_eq!(composer.composed, [2, 2]);
 }

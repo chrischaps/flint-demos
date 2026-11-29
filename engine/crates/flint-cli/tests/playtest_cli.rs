@@ -842,6 +842,69 @@ fn a_missing_save_fails_the_start() {
     assert!(!dir.join("nope.toml").exists());
 }
 
+/// #1776: `--expression-timeline` steers a playtest as it steers
+/// `flint-player`. Each state reaches `on_expression` on the frame its time
+/// falls in, on the playtest's stepped clock: station 2 from the first
+/// frame, station 6 at 1.5 s, and the input script's checks see each.
+#[test]
+fn an_expression_timeline_steers_the_run_at_its_game_times() {
+    let dir = project(
+        "expression-timeline",
+        "fn on_expression(state) {\n\
+         \x20   let c = get_entity(\"crate\");\n\
+         \x20   set_field(c, \"counter\", \"value\", state.station);\n\
+         \x20   test_log(\"station\", state.station);\n\
+         \x20   test_log(\"at\", total_time());\n\
+         \x20   if state.cut == true { test_log(\"cut\", true); }\n\
+         }\n",
+        "0.5 expect crate counter.value == 2\n\
+         1.4 expect log station == 2\n\
+         1.6 expect crate counter.value == 6\n\
+         1.6 expect log cut == true\n",
+    );
+    std::fs::write(
+        dir.join("stations.timeline.json"),
+        r#"{"events": [
+            {"t": 0, "station": 2},
+            {"t": 1.5, "station": 6, "cut": true}
+        ]}"#,
+    )
+    .unwrap();
+    let args = [
+        "--exit-after",
+        "2",
+        "--expression-timeline",
+        "stations.timeline.json",
+        "--dump",
+        "crate",
+    ];
+    let (out, d) = playtest(&dir, &args);
+    assert!(out.status.success(), "{d:#}");
+    let checks = d["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 4, "{d:#}");
+    assert!(checks.iter().all(|c| c["passed"] == true), "{d:#}");
+    // A timeline's numbers are JSON's, so the field holds 6.0
+    assert_eq!(
+        d["entities"]["crate"]["counter"]["value"].as_f64(),
+        Some(6.0)
+    );
+    // The last state arrived on the frame 1.5 s falls in: 90 steps of 1/60
+    // sum to a hair under 1.5, which the timeline takes as 1.5
+    let at = d["log"]["at"].as_f64().unwrap();
+    assert!((1.5 - 1e-9..1.5 + 1.0 / 60.0).contains(&at), "{at}");
+    // And the same bytes twice, as every playtest
+    let (_, again) = playtest(&dir, &args);
+    assert_eq!(d, again);
+
+    // A timeline that isn't there fails the start, naming it, before the scene loads
+    let (out, d) = playtest(&dir, &["--expression-timeline", "nope.timeline.json"]);
+    assert_eq!(out.status.code(), Some(1), "{d:#}");
+    assert_eq!(d["ended"], "start_failed");
+    assert_eq!(kinds(&d), ["start"]);
+    let message = d["failures"][0]["message"].as_str().unwrap();
+    assert!(message.contains("nope.timeline.json"), "{message}");
+}
+
 /// #1343: a terrain is ground in a playtest too. A player dropped from
 /// 12 m over a hill comes to rest on it, where `flint-player` stands it
 /// (y = 6.11 on this hill), and `terrain_height` answers in the scripts as
@@ -903,6 +966,80 @@ fn a_player_dropped_on_a_terrain_comes_to_rest_on_it() {
     assert_eq!(checks.len(), 7, "{d:#}");
     assert!(checks.iter().all(|c| c["passed"] == true), "{d:#}");
     assert_eq!(d["warnings"]["while_running"], 0, "{d:#}");
+}
+
+/// #1769: a `mesh` collider whose triangles come from a procgen spec has
+/// them in a playtest too. Two slabs, each the mock generator's unit cube
+/// drawn 8 m wide: `drawn`'s collider is the spec it draws, `hull`'s a spec
+/// only `collider.model` names. A playtest opens no renderer, so the
+/// procgen package makes the triangles alone, as the terrain's ground
+/// reader does its ground (#1343). Without them each slab is a box of its
+/// 0.2 m `size` (1.6 m wide here), and a ball dropped 3 m out falls past it.
+#[test]
+fn a_ball_dropped_on_a_procgen_mesh_collider_comes_to_rest_on_it() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("playtest_cli")
+        .join("procgen-collider");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("specs")).unwrap();
+    for name in ["slab", "slab_hull"] {
+        std::fs::write(
+            dir.join(format!("specs/{name}.procgen.toml")),
+            format!(
+                "generator = \"mock\"\n[meta]\nname = \"{name}\"\nversion = \"1.0.0\"\n\
+                 [seed]\nmode = \"fixed\"\nvalue = 7\n"
+            ),
+        )
+        .unwrap();
+    }
+    let slab = |name: &str, z: f32, collider_model: &str| {
+        format!(
+            "[entities.{name}]\n[entities.{name}.transform]\nposition = [0.0, 0.0, {z}]\n\
+             scale = [8.0, 1.0, 8.0]\n\
+             [entities.{name}.model]\nasset = \"slab\"\n\
+             [entities.{name}.rigidbody]\nbody_type = \"static\"\n\
+             [entities.{name}.collider]\nshape = \"mesh\"\nsize = [0.2, 0.2, 0.2]\n{collider_model}\n"
+        )
+    };
+    let ball = |name: &str, z: f32| {
+        format!(
+            "[entities.{name}]\n[entities.{name}.transform]\nposition = [3.0, 6.0, {z}]\n\
+             [entities.{name}.rigidbody]\nbody_type = \"dynamic\"\n\
+             [entities.{name}.collider]\nshape = \"sphere\"\nsize = [1.0, 1.0, 1.0]\n\n"
+        )
+    };
+    std::fs::write(
+        dir.join("game.scene.toml"),
+        format!(
+            "[scene]\nname = \"Slabs\"\n\n{}{}{}{}",
+            slab("drawn", 0.0, ""),
+            ball("on_drawn", 0.0),
+            slab("hull", 20.0, "model = \"slab_hull\"\n"),
+            ball("on_hull", 20.0),
+        ),
+    )
+    .unwrap();
+    // The cube's top is y = 0.5 and the ball's radius 0.5: each rests at 1
+    std::fs::write(
+        dir.join("game.input.txt"),
+        "0.0 expect on_drawn transform.position.y > 5\n\
+         3.0 expect on_drawn transform.position.y > 0.95\n\
+         3.0 expect on_drawn transform.position.y < 1.05\n\
+         3.0 expect on_hull transform.position.y > 0.95\n\
+         3.0 expect on_hull transform.position.y < 1.05\n",
+    )
+    .unwrap();
+    let (out, d) = playtest(&dir, &["--exit-after", "3.5"]);
+    assert!(out.status.success(), "{d:#}");
+    let checks = d["checks"].as_array().unwrap();
+    assert_eq!(checks.len(), 5, "{d:#}");
+    assert!(checks.iter().all(|c| c["passed"] == true), "{d:#}");
+    // No collider fell back to its box, and physics looked for no file
+    // (the load summary's `missing-asset` for a spec only `collider.model`
+    // names is the schema's, #1768)
+    let said = d["warnings"]["messages"].to_string();
+    assert!(!said.contains("no triangles"), "{said}");
+    assert!(!said.contains("collider: model"), "{said}");
 }
 
 /// #1764: physics writes a dynamic body's pose as `rotation_quat`, and
@@ -1039,6 +1176,106 @@ fn thrown_ball_run(name: &str, frame_step: &str) -> Value {
     d
 }
 
+/// #1774: a ball dropped from rest, the fall and the world's gravity read
+/// at 1 s; then `set_gravity(0, 0, 0)` and its velocity read twice, which
+/// no pull changes between.
+const MOON_DROP: &str = r#"
+fn on_update() {
+    let ball = get_entity("ball");
+    if persist_get("timed") != true && total_time() >= 1.0 {
+        test_log("t", total_time());
+        test_log("fell", 100.0 - get_position(ball).y);
+        test_log("g", get_gravity().y);
+        set_gravity(0.0, 0.0, 0.0);
+        persist_set("timed", true);
+    }
+    if persist_get("v1") != true && total_time() >= 1.5 {
+        test_log("vy_at_1_5", get_velocity(ball).y);
+        persist_set("v1", true);
+    }
+    if persist_get("v2") != true && total_time() >= 2.0 {
+        test_log("vy_at_2", get_velocity(ball).y);
+        test_log("g_after", get_gravity().y);
+        persist_set("v2", true);
+    }
+}
+"#;
+
+/// A drop scene with `table` as its own lines and `manifest` as the
+/// project's `flint.toml`, played for 2.2 s: its log.
+fn moon_drop_run(name: &str, table: &str, manifest: &str) -> Value {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("playtest_cli")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(dir.join("flint.toml"), manifest).unwrap();
+    std::fs::write(
+        dir.join("game.scene.toml"),
+        format!(
+            "[scene]\nname = \"Drop\"\n\n{table}\n\
+             [entities.ball]\n[entities.ball.transform]\nposition = [0.0, 100.0, 0.0]\n\
+             [entities.ball.rigidbody]\nbody_type = \"dynamic\"\n\
+             [entities.ball.collider]\nshape = \"sphere\"\nsize = [0.5, 0.5, 0.5]\n\n\
+             [entities.dropper]\n[entities.dropper.script]\nsource = \"game.rhai\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("scripts/game.rhai"), MOON_DROP).unwrap();
+    std::fs::write(
+        dir.join("game.input.txt"),
+        "2.1 expect persist v2 == true\n",
+    )
+    .unwrap();
+    let (out, d) = playtest(&dir, &["--exit-after", "2.2", "--strict"]);
+    assert!(out.status.success(), "{d:#}");
+    assert_eq!(d["script_errors"].as_array().unwrap().len(), 0, "{d:#}");
+    d["log"].clone()
+}
+
+/// The issue's done-when, through the player: a scene with
+/// `[physics] gravity = [0, -1.62, 0]` drops a body 1.62/2 m in its first
+/// second (0.8235 by Rapier's semi-implicit steps, within a step of the
+/// read's time); the project's `[project.physics] gravity` is the fall
+/// where the scene says none, and the scene's wins over it; and a script's
+/// `set_gravity` holds from the next step.
+#[test]
+fn a_scene_on_the_moon_drops_a_body_0_81_m_in_its_first_second() {
+    let moon_table = "[physics]\ngravity = [0, -1.62, 0]\n";
+    let mars = "[project.physics]\ngravity = [0.0, -3.71, 0.0]\n";
+    for (name, table, manifest, g) in [
+        ("moon_scene", moon_table, "", -1.62),
+        ("mars_project", "", mars, -3.71),
+        ("moon_over_mars", moon_table, mars, -1.62),
+        ("earth", "", "", -9.81),
+    ] {
+        let log = moon_drop_run(name, table, manifest);
+        let t = log["t"].as_f64().unwrap();
+        let fell = log["fell"].as_f64().unwrap();
+        let read = log["g"].as_f64().unwrap();
+        eprintln!("{name}: fell {fell:.4} m by t = {t:.4} s under {read}");
+        assert!((read - g).abs() < 1e-5, "{name}: get_gravity {read}");
+        // n steps of 1/60 fall g dt² n(n+1)/2; on_update reads after the
+        // last frame's steps, about t * 60 of them
+        let fits = [59.0, 60.0, 61.0]
+            .iter()
+            .any(|n: &f64| (fell + g * n * (n + 1.0) / 7200.0).abs() < 2e-3);
+        assert!(fits, "{name}: fell {fell} m by {t} s under {g}");
+        if name == "moon_scene" {
+            assert!((fell - 0.81).abs() < 0.03, "about 1.62/2: {fell}");
+        }
+        let (v1, v2) = (
+            log["vy_at_1_5"].as_f64().unwrap(),
+            log["vy_at_2"].as_f64().unwrap(),
+        );
+        assert!(
+            (v1 - v2).abs() < 1e-5,
+            "{name}: no pull after set_gravity: {v1} then {v2}"
+        );
+        assert_eq!(log["g_after"].as_f64().unwrap(), 0.0, "{name}");
+    }
+}
+
 #[test]
 fn a_ball_launched_by_set_velocity_lands_where_ballistics_says_at_30_and_144_fps() {
     const G: f64 = 9.81;
@@ -1072,4 +1309,192 @@ fn a_ball_launched_by_set_velocity_lands_where_ballistics_says_at_30_and_144_fps
         (ranges[0] - ranges[1]).abs() < 0.01,
         "30 and 144 fps land apart: {ranges:?}"
     );
+}
+
+/// #1773: a resting crate frozen (`kinematic`), lifted by its script and
+/// let go (`dynamic`) falls from where it was left; and a falling ball
+/// whose `gravity_scale` is written 0 stops gaining speed from the next
+/// step. Both through `set_field` on the `rigidbody` table.
+const FREEZER: &str = r#"
+fn on_update() {
+    let c = get_entity("crate");
+    let b = get_entity("ball");
+    let t = total_time();
+    if persist_get("frozen") != true && t >= 1.0 {
+        test_log("rest_y", get_position(c).y);
+        set_field(c, "rigidbody", "body_type", "kinematic");
+        persist_set("frozen", true);
+    }
+    if persist_get("lifted") != true && t >= 1.2 {
+        set_position(c, 3.0, 4.0, 1.0);
+        persist_set("lifted", true);
+    }
+    if persist_get("let_go") != true && t >= 2.0 {
+        test_log("held_y", get_position(c).y);
+        set_field(c, "rigidbody", "body_type", "dynamic");
+        persist_set("let_go", true);
+    }
+    if persist_get("mid_fall") != true && t >= 2.25 {
+        test_log("falling_y", get_position(c).y);
+        persist_set("mid_fall", true);
+    }
+    if persist_get("landed") != true && t >= 3.5 {
+        let p = get_position(c);
+        test_log("landed_x", p.x);
+        test_log("landed_y", p.y);
+        test_log("landed_z", p.z);
+        persist_set("landed", true);
+    }
+    if persist_get("weightless") != true && t >= 0.5 {
+        test_log("vy_at_switch", get_velocity(b).y);
+        set_field(b, "rigidbody", "gravity_scale", 0.0);
+        persist_set("weightless", true);
+    }
+    if persist_get("drifted") != true && t >= 1.5 {
+        test_log("vy_later", get_velocity(b).y);
+        persist_set("drifted", true);
+    }
+}
+"#;
+
+#[test]
+fn a_crate_frozen_lifted_and_let_go_falls_from_where_it_was_left() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("playtest_cli")
+        .join("freeze");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    std::fs::write(
+        dir.join("game.scene.toml"),
+        "[scene]\nname = \"Freeze\"\n\n\
+         [entities.floor]\n[entities.floor.transform]\nposition = [0.0, -0.5, 0.0]\n\
+         [entities.floor.rigidbody]\nbody_type = \"static\"\n\
+         [entities.floor.collider]\nshape = \"box\"\nsize = [40.0, 1.0, 40.0]\n\n\
+         [entities.crate]\n[entities.crate.transform]\nposition = [0.0, 0.5, 0.0]\n\
+         [entities.crate.rigidbody]\nbody_type = \"dynamic\"\n\
+         [entities.crate.collider]\nshape = \"box\"\nsize = [1.0, 1.0, 1.0]\n\n\
+         [entities.ball]\n[entities.ball.transform]\nposition = [-10.0, 100.0, 0.0]\n\
+         [entities.ball.rigidbody]\nbody_type = \"dynamic\"\n\
+         [entities.ball.collider]\nshape = \"sphere\"\nsize = [0.5, 0.5, 0.5]\n\n\
+         [entities.director]\n[entities.director.script]\nsource = \"game.rhai\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("scripts/game.rhai"), FREEZER).unwrap();
+    std::fs::write(
+        dir.join("game.input.txt"),
+        "3.8 expect persist landed == true\n3.8 expect persist drifted == true\n",
+    )
+    .unwrap();
+    let (out, d) = playtest(&dir, &["--exit-after", "4.0"]);
+    assert!(out.status.success(), "{d:#}");
+    assert_eq!(d["script_errors"].as_array().unwrap().len(), 0, "{d:#}");
+    let log = |k: &str| {
+        d["log"][k]
+            .as_f64()
+            .unwrap_or_else(|| panic!("no {k}: {d:#}"))
+    };
+    eprintln!("{:#}", d["log"]);
+    assert!((log("rest_y") - 0.5).abs() < 0.02, "resting: {d:#}");
+    assert!((log("held_y") - 4.0).abs() < 1e-3, "held in the air: {d:#}");
+    let falling = log("falling_y");
+    assert!(falling < 3.9 && falling > 3.0, "falling from 4 m: {d:#}");
+    assert!((log("landed_x") - 3.0).abs() < 0.02, "{d:#}");
+    assert!((log("landed_z") - 1.0).abs() < 0.02, "{d:#}");
+    assert!((log("landed_y") - 0.5).abs() < 0.02, "on the floor: {d:#}");
+    // Weightless from the next step: the speed it had, a second later
+    let (v0, v1) = (log("vy_at_switch"), log("vy_later"));
+    assert!(v0 < -4.0, "falling when switched: {d:#}");
+    assert!((v1 - v0).abs() < 0.2, "{v0} m/s then {v1} m/s: {d:#}");
+}
+
+/// #1772: a pad's `on_collision(other, contact)` reads how hard a ball hit
+/// it. Two 1 kg balls fall onto two pads, one from 0.5 m and one from 2 m;
+/// each pad logs the first hit's impulse and where and which way it was
+/// pushed. The bell's old one-argument `on_collision(other)` still rings.
+const PAD: &str = r#"
+fn on_collision(other, contact) {
+    let me = entity_name(self_entity());
+    if persist_get(me) != true {
+        persist_set(me, true);
+        test_log(me + "_impulse", contact.impulse);
+        test_log(me + "_ny", contact.ny);
+        test_log(me + "_x", contact.x);
+        test_log(me + "_y", contact.y);
+        test_log(me + "_by", entity_name(other));
+    }
+}
+"#;
+
+const BELL: &str = r#"
+fn on_collision(other) {
+    persist_set("bell", true);
+}
+"#;
+
+#[test]
+fn a_pad_reads_a_harder_hit_from_a_higher_drop() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("playtest_cli")
+        .join("contact_impulse");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("scripts")).unwrap();
+    let pad = |name: &str, x: f32| {
+        format!(
+            "[entities.{name}]\n[entities.{name}.transform]\nposition = [{x}, -0.5, 0.0]\n\
+             [entities.{name}.rigidbody]\nbody_type = \"static\"\n\
+             [entities.{name}.collider]\nshape = \"box\"\nsize = [2.0, 1.0, 2.0]\n\
+             [entities.{name}.script]\nsource = \"pad.rhai\"\n\n"
+        )
+    };
+    // A ball's bottom `h` over its pad: its centre is h + 0.1
+    let ball = |name: &str, x: f32, h: f32| {
+        format!(
+            "[entities.{name}]\n[entities.{name}.transform]\nposition = [{x}, {}, 0.0]\n\
+             [entities.{name}.rigidbody]\nbody_type = \"dynamic\"\nmass = 1.0\n\
+             [entities.{name}.collider]\nshape = \"sphere\"\nsize = [0.2, 0.2, 0.2]\n\n",
+            h + 0.1
+        )
+    };
+    let scene = format!(
+        "[scene]\nname = \"Pads\"\n\n{}{}{}{}{}\
+         [entities.bell]\n[entities.bell.transform]\nposition = [8.0, -0.5, 0.0]\n\
+         [entities.bell.rigidbody]\nbody_type = \"static\"\n\
+         [entities.bell.collider]\nshape = \"box\"\nsize = [2.0, 1.0, 2.0]\n\
+         [entities.bell.script]\nsource = \"bell.rhai\"\n",
+        pad("low_pad", 0.0),
+        pad("high_pad", 4.0),
+        ball("low_ball", 0.0, 0.5),
+        ball("high_ball", 4.0, 2.0),
+        ball("bell_ball", 8.0, 0.3),
+    );
+    std::fs::write(dir.join("game.scene.toml"), scene).unwrap();
+    std::fs::write(dir.join("scripts/pad.rhai"), PAD).unwrap();
+    std::fs::write(dir.join("scripts/bell.rhai"), BELL).unwrap();
+    std::fs::write(
+        dir.join("game.input.txt"),
+        "1.5 expect persist high_pad == true\n\
+         1.5 expect persist low_pad == true\n\
+         1.5 expect persist bell == true\n",
+    )
+    .unwrap();
+    let (out, d) = playtest(&dir, &["--exit-after", "1.6", "--frame-step", "0.0166667"]);
+    assert!(out.status.success(), "{d:#}");
+    assert_eq!(d["script_errors"].as_array().unwrap().len(), 0, "{d:#}");
+    let log = &d["log"];
+    let f = |k: &str| log[k].as_f64().unwrap_or_else(|| panic!("no {k}: {d:#}"));
+    let (low, high) = (f("low_pad_impulse"), f("high_pad_impulse"));
+    eprintln!("low pad {low:.3} N s, high pad {high:.3} N s");
+    // Twice the speed from four times the height: about m v, 3.1 and 6.3
+    assert!(high > 1.7 * low, "high {high}, low {low}");
+    assert!(
+        (low - 3.13).abs() < 0.4 && (high - 6.26).abs() < 0.7,
+        "{low} {high}"
+    );
+    // Each pad is pushed down, away from the ball, where the ball landed
+    for pad in ["low_pad", "high_pad"] {
+        assert!((f(&format!("{pad}_ny")) + 1.0).abs() < 1e-3, "{d:#}");
+        assert!(f(&format!("{pad}_y")).abs() < 0.05, "{d:#}");
+    }
+    assert!((f("high_pad_x") - 4.0).abs() < 1e-3, "{d:#}");
+    assert_eq!(log["high_pad_by"], "high_ball", "{d:#}");
 }

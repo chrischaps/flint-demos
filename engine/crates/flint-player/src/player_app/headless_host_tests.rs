@@ -157,15 +157,6 @@ fn one_of_each(entity: EntityId) -> Vec<ScriptCommand> {
         },
         C::ResetStyleHistory,
         C::SetCameraCutDetection { enabled: false },
-        C::SetPanels {
-            layout: "[panel.a]\nrect = [0, 0, 1, 1]\n".parse().unwrap(),
-        },
-        C::SetPanel {
-            name: s("b"),
-            keys: "rect = [0.5, 0, 0.5, 1]\n".parse().unwrap(),
-        },
-        C::RemovePanel { name: s("b") },
-        C::ClearPanels,
         C::Rumble {
             pad: -1,
             strength: 0.5,
@@ -250,6 +241,14 @@ fn one_of_each(entity: EntityId) -> Vec<ScriptCommand> {
         push("apply_force", Push::Impulse([0.0, 0.1, 0.0])),
         push("apply_torque_impulse", Push::TorqueImpulse([0.0, 1.0, 0.0])),
         push("apply_torque", Push::TorqueImpulse([0.0, 0.1, 0.0])),
+        // The world's gravity (#1774)
+        ScriptCommand::Module(
+            flint_script::ModuleCommand::new(
+                "set_gravity",
+                flint_physics::player::SetGravity([0.0, -1.62, 0.0]),
+            )
+            .before_steps(),
+        ),
         C::LoadChunk {
             path: s("chunks/a.scene.toml"),
             offset_x: 0.0,

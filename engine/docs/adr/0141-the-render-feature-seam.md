@@ -502,6 +502,48 @@ and hot reload work as they do.
   `within` already read the selectors, and a feature's extra draws (grass
   in the scene pass) are counted from `listed`. #1737 builds this section.
 
+**As built (#1738): particles, the first feature, and what the seam
+gained for it.** `flint_particles::render::ParticlesFeature` (the crate's
+`render` feature, which `player` and `cli` turn on; flint-render is now an
+optional dependency, section 12) is one kind, `Particles` at
+`Blended(30)`, the core's old particle rank, now free in
+`RESERVED_RANKS`. Its input is the package's `ParticleFrame` (the packed
+instances and a draw an emitter), which `ParticleSystem` packs into in
+place and every host lends through `ParticleSource::lend`; the trait moved
+from flint-render to `flint_package::particles` with the point, with
+`load_textures` in place of the hosts' `load_scene_particle_textures` call.
+The WGSL is `compose(&[FOG_VEIL, own])`, the bytes `wgsl!` made, and the
+pipelines' states are the core's veils' (`feature::targets`), so every
+golden is byte-identical. Four amendments, each the least the move needed:
+
+1. **A feature's files** (section 9): `capture_input` takes
+   `&mut InputFiles` and `restore_input` `&InputFiles`. A capture writes
+   each under `replay/<feature>/` and lists the names in `inputs.json`
+   (`frame.feature_files`); `frame_replay::read_feature_files` reads them
+   back before `replay_inputs`. `particles.bin` is
+   `replay/particles/particles.bin`, as this section planned.
+2. **The legacy section is the whole `ReplayInputs`**:
+   `InputSection::Legacy(&ReplayInputs)`, not `&FrameInputsState`, since a
+   capture before sections kept particles' draws at `inputs.json`'s top
+   level. Its files are what the manifest lists under `replay/` besides the
+   core's three. `FrameInputsState::particles` and `ReplayInputs::particles`
+   stay as read-only legacy (written false and empty), so a frame with no
+   feature still writes the bytes it did.
+3. **A draw with no mesh says its triangles** (`FeatureItem::triangles`):
+   the frame's stats, which counted particle instances, count a feature
+   kind's draws and triangles in `RenderStats::kinds` (where
+   `particle_draws` / `particle_instances` were). This stands in for the
+   `stats: Stat` answer section 3 sketched.
+4. **The fog veil's `fs_fog_veil` stays in `particle_shader.wgsl`**, and
+   so does the style veil's `fs_veil`, rather than moving into `COVERAGE`
+   (section 7). `COVERAGE`'s `style_veil_texel` is the same clamp, but a
+   changed module risks a driver's codegen moving golden pixels (#879), and
+   the move's done-when is byte identity.
+
+What it doesn't do yet, filed for this epic: a feature kind's scene draws
+are untimed by `--draw-times` and left out of the overdraw view
+(`draw_kind` skips both), which the core's particle layer had.
+
 ### 10. Quality keys, F4 rows and GPU timer scopes
 
 - **Knobs are descriptors**, as the post effects are (#741):
@@ -574,6 +616,26 @@ A feature's own size-keyed state rides in the `ViewSlot`. Each feature's
 `OceanGrab` is the case today (it is in `ViewSlot`), and ADR 0120's rule
 ("a new size-keyed field goes in `ViewSlot`") becomes the same rule for a
 feature.
+
+**As built (#1739).** `flint_render::view_composer::ViewComposer` has six
+required methods: `name`, `page_pass` (the page's pass in a description,
+`Panels`), `bind_scene` (the scene's top-level tables and a `Looks`, the
+scene's `[post_process]` a view's look is laid over), `lay_out` (how many
+views this frame; 0 is the one view), `view(i)` (name, size, camera, its
+own resolved look) and `picture` / `compose` (what the page reads of each
+picture, made once with it, and the page itself over the frame). A host
+hands it to `RendererConfig::composer`, made from
+`Registry::view_composer` through `RenderFeatures::composer`, and calls
+`SceneRenderer::bind_scene_views(tables, scene, base)` where it used to
+call `set_panels`; a package edits it with
+`edit_views::<T, _>(|composer, looks| ..)`, which is how the panels
+package's subsystem takes its script module's commands. The core keeps
+the drawing (`scene_renderer/views.rs`: the `ViewSlot`s, the kept views by
+name, the submissions, the description and the page's tap). The panels
+crate has no `render` feature, unlike section 12's rule: nothing reads a
+`[panels]` table without drawing it (`flint check` reads the schema), so
+flint-render is a plain dependency. A whole-frame panel still draws the
+frame byte for byte, and with no composer every golden is byte-identical.
 
 ### 14. The package map, and every feature walked through the seam
 

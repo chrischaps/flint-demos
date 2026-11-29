@@ -311,14 +311,10 @@ impl PlayerApp {
             {
                 if let Some(info) = &capture_adapter {
                     let targets = super::frame_capture::Targets::of(context, &output.texture, info);
-                    // The draws the frame was prepared with: the system was
-                    // packed once this frame, so they are the same (#1615)
-                    let particle_draws = particle_draws(&self.core.resources);
+                    // The particles the frame drew are its feature's section
+                    // of the inputs kept before `prepare` (#1738)
                     let facts = super::frame_capture::FrameFacts {
                         world: &self.core.world,
-                        particles: self
-                            .particles_render_enabled
-                            .then_some(particle_draws.as_slice()),
                         scene_path: &self.core.scene_path,
                         project: &self.core.project,
                         index: self
@@ -966,12 +962,6 @@ impl PlayerApp {
         // A hull on a dynamic body foams with the velocity the solver gave
         // it (#749): the physics package's share of the inputs, below
         // (#1617); the rest have their drawn motion differenced
-        // Each emitter's draw, as the renderer takes it (#1615)
-        let particle_draws = if self.particles_render_enabled {
-            particle_draws(&self.core.resources)
-        } else {
-            Vec::new()
-        };
         let mut inputs = FrameInputs {
             // Ocean waves run on the clock scripts see via total_time(),
             // keeping script-side ocean_height() queries in sync with the
@@ -984,9 +974,6 @@ impl PlayerApp {
             look_time: self.launch.style_time.map(f64::from),
             pixels_per_point: ppp,
             view_2d: View2d::of(&self.camera),
-            particles: self
-                .particles_render_enabled
-                .then_some(particle_draws.as_slice()),
             world_lines: &self.hud.world_lines,
             style_field: self.hud.style_field.shapes(),
             grass_benders: &benders,
@@ -1003,6 +990,11 @@ impl PlayerApp {
         {
             flint_core::scope!("subsystem_frame_inputs");
             self.core.subsystems.frame_inputs(&frame, &mut inputs);
+        }
+        // The particles as packed this frame, lent to the particles
+        // package's render feature (#1738); F4 may switch them off
+        if self.particles_render_enabled {
+            lend_particles(&self.core.resources, &mut inputs.features);
         }
         // A frame being captured keeps what it was drawn with (#1086)
         if self.frame_captures.take_for_frame() {
@@ -1460,6 +1452,48 @@ impl PlayerApp {
         };
         hud.world_lines(panels, &view, &mut self.hud.world_lines);
     }
+
+    /// `--debug-mode` on a renderer just made (#1770): a shading mode is
+    /// the renderer's; a package's view goes in the run's `ShownViews`,
+    /// drawn from the first frame (its panel turns it off).
+    pub(super) fn lay_debug_mode(&mut self, renderer: &mut flint_render::SceneRenderer) {
+        use flint_package::debug_view::{DebugChoice, ShownViews};
+        match self.launch.debug_mode {
+            Some(DebugChoice::Shading(mode)) => renderer.set_debug_mode(mode),
+            Some(DebugChoice::View(name)) => {
+                tracing::info!(target: "player", "debug view: {name}");
+                self.core
+                    .resources
+                    .get_or_insert_with(ShownViews::default)
+                    .set(name, true);
+            }
+            None => {}
+        }
+    }
+
+    /// The lines of every package's debug view the run shows (#1770), on
+    /// the package's live state, after the scripts' and the panels'. One
+    /// lookup a frame when none is shown.
+    fn add_debug_view_lines(&mut self) {
+        use flint_package::debug_view::{ShownViews, ViewCx};
+        let shown = match self.core.resources.get::<ShownViews>() {
+            Some(shown) if !shown.0.is_empty() => shown.clone(),
+            _ => return,
+        };
+        let Some(views) = crate::packages::registry().debug_views() else {
+            return;
+        };
+        for view in views.0.iter().filter(|v| shown.shows(v.name)) {
+            let mut cx = ViewCx {
+                world: &mut self.core.world,
+                resources: &mut self.core.resources,
+                live: true,
+                models: None,
+                out: &mut self.hud.world_lines,
+            };
+            (view.draw)(&mut cx);
+        }
+    }
 }
 /// The player's part in the game's frame (ADR 0117 decision 4): what
 /// `game_core::step` calls back, in the order it does.
@@ -1591,6 +1625,8 @@ impl super::game_core::FrameHost for PlayerApp {
         self.hud.style_field = self.core.script.drain_style_field();
         // The Ocean Debug panel's parity probe draws with them (#749)
         self.add_panel_world_lines();
+        // And each package's debug view the run shows (#1770)
+        self.add_debug_view_lines();
         // World text (ADR 0104) is laid out in the HUD's egui pass.
         self.hud.world_texts = self.core.script.drain_world_texts();
     }
@@ -1782,11 +1818,13 @@ fn render_stats_overlay(
             if stats.billboard_draws > 0 {
                 ui.label(format!("Billboards: {}", stats.billboard_draws));
             }
-            if stats.particle_draws > 0 {
+            // Each render feature kind's draws (#1738: particles')
+            for kind in &stats.kinds {
                 ui.label(format!(
-                    "Particles: {} ({} inst)",
-                    stats.particle_draws,
-                    format_count(stats.particle_instances)
+                    "{}: {} ({} tris)",
+                    kind.name,
+                    kind.draws,
+                    format_count(kind.triangles)
                 ));
             }
             if stats.sprite_batches > 0 {
@@ -1877,20 +1915,23 @@ pub(crate) fn numbered_capture_path(base: &std::path::Path, n: u32) -> std::path
 /// system its `run_resources` put in, reached through the kernel's point.
 pub(super) fn particles_mut(
     resources: &mut flint_package::Resources,
-) -> Option<&mut dyn flint_render::ParticleSource> {
+) -> Option<&mut dyn flint_package::particles::ParticleSource> {
     let point = crate::packages::registry().point::<flint_package::particles::Particles>()?;
     (point.of_mut)(resources)
 }
 
-/// Each emitter's draw, as packed last; none without the package.
-pub(super) fn particle_draws(
-    resources: &flint_package::Resources,
-) -> Vec<flint_render::ParticleDraw<'_>> {
-    crate::packages::registry()
+/// Lend the run's particles, as packed last, to the frame's feature inputs
+/// (#1738); none without the package.
+pub(super) fn lend_particles<'a>(
+    resources: &'a flint_package::Resources,
+    inputs: &mut flint_render::feature::FeatureInputs<'a>,
+) {
+    if let Some(particles) = crate::packages::registry()
         .point::<flint_package::particles::Particles>()
         .and_then(|point| (point.of)(resources))
-        .map(|particles| particles.draw_data())
-        .unwrap_or_default()
+    {
+        particles.lend(inputs);
+    }
 }
 
 #[cfg(test)]

@@ -35,17 +35,21 @@ path = "rock_color.png"
 [textures.layers.layer3]
 path = "sand_color.png"
 
+# Tuned for the grass of tufts and blades (Flint#1788, ADR 0142): a tuft is
+# `blades` slim blades, blade_width is one blade's, and the sun lights the
+# grass as it lights the ground, so the greens sit near the turf texture's.
 [grass]
 enabled = true
+preset = "meadow"
 density = 45.0
 max_distance = 90.0
 fade_start = 60.0
-blade_width = 0.09
+blade_width = 0.03
 blade_height = 0.32
 height_variation = 0.35
-color_base = [0.10, 0.30, 0.07]
-color_tip = [0.42, 0.62, 0.20]
-color_dry = [0.62, 0.55, 0.28]
+color_base = [0.04, 0.12, 0.03]
+color_tip = [0.17, 0.26, 0.08]
+color_dry = [0.26, 0.23, 0.11]
 dry_amount = 0.25
 wind_direction = [0.8, 0.0, 0.5]
 wind_strength = 0.14

@@ -10,7 +10,6 @@ use crate::debug::DebugMode;
 use crate::feature::{FeatureDraw, PassCx, PassKind, Place, Redraw};
 use crate::gpu_counts::{CountedDevice, CountedQueue};
 use crate::gpu_labels::{DrawLabel, PassGroup};
-use crate::particle_pipeline::ParticleUniforms;
 use crate::pipeline::TransformUniforms;
 use crate::shadow::{ShadowDrawUniforms, SHADOW_DRAW_STRIDE};
 use crate::sprite2d_pipeline::Sprite2dUniforms;
@@ -59,7 +58,7 @@ impl RenderPhase {
     }
 }
 
-/// Shadow cascades the grass casts into: the nearest ones.
+/// The most shadow cascades the grass casts into: the nearest ones.
 const GRASS_SHADOW_CASCADES: usize = 2;
 
 /// What the main pass's selector keeps between the items of a layer, so it
@@ -116,7 +115,6 @@ pub(super) enum MainPipe {
     Echo {
         lighten: bool,
     },
-    Particles(crate::particles::ParticleBlendMode),
 }
 
 /// What one [`MainPipe`] binds: for alpha, the back faces' pipeline drawn
@@ -142,14 +140,12 @@ impl MainPipe {
             | MainPipe::Line
             | MainPipe::SkinnedSoftEdge
             | MainPipe::Billboard
-            | MainPipe::Echo { .. }
-            | MainPipe::Particles(_) => false,
+            | MainPipe::Echo { .. } => false,
         }
     }
 
     /// What the frame's description calls it.
     pub(super) fn name(self) -> &'static str {
-        use crate::particles::ParticleBlendMode as P;
         use crate::pipeline::BlendMode as M;
         match self {
             MainPipe::Terrain => "terrain",
@@ -212,12 +208,6 @@ impl MainPipe {
             MainPipe::Billboard => "billboard",
             MainPipe::Echo { lighten: true } => "echo lighten",
             MainPipe::Echo { lighten: false } => "skinned alpha (echo)",
-            MainPipe::Particles(blend) => match blend {
-                P::Alpha => "particles alpha",
-                P::Premultiplied => "particles premultiplied",
-                P::Additive => "particles additive",
-                P::Multiply => "particles multiply",
-            },
         }
     }
 
@@ -323,7 +313,6 @@ impl MainPipe {
                     &sp.transparent_alpha_pipeline
                 })
             }
-            MainPipe::Particles(blend) => one(p.particle.as_ref()?.pipeline(blend)),
         })
     }
 }
@@ -524,7 +513,7 @@ fn shadow_caster<'a>(
             Redraw::AsMesh | Redraw::None => None,
         },
         // Translucent copies, cut-out sprites and particles cast nothing
-        Draw::Echo(_) | Draw::Billboard(_) | Draw::Particles(_) => None,
+        Draw::Echo(_) | Draw::Billboard(_) => None,
     }
 }
 
@@ -675,7 +664,7 @@ impl SceneRenderer {
         &self,
         pass: &mut crate::frame_capture::LoggedPass,
         layers: &[ShadowLayerDraw],
-        grass_casts: bool,
+        grass_cascades: usize,
     ) {
         pass.writes(&["shadow_map"]);
         let woozy_pass = self
@@ -689,7 +678,7 @@ impl SceneRenderer {
             logged.pass.ran = true;
             logged.writes(&["shadow_map"]);
             logged.render_pass(SHADOW_PASS_LABELS[layer]);
-            if grass_casts && layer < GRASS_SHADOW_CASCADES {
+            if layer < grass_cascades {
                 logged.pass.also.push("Grass".into());
             }
             // The features placed in the shadow layers (ADR 0141)
@@ -873,10 +862,27 @@ impl SceneRenderer {
         shadow_pass.ensure_draw_capacity(device, draw_uniforms.len() as u32);
         shadow_pass.write_draw_uniforms(queue, &draw_uniforms, &draw_wooze);
 
-        // Grass casts into the nearest two cascades, each through a view
+        // Grass casts into the nearest cascades, each through a view
         // buffer and bind group kept across frames (#139; they were made
-        // per cascade per frame).
-        let grass_casts = self.grass.drawing && self.pipelines.grass.is_some();
+        // per cascade per frame). Its shadows reach `shadow_distance` from
+        // the camera, so it casts into no cascade that starts past that,
+        // and into none when that is 0 (#1788).
+        let grass_cascades = {
+            let reach = self
+                .grass
+                .config
+                .as_ref()
+                .map_or(0.0, |c| c.shadow_distance);
+            let splits = shadow_pass.shadow_uniforms().cascade_splits;
+            if !(self.grass.drawing && self.pipelines.grass.is_some()) || reach <= 0.0 {
+                0
+            } else {
+                1 + (1..GRASS_SHADOW_CASCADES)
+                    .take_while(|&cascade| splits[cascade - 1] < reach)
+                    .count()
+            }
+        };
+        let grass_casts = grass_cascades > 0;
         if grass_casts {
             while self.grass.shadow_binds.len() < GRASS_SHADOW_CASCADES {
                 let buffer = device.create_buffer_counted(&wgpu::BufferDescriptor {
@@ -979,8 +985,8 @@ impl SceneRenderer {
                     }
                 }
 
-                // Render grass into shadow cascade (nearest 2 only)
-                if grass_casts && cascade < GRASS_SHADOW_CASCADES {
+                // Render grass into shadow cascade (the nearest it reaches)
+                if cascade < grass_cascades {
                     if let (Some(gp), Some(render_bg), Some(instance_bg), Some(args)) = (
                         &self.pipelines.grass,
                         &self.grass.render_uniform_bind_group,
@@ -996,12 +1002,17 @@ impl SceneRenderer {
                         pass.set_bind_group(2, &gp.shadow_dummy_bind_group, &[]);
                         pass.set_bind_group(3, instance_bg, &[]);
                         pass.set_vertex_buffer(0, gp.blade_vertex_buffer.slice(..));
+                        // A shadow's own indices and arguments: fewer
+                        // blades a tuft, a triangle each (#1788)
                         pass.set_index_buffer(
-                            gp.blade_index_buffer.slice(..),
+                            gp.shadow_index_buffer.slice(..),
                             wgpu::IndexFormat::Uint16,
                         );
                         // The count is the compute pass's (ADR 0092)
-                        pass.draw_indexed_indirect(args, 0);
+                        pass.draw_indexed_indirect(
+                            args,
+                            crate::grass_pipeline::GrassDrawArgsPair::SHADOW_OFFSET,
+                        );
                         grass_group.close(&mut pass);
                     }
                 }
@@ -1043,7 +1054,7 @@ impl SceneRenderer {
             }
         }
         if let Some(pass) = logged {
-            self.log_shadow_layers(pass, &layers, grass_casts);
+            self.log_shadow_layers(pass, &layers, grass_cascades);
         }
     }
 
@@ -1143,8 +1154,6 @@ impl SceneRenderer {
                         );
                     }
                 }
-                // The particles' one uniform buffer is written below
-                Draw::Particles(_) => {}
                 // Its feature writes its own, at `camera` below
                 Draw::Feature(_) => {}
             }
@@ -1204,26 +1213,6 @@ impl SceneRenderer {
                 _pad: 0.0,
             };
             put(&draw.transform, &uniforms, None);
-        }
-
-        // Update particle uniforms with camera vectors
-        if let Some(pp) = &self.particle_buffers {
-            if !self.particle_draws.is_empty() {
-                let cam_right = camera.right_vector();
-                let cam_up = camera.up_vector();
-                let particle_uniforms = ParticleUniforms {
-                    view_proj,
-                    camera_right: cam_right,
-                    _pad0: 0.0,
-                    camera_up: cam_up,
-                    _pad1: 0.0,
-                };
-                queue.write_buffer_counted(
-                    &pp.uniform_buffer,
-                    0,
-                    bytemuck::cast_slice(&[particle_uniforms]),
-                );
-            }
         }
 
         // Update sprite2d uniforms with view_proj
@@ -1414,7 +1403,6 @@ impl SceneRenderer {
                 | Draw::Echo(_)
                 | Draw::Billboard(_)
                 | Draw::Terrain(_)
-                | Draw::Particles(_)
                 | Draw::Feature(_) => continue,
             };
             let Some(wire_ib) = &draw.wire_index_buffer else {
@@ -1454,7 +1442,6 @@ impl SceneRenderer {
                 | Draw::Echo(_)
                 | Draw::Billboard(_)
                 | Draw::Terrain(_)
-                | Draw::Particles(_)
                 | Draw::Feature(_) => continue,
             };
             render_pass.set_pipeline(&self.pipelines.main.overlay_line_pipeline);
@@ -1667,7 +1654,6 @@ impl SceneRenderer {
                     | Draw::Skinned(_)
                     | Draw::Echo(_)
                     | Draw::Billboard(_)
-                    | Draw::Particles(_)
                     | Draw::Feature(_) => None,
                 })
         };
@@ -1746,20 +1732,6 @@ impl SceneRenderer {
             Layer::BlendedStatic | Layer::Echo => {
                 render_pass.set_bind_group(2, &self.lights.bind_group, &[]);
             }
-            // Draws arrive pre-sorted (order-dependent blends far-to-near,
-            // additive last) and all index one shared instance buffer (ADR 0068).
-            Layer::Particles => {
-                let (Some(_), Some(pp)) = (&self.pipelines.particle, &self.particle_buffers) else {
-                    if let Some(t) = timer {
-                        t.skip(listed());
-                    }
-                    return;
-                };
-                render_pass
-                    .set_index_buffer(pp.quad_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                render_pass.set_bind_group(0, &pp.uniform_bind_group, &[]);
-                render_pass.set_bind_group(1, pp.instance_bind_group(), &[]);
-            }
             Layer::OpaqueStatic | Layer::OpaqueSkinned | Layer::BlendedSkinned => {}
         }
         // A GPU debugger sees the layer as a group, and with draw markers
@@ -1789,20 +1761,6 @@ impl SceneRenderer {
             }
         }
         group.close(render_pass);
-        match layer {
-            // Restore the light bind group at slot 2: every line/overlay
-            // pipeline that follows (wireframe overlay, normal arrows,
-            // skeleton, gizmos) expects it there, and wgpu validates the
-            // layout at draw time.
-            Layer::Particles => render_pass.set_bind_group(2, &self.lights.bind_group, &[]),
-            Layer::Terrain
-            | Layer::OpaqueStatic
-            | Layer::OpaqueSkinned
-            | Layer::Billboard
-            | Layer::BlendedStatic
-            | Layer::BlendedSkinned
-            | Layer::Echo => {}
-        }
     }
 
     /// A feature kind's items in the scene pass (ADR 0141): the ones this
@@ -1962,7 +1920,6 @@ impl SceneRenderer {
             Draw::Echo(_) => MainPipe::Echo {
                 lighten: item.blend == Blend::Lighten,
             },
-            Draw::Particles(n) => MainPipe::Particles(self.particle_draws.get(*n as usize)?.blend),
             // A feature's kind draws through its own (`draw_kind`)
             Draw::Feature(_) => return None,
         })
@@ -2087,15 +2044,6 @@ impl SceneRenderer {
                     .set_index_buffer(draw.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..draw.index_count, 0, 0..1);
             }
-            Draw::Particles(n) => {
-                let Some(draw) = self.particle_draws.get(*n as usize) else {
-                    return;
-                };
-                state.bound.set(render_pass, front);
-                render_pass.set_bind_group(2, draw.texture_bind_group.as_ref(), &[]);
-                let first = draw.first_instance;
-                render_pass.draw_indexed(0..6, 0, first..first + draw.instance_count);
-            }
             // Drawn by its feature, a run at a time (`draw_kind`)
             Draw::Feature(_) => {}
         }
@@ -2142,7 +2090,7 @@ impl SceneRenderer {
                 }
                 Draw::Feature(_) => continue,
                 // Not in the mask
-                Draw::Static(_) | Draw::Echo(_) | Draw::Particles(_) => continue,
+                Draw::Static(_) | Draw::Echo(_) => continue,
             };
             bounds.add(id, of(aabb));
         }
@@ -2834,10 +2782,6 @@ fn main_pass_draws(
     match &item.draw {
         Draw::Terrain(n) => chunk_in_view(terrain, frustum, *n).is_some(),
         Draw::Static(d) => item.blend == Blend::Opaque || !d.is_wireframe,
-        Draw::Skinned(_)
-        | Draw::Echo(_)
-        | Draw::Billboard(_)
-        | Draw::Particles(_)
-        | Draw::Feature(_) => true,
+        Draw::Skinned(_) | Draw::Echo(_) | Draw::Billboard(_) | Draw::Feature(_) => true,
     }
 }
