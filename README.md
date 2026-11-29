@@ -12,8 +12,33 @@ frame is drawn live by the engine.
 | [Understudy](demos/understudy/README.md) | A 28 s loop. A wooden mannequin walks out of a live clearing through a torn page into a world drawn in pencil, laid out as comic panels. |
 | [Relief](demos/relief/README.md) | An island grown from one terrain recipe, shown round in nine stations or walked: splat layers, grass, a heightfield, `terrain_height`, light and looks. The terrain package's showcase. |
 | [The Luminarium](demos/luminarium/README.md) | A hall of PBR stone, wood and tile under many coloured lights and cascaded shadows, to walk through. |
+| [Murmuration](demos/murmuration/README.md) | A night garden of particle effects round a flock of four thousand motes, shown round in twelve stations, a live bench among them. The particles package's showcase. |
+| [Cascade](demos/cascade/README.md) | A stone hall round a marble machine that plays itself, shown round in thirteen stations or walked: bodies, shapes, bounce and friction, joints and motors, layers, rays, paths, and a live bench. The physics package's showcase. |
 
 `demos/index.toml` lists them with a topic and a line each.
+
+## In the browser
+
+Every demo plays on [play.chaps.dev](https://play.chaps.dev/), on
+WebAssembly and WebGPU: `?game=plaintext`, `kindling`, `understudy`,
+`relief`, `luminarium` or `murmuration`. Flint's site lists each in its
+`tools/play-site/games.toml` as one scene of this repo at a pinned commit
+(Flint#1803), packed with what it reaches and nothing else, so a demo's
+bundle is its own folder plus the engine's schemas. Its card's picture is
+`web/poster.jpg` beside the scene.
+
+To try one locally the way the site builds it:
+
+```bash
+engine/target/release/flint export web demos/relief/relief.scene.toml --out site
+python -m http.server -d site
+```
+
+The bundle holds only the files a scene, spec, script or model names, so a
+path a script builds at run time (`` `strata/${name}.scene.toml` ``) never
+gets in: write each such path out whole. `flint bundle <scene> --list
+--dry-run` shows what goes in, and `flint-player --bundle <pack>` plays from
+it alone.
 
 ## Playing one
 

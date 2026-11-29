@@ -1,0 +1,109 @@
+# Murmuration on film: each station clean (no words, no flight in), and the
+# whole tour as it autoplays with its words. Frames are stepped, so every
+# run draws the same frames. Every effect is prewarmed, so a station take is
+# full from its first frame; the flock, warmed only a little, gathers as it
+# flies, so the stills come from 14 s in (tools/stills.sh):
+#
+#   flint capture demos/murmuration/murmuration.shots.toml --encode mp4
+#   flint capture demos/murmuration/murmuration.shots.toml --shot 06_fireworks
+#
+# Takes land in captures/murmuration/<shot>/<take>/ (gitignored). The list
+# sits beside the scene: a scene path with .. in it loses its project.
+
+[capture]
+title = "Murmuration"
+fps = 30
+width = 1920
+height = 1080
+points_wide = 1280
+out = "../../captures/murmuration"
+
+[[shot]]
+id = "tour"
+scene = "murmuration.scene.toml"
+seconds = 192.0
+notes = "The whole tour, autoplaying, with its words"
+
+[[shot]]
+id = "01_murmuration"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "Murmuration, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/01_murmuration.timeline.json"]
+
+[[shot]]
+id = "02_shapes"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "Four shapes, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/02_shapes.timeline.json"]
+
+[[shot]]
+id = "03_curves"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "Over a life, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/03_curves.timeline.json"]
+
+[[shot]]
+id = "04_forces"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "Forces, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/04_forces.timeline.json"]
+
+[[shot]]
+id = "05_bursts"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "Timelines, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/05_bursts.timeline.json"]
+
+[[shot]]
+id = "06_fireworks"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "Sub-emitters, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/06_fireworks.timeline.json"]
+
+[[shot]]
+id = "07_blends"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "Four blends, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/07_blends.timeline.json"]
+
+[[shot]]
+id = "08_speed"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "Speed, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/08_speed.timeline.json"]
+
+[[shot]]
+id = "09_pictures"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "Pictures, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/09_pictures.timeline.json"]
+
+[[shot]]
+id = "10_comet"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "In motion, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/10_comet.timeline.json"]
+
+[[shot]]
+id = "11_lanterns"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "From a script, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/11_lanterns.timeline.json"]
+
+[[shot]]
+id = "12_bench"
+scene = "murmuration.scene.toml"
+seconds = 18.0
+notes = "The bench, clean"
+args = ["--expression-timeline", "demos/murmuration/shots/timelines/12_bench.timeline.json"]

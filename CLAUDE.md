@@ -50,4 +50,11 @@ frames every time.
   what it is, how to play it, and what of the engine it leans on.
 - Engine roadblocks a demo hits are filed as Flint issues, and the demo's
   README names their numbers.
+- **Every demo plays on play.chaps.dev** as one scene of this repo
+  (Flint's `tools/play-site/games.toml`, Flint#1803), bundled with only
+  what it reaches. So a scene or file a script loads is named as a whole
+  path in a string, never built at run time; the card's picture is
+  `web/poster.jpg` beside the scene. Check with
+  `flint bundle <scene> --list --dry-run` and `flint-player --bundle <pack>`.
+  A new demo, or a change worth showing, needs a new pin there.
 - Commit and push only when asked.
