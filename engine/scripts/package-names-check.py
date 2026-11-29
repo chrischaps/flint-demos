@@ -80,13 +80,9 @@ EXCEPTIONS = {
     "`perf` are: the music package logs as `music`, and so did the player before it",
     ("flint-core", "string", "terrain", "crates/flint-core/src/components.rs"): "the "
     "`terrain` component's name (`components::TERRAIN`), the one spelling the kernel's "
-    "readers of a terrain use: the renderer's terrain draws and replay, the scene check's "
+    "readers of a terrain use: frame replay's fresh-only note, the scene check's "
     "lone-collider rule, the CLI's asset fields. The component is the terrain package's "
-    "(#1623); its GPU half leaves the renderer in Phase 4 (ADR 0138 decision 5)",
-    ("flint-render", "string", "terrain", "crates/flint-render/src/scene_renderer/render_passes.rs"):
-    "the terrain pipeline's name in a frame's description (`MainPipe::Terrain`): the "
-    "renderer's GPU half of terrain, which stays in flint-render until Phase 4's "
-    "render-feature seam (ADR 0138 decision 5)",
+    "(#1623), and so is its GPU half since #1740 (ADR 0141); #1680 takes the rest",
     ("flint-cli", "string", "terrain", "crates/flint-cli/src/check/references.rs"): "a "
     "folder the reference check looks a bare file name up in (`ASSET_DIRS`), where "
     "projects keep their heightmaps: a folder name, not the package",
@@ -112,6 +108,15 @@ EXCEPTIONS = {
     ("flint-runtime", "string", "physics", "crates/flint-runtime/src/state.rs"): "the `physics` "
     "policy name, kept as a constant of the name (ADR 0138 decision 7): a game state that names "
     "it registers in every build",
+    # `panels` is the F3/F4 debug panels' word as well as comic panels'
+    # package (#1739): the kernel's own panels, and a frame's views
+    ("flint-player", "string", "panels", "crates/flint-player/src/player_app/debug_keys.rs"): "the "
+    "`panels` debug key action (F3, the debug HUD's panels), the name a game's "
+    "`[debug_keys]` rebinds, not the comic panels package",
+    ("flint-cli", "string", "panels", "crates/flint-cli/src/commands/frame/show.rs"): "the "
+    "`panels` key of `flint frame show --json`, a frame description's views "
+    "(`FrameDescription::panels`, ADR 0126's format): the kernel's description of any "
+    "view composer's views, not the package",
     # `audio` is a kind of asset as well as a package (#1619): the files a
     # scene finds under `audio/`, which the kernel's asset search, `flint
     # asset`, `flint check` and `flint bundle` know whatever the build has

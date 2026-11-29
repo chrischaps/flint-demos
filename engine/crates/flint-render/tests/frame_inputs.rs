@@ -65,6 +65,8 @@ fn gpu() -> Option<Gpu> {
 }
 
 impl Gpu {
+    /// A renderer with the terrain package's feature (#1740), which draws
+    /// the terrain the package's binder builds, as every host's does.
     fn renderer(&self) -> SceneRenderer {
         SceneRenderer::new_headless(
             self.device,
@@ -72,7 +74,10 @@ impl Gpu {
             FORMAT,
             SIZE,
             SIZE,
-            RendererConfig::default(),
+            RendererConfig {
+                features: vec![Box::new(flint_terrain::render::TerrainFeature::new())],
+                ..Default::default()
+            },
         )
     }
 
@@ -160,7 +165,7 @@ fn boxed(world: &mut FlintWorld, name: &str, half: f64) {
 /// The fixture scene whose folder the terrain's heightmap is found from.
 fn fixture_scene() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/scenes/style_terrain.scene.toml")
+        .join("../../tests/fixtures/scenes/terrain_grass.scene.toml")
 }
 
 /// A world with one heightmap terrain, 80 m square around the origin,
@@ -206,7 +211,7 @@ fn a_bound_scene_draws_its_terrain_masked_and_the_next_forgets_it() {
         &mut renderer,
         gpu.device,
         gpu.queue,
-        &world,
+        &mut world,
         &mut bound,
     )
     .expect("the scene's terrain loaded");
@@ -232,13 +237,13 @@ fn a_bound_scene_draws_its_terrain_masked_and_the_next_forgets_it() {
     );
 
     // The next scene has no terrain: nothing of this one's is drawn
-    let empty = FlintWorld::new();
+    let mut empty = FlintWorld::new();
     let mut bound = renderer.bind_scene(gpu.device, gpu.queue, &empty, &binding);
     let terrain = flint_terrain::scene::bind_terrain(
         &mut renderer,
         gpu.device,
         gpu.queue,
-        &empty,
+        &mut empty,
         &mut bound,
     );
     assert!(terrain.is_none() && bound.grass.is_none());
@@ -295,7 +300,13 @@ fn a_mistake_in_a_sprite_its_ui_a_material_or_the_terrain_is_said_once() {
     let binding = SceneBinding::for_scene(&fixture_scene());
     let mut renderer = gpu.renderer();
     let mut bound = renderer.bind_scene(gpu.device, gpu.queue, &world, &binding);
-    flint_terrain::scene::bind_terrain(&mut renderer, gpu.device, gpu.queue, &world, &mut bound);
+    flint_terrain::scene::bind_terrain(
+        &mut renderer,
+        gpu.device,
+        gpu.queue,
+        &mut world,
+        &mut bound,
+    );
     for _ in 0..3 {
         gpu.frame(&mut renderer, &world, &FrameInputs::default());
     }

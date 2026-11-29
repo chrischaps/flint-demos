@@ -2,7 +2,7 @@
 
 Status: M0 spike (#95), async startup (#99), the vfs (#97), platform shims
 (#100), sound (#101), game bundles (#98), first light (#102),
-[play.chaps.dev](#playchapsdev-103) (#103), [Flint Kart](#flint-kart-104)
+[play.chaps.dev](#playchapsdev-103) (#103; [its own repo](#the-site-leaves-the-engine-1813) since #1813), [Flint Kart](#flint-kart-104)
 (#104), Firefox's frame rate ([#121](#firefoxs-cadence-121)) and phone frame pacing ([#140](#frame-rate-on-phones-140)) done, epic #94. The browser entry runs the real `PlayerApp`: it fetches a game bundle
 with a progress bar, serves every read from it through the vfs, opens the
 WebGPU device without blocking and draws to a page canvas that follows the
@@ -193,12 +193,20 @@ while the vfs left file-reading code dead).
 
 ## play.chaps.dev (#103)
 
+> **Since #1813 the site is its own repo**,
+> [chrischaps/play.chaps.dev](https://github.com/chrischaps/play.chaps.dev).
+> The steps below still run, in that repo's `deploy.yml`, on a Flint
+> checkout at the commit its `games.toml` pins (`[flint] ref`). `games.toml`
+> and `build.py` moved there. Here, `play.yml` became the "Web trial": the
+> player built the same way and Sun Prints exported with it, deploying
+> nothing. See [The site leaves the engine](#the-site-leaves-the-engine-1813).
+
 **One address for every game.** `play.chaps.dev/?game=float` plays SET +
 DRIFT, and the next game is one more `?game=`. A subdomain per game was the
 other choice. One site wins because the player is the same 7 MB of wasm for
 every game, so a visitor who has played one has the engine cached for the
 next. It also needs one DNS record and one Pages site, and a new game is a
-few lines in `tools/play-site/games.toml`, not a new repo.
+few lines in the site's `games.toml`, not a new repo.
 
 **What the site is.** `.github/workflows/play.yml` builds it on every push
 to `main` that touches the player, and on a manual run:
@@ -301,6 +309,38 @@ same path. A threaded AudioWorklet build would need cross-origin isolation
 headers, which GitHub Pages can't set (the issue's second risk). #136 mixes
 in an AudioWorklet without them, in a second wasm (see Sound).
 
+
+## The site leaves the engine (#1813)
+
+**Why.** Every game carries Flint as a git subtree, so every byte of this
+repo is in every game (ADR 0122). A richer front page for play.chaps.dev
+(chaps.dev's look, films, more than a list) would have put a website in
+Float, FlintKart and the rest. And `crates/flint-player/index.html` is
+what any `flint export web` ships, so a curated front page there would
+have been every exporter's.
+
+**What moved.** `tools/play-site/games.toml` and `build.py` went to
+chrischaps/play.chaps.dev, with the Pages deploy and the custom domain.
+`games.toml` gained `[flint] ref`, a Flint commit pinned the way each game
+is, so an engine push can't change the site either. Its front page (Astro,
+chaps.dev's palette) is at `/`, and the exported player is at `play/`.
+
+**What stayed.** The player, its doorway, and `flint export web`. Also Sun
+Prints (`tools/play-site/sunprint/`), which the site packs as a `path`
+game from its Flint checkout, and `play.yml`, now a trial that builds the
+player and exports Sun Prints at every engine commit. That keeps the
+browser path tested between pin moves. The site's own weekly run builds
+every game against Flint `main` without deploying.
+
+**`--home`.** For the player at `play/` to hand over to a front page, `flint
+export web --home <url>` writes `home` into `games.json`. With several games
+listed and none named, the doorway goes there instead of drawing its own
+list, and `quit_game()` goes back there. An `?embed=1` iframe keeps the
+player's own list. Only a path or an http(s) URL is allowed, since the page
+navigates to it. The old addresses (`/?game=float`, and chaps.dev's
+`/?game=<id>&embed=1` iframes) are the front page's to forward: its first
+script sends any `game`, `bundle`, `scene` or `embed` query on to `play/`.
+
 ## flint export web (#106)
 
 `flint export web <game> [--out dir]` runs the site's steps for any one
@@ -328,6 +368,21 @@ The demo bundle was large because the tavern's `wooden_bench.glb` (31 MB) and
 `wood_planks.png` (27 MB) were; #759 capped both at 2048 texels a side
 (3.6 MB and a 1.9 MB `wood_planks.jpg`). The packer doesn't drop files no
 scene reads.
+
+**One scene of a project** (#1803): `flint export web <x.scene.toml>` packs
+that scene and what it reaches from its project's root (`flint bundle
+<scene>`, #382), so a repo of many demos ships each on its own; the id is
+the scene's stem, the title its `[scene] name`, and the root `bundle.toml`'s
+`name` and `[web]` are left to the whole project. `games.toml`'s `scene`
+key is that path in a repo, and `build.py` exports `<repo>/<scene>`.
+flint-demos is listed that way, six cards from one pin. Checked (2026-11-28,
+build.py `--only` the six from flint-demos `1e7a176`): Plaintext 1.44 MB,
+Kindling 1.32, Understudy 11.91, Relief 7.47, the Luminarium 10.92,
+Murmuration 0.42, each with its poster, and each plays in `flint-player
+--bundle` from its pack alone. Two gaps it found: a terrain spec's layer
+textures were never packed (#1802, `check/references.rs` now reads
+`.terrain.toml`), and a scene path a script builds at run time is out of
+the packer's sight, so a game writes such paths out whole.
 
 ## Flint Kart (#104)
 

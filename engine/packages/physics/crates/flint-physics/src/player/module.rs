@@ -6,12 +6,15 @@
 //! `set_collision_mask`, heard at the next step (#1221).
 //!
 //! The physics package's since #1617 (they were flint-script's): each reads
-//! the run's `PhysicsSystem` through [`Call::resource`], and
-//! `set_velocity_2d` is a module command the package's subsystem takes at
-//! the drain the core command was taken at. Enabled in every scene of a
-//! run with the package.
+//! the run's `PhysicsSystem` through [`Call::resource`]. A body's push
+//! (`apply_impulse`, `set_velocity`, `set_velocity_2d` and the rest, #1761)
+//! is a module command marked `before_steps` (#1648), which the package's
+//! subsystem takes before the frame's fixed steps and physics applies at
+//! the next step's sync-in. `set_gravity` (#1774) is one too, and
+//! `get_gravity` reads the world's as the last step pulled. Enabled in
+//! every scene of a run with the package.
 
-use crate::{EntityRaycastHit, LayerMask, PhysicsSystem};
+use crate::{EntityRaycastHit, LayerMask, PhysicsSystem, Push};
 use flint_core::components as comp;
 use flint_script::api::builder::kind::{Any, Array, Entity, Map as MapKind, Num, Str};
 use flint_script::api::{Call, CallResult, Module};
@@ -26,12 +29,42 @@ pub const PHYSICS_2D: &str = "physics_2d";
 /// When they are enabled, as `flint script api` says it.
 const ENABLED_WHEN: &str = "the run has the physics package";
 
-/// `set_velocity_2d(id, vx, vy)`: what the drain hands the subsystem.
+/// A body's push from a script (#1761: `apply_impulse`, `set_velocity`,
+/// `set_velocity_2d` ...), in world space and SI units: what the subsystem
+/// takes before the frame's steps and hands to [`PhysicsSystem::push`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Velocity2D {
+pub struct BodyPush {
     pub entity: flint_core::EntityId,
-    pub vx: f64,
-    pub vy: f64,
+    pub push: Push,
+}
+
+/// A script's `set_gravity` (#1774): the world's new gravity, metres a
+/// second a second, which the subsystem takes before the frame's steps and
+/// hands to [`PhysicsSystem::set_gravity`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SetGravity(pub [f32; 3]);
+
+/// Queue `push` for this frame's steps, named for the function that asked.
+fn queue_push(call: &mut Call, function: &'static str, entity: flint_core::EntityId, push: Push) {
+    call.ctx().commands.push(ScriptCommand::Module(
+        ModuleCommand::new(function, BodyPush { entity, push }).before_steps(),
+    ));
+}
+
+fn vec3(x: f64, y: f64, z: f64) -> [f32; 3] {
+    [x as f32, y as f32, z as f32]
+}
+
+/// `#{x, y, z}` of a vector times `scale`, or `()` for none.
+fn xyz(v: Option<[f32; 3]>, scale: f32) -> Dynamic {
+    let Some([x, y, z]) = v else {
+        return Dynamic::UNIT;
+    };
+    let mut map = Map::new();
+    map.insert("x".into(), Dynamic::from((x * scale) as f64));
+    map.insert("y".into(), Dynamic::from((y * scale) as f64));
+    map.insert("z".into(), Dynamic::from((z * scale) as f64));
+    Dynamic::from(map)
 }
 
 /// The `physics` module.
@@ -322,6 +355,151 @@ fn declare_physics(m: &mut Module<'_>) {
 
     declare_moves(m);
     declare_joints(m);
+    declare_pushes(m);
+    declare_gravity(m);
+}
+
+/// The world's gravity (#1774): the scene's `[physics] gravity` over the
+/// project's over Earth's, which a script changes for the rest of the scene.
+fn declare_gravity(m: &mut Module<'_>) {
+    m.func(
+        "set_gravity",
+        "Set the world's gravity (metres a second a second, world space) from the next physics step, for the rest of the scene: `set_gravity(0.0, -1.62, 0.0)` is the Moon, a sideways pull tips a hall. Every body is woken to feel it, and a character controller falls by its y. The next scene starts from its own `[physics] gravity` again.",
+    )
+    .arg("x", Num)
+    .arg("y", Num)
+    .arg("z", Num)
+    .run(|call, (x, y, z)| {
+        let g = vec3(x, y, z);
+        if g.iter().any(|v| !v.is_finite()) {
+            return Err(call.error(format!("set_gravity: {g:?} is not three finite numbers")));
+        }
+        call.ctx().commands.push(ScriptCommand::Module(
+            ModuleCommand::new("set_gravity", SetGravity(g)).before_steps(),
+        ));
+        Ok(())
+    });
+
+    m.func(
+        "get_gravity",
+        "The world's gravity in metres a second a second, as the last physics step pulled (a `set_gravity` this frame reads back from the next frame).",
+    )
+    .returns(
+        MapKind,
+        "#{x, y, z}: the scene's `[physics] gravity`, else the project's, else #{x: 0, y: -9.81, z: 0}, until a script sets it; () with no physics",
+    )
+    .run(|call, ()| {
+        let g = physics(call).map(|p| {
+            let g = p.gravity();
+            [g.x, g.y, g.z]
+        });
+        xyz(g, 1.0)
+    });
+}
+
+/// A body's motion from a script (#1761): pushes queued for this frame's
+/// steps, and its velocities as of the last step.
+fn declare_pushes(m: &mut Module<'_>) {
+    m.func(
+        "apply_impulse",
+        "Push a body with an impulse (newton-seconds, world space) through its centre of mass at the next physics step: a kick, a throw, a hit. Its velocity changes by the impulse over its mass; a body spawned this frame takes it too.",
+    )
+    .arg("id", Entity)
+    .arg("x", Num)
+    .arg("y", Num)
+    .arg("z", Num)
+    .run(|call, (id, x, y, z)| {
+        queue_push(call, "apply_impulse", id, Push::Impulse(vec3(x, y, z)));
+    });
+
+    m.func(
+        "apply_torque_impulse",
+        "Spin a body with a turning impulse (newton-metre-seconds about a world axis) at the next physics step.",
+    )
+    .arg("id", Entity)
+    .arg("x", Num)
+    .arg("y", Num)
+    .arg("z", Num)
+    .run(|call, (id, x, y, z)| {
+        let push = Push::TorqueImpulse(vec3(x, y, z));
+        queue_push(call, "apply_torque_impulse", id, push);
+    });
+
+    m.func(
+        "apply_force",
+        "Push a body with a force (newtons, world space) for this frame: an impulse of the force times `delta_time()` at the next step, so a call every frame pushes steadily at any frame rate. Nothing carries over to the next frame.",
+    )
+    .arg("id", Entity)
+    .arg("x", Num)
+    .arg("y", Num)
+    .arg("z", Num)
+    .run(|call, (id, x, y, z)| {
+        let dt = call.ctx_ref().delta_time;
+        let push = Push::Impulse(vec3(x * dt, y * dt, z * dt));
+        queue_push(call, "apply_force", id, push);
+    });
+
+    m.func(
+        "apply_torque",
+        "Turn a body with a torque (newton-metres about a world axis) for this frame: a turning impulse of the torque times `delta_time()` at the next step.",
+    )
+    .arg("id", Entity)
+    .arg("x", Num)
+    .arg("y", Num)
+    .arg("z", Num)
+    .run(|call, (id, x, y, z)| {
+        let dt = call.ctx_ref().delta_time;
+        let push = Push::TorqueImpulse(vec3(x * dt, y * dt, z * dt));
+        queue_push(call, "apply_torque", id, push);
+    });
+
+    m.func(
+        "set_velocity",
+        "Set a body's velocity (metres a second, world space) from the next physics step: launch a ball, stop a crate dead. A body spawned this frame takes it too.",
+    )
+    .arg("id", Entity)
+    .arg("vx", Num)
+    .arg("vy", Num)
+    .arg("vz", Num)
+    .run(|call, (id, vx, vy, vz)| {
+        let push = Push::Velocity(vec3(vx, vy, vz));
+        queue_push(call, "set_velocity", id, push);
+    });
+
+    m.func(
+        "get_velocity",
+        "A body's velocity in metres a second, world space, as of the last physics step (a `set_velocity` this frame reads back after the next step).",
+    )
+    .arg("id", Entity)
+    .returns(
+        MapKind,
+        "#{x, y, z}: the solver's for a dynamic body, its move's for a kinematic one, zero for a static one; () with no body or no physics",
+    )
+    .run(|call, (id,)| xyz(physics(call).and_then(|p| p.velocity(id)), 1.0));
+
+    m.func(
+        "set_angular_velocity",
+        "Set a body's spin (degrees a second about each world axis) from the next physics step.",
+    )
+    .arg("id", Entity)
+    .arg("x", Num)
+    .arg("y", Num)
+    .arg("z", Num)
+    .run(|call, (id, x, y, z)| {
+        let w = vec3(x.to_radians(), y.to_radians(), z.to_radians());
+        queue_push(call, "set_angular_velocity", id, Push::AngularVelocity(w));
+    });
+
+    m.func(
+        "get_angular_velocity",
+        "A body's spin in degrees a second about each world axis, as of the last physics step.",
+    )
+    .arg("id", Entity)
+    .returns(MapKind, "#{x, y, z}; () with no body or no physics")
+    .run(|call, (id,)| {
+        let w = physics(call).and_then(|p| p.angular_velocity(id));
+        xyz(w, 180.0 / std::f32::consts::PI)
+    });
 }
 
 fn declare_physics_2d(m: &mut Module<'_>) {
@@ -379,18 +557,14 @@ fn declare_physics_2d(m: &mut Module<'_>) {
 
     m.func(
         "set_velocity_2d",
-        "Set a 2D body's velocity, applied after the script batch.",
+        "Set a 2D body's velocity on the sprite plane from the next physics step (its z velocity 0).",
     )
     .arg("id", Entity)
     .arg("vx", Num)
     .arg("vy", Num)
     .run(|call, (entity, vx, vy)| {
-        call.ctx()
-            .commands
-            .push(ScriptCommand::Module(ModuleCommand::new(
-                "set_velocity_2d",
-                Velocity2D { entity, vx, vy },
-            )));
+        let push = Push::Velocity(vec3(vx, vy, 0.0));
+        queue_push(call, "set_velocity_2d", entity, push);
     });
 
     m.func("get_velocity_2d", "A 2D body's velocity.")

@@ -29,10 +29,59 @@
 
 use crate::curves::{Curve, Interp, Lerp};
 use crate::emitter::{
-    Burst, EmissionShape, EmitterConfig, Force, ParticleBlendMode, SortMode, SubEmitter,
+    Burst, EmissionShape, EmitterConfig, Force, LifeEmitter, ParticleBlendMode, SortMode,
+    SubEmitter,
 };
 use crate::rand::ParticleRng;
 use serde::{Deserialize, Serialize};
+
+/// The longest `prewarm` a key gives, in seconds: a prewarm runs before the
+/// first frame, so this bounds the hitch a typo can cause (#1728).
+pub const MAX_PREWARM: f32 = 120.0;
+
+/// `prewarm`: how long an emitter has already run when it first appears
+/// (#1728): a number of seconds, `true` for the longest lifetime, or
+/// `false` for none. The seconds are simulated at the fixed
+/// [`PREWARM_DT`](crate::sync::PREWARM_DT) before the instance's first
+/// frame, through the same step as play, so a prewarmed effect is where
+/// that many seconds of play would have left it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(untagged)]
+pub enum PrewarmDef {
+    /// `true`: the longest lifetime; `false`: none.
+    Longest(bool),
+    /// Seconds, 0 to [`MAX_PREWARM`].
+    Seconds(f32),
+}
+
+impl PrewarmDef {
+    /// The seconds this asks for, `longest` being what `true` means where
+    /// it was written (the emitter's longest lifetime, or the effect's).
+    pub fn seconds(self, longest: f32) -> f32 {
+        let s = match self {
+            PrewarmDef::Longest(true) => longest,
+            PrewarmDef::Longest(false) => 0.0,
+            PrewarmDef::Seconds(s) => s,
+        };
+        if s.is_finite() {
+            s.clamp(0.0, MAX_PREWARM)
+        } else {
+            0.0
+        }
+    }
+
+    /// Why a written value can't be used, for the error at its key.
+    pub fn check(self) -> Result<(), String> {
+        match self {
+            PrewarmDef::Seconds(s) if !s.is_finite() || !(0.0..=MAX_PREWARM).contains(&s) => {
+                Err(format!(
+                    "{s} is not a prewarm: seconds from 0 to {MAX_PREWARM}, or true for the longest lifetime"
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
 
 /// A scalar or a `[min, max]` pair.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -397,6 +446,41 @@ impl SubEmitterDef {
     }
 }
 
+/// Spawn into a sibling emitter while a particle lives (#1730):
+/// `on_life = { emitter = "smoke", rate = 30, per_meter = 0, inherit_velocity = 0 }`.
+/// Each live particle spawns `rate` a second and `per_meter` a metre it
+/// travels, at its own position, spread along its path through the step.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LifeEmitterDef {
+    pub emitter: String,
+    #[serde(default)]
+    pub rate: f32,
+    #[serde(default)]
+    pub per_meter: f32,
+    #[serde(default)]
+    pub inherit_velocity: f32,
+}
+
+impl LifeEmitterDef {
+    pub fn resolve(&self) -> LifeEmitter {
+        LifeEmitter {
+            emitter: self.emitter.clone(),
+            rate: self.rate.max(0.0),
+            per_meter: self.per_meter.max(0.0),
+            inherit_velocity: self.inherit_velocity,
+        }
+    }
+}
+
+fn life_to_def(s: &LifeEmitter) -> LifeEmitterDef {
+    LifeEmitterDef {
+        emitter: s.emitter.clone(),
+        rate: s.rate,
+        per_meter: s.per_meter,
+        inherit_velocity: s.inherit_velocity,
+    }
+}
+
 /// Reserved for the ribbon/trail pipeline; parsed so assets stay valid,
 /// currently ignored with a warning.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
@@ -622,6 +706,10 @@ pub struct EmitterDef {
     pub playing: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bursts: Vec<BurstDef>,
+    /// Seconds this emitter has already run when it first appears, or
+    /// `true` for its longest lifetime (#1728).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prewarm: Option<PrewarmDef>,
 
     // --- Shape ---
     pub shape: ShapeField,
@@ -687,6 +775,8 @@ pub struct EmitterDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_birth: Option<SubEmitterDef>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_life: Option<LifeEmitterDef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub trail: Option<TrailDef>,
 
     // --- Legacy inline keys (folded in `resolve`) ---
@@ -739,6 +829,7 @@ impl Default for EmitterDef {
             autoplay: true,
             playing: false,
             bursts: Vec::new(),
+            prewarm: None,
             shape: ShapeField::default(),
             shape_offset: [0.0; 3],
             shape_axis_u: [0.0; 3],
@@ -776,6 +867,7 @@ impl Default for EmitterDef {
             stretch: 0.0,
             on_death: None,
             on_birth: None,
+            on_life: None,
             trail: None,
             burst_count: None,
             lifetime_min: None,
@@ -1022,6 +1114,23 @@ impl EmitterDef {
                 return Err(err("on_birth", "cannot target itself".into()));
             }
         }
+        if let Some(life) = &self.on_life {
+            if life.emitter == self.name {
+                return Err(err("on_life", "cannot target itself".into()));
+            }
+            if !(life.rate > 0.0 || life.per_meter > 0.0) {
+                return Err(err(
+                    "on_life",
+                    format!(
+                        "spawns nothing: rate = {} and per_meter = {}; give either one above 0",
+                        life.rate, life.per_meter
+                    ),
+                ));
+            }
+        }
+        if let Some(p) = self.prewarm {
+            p.check().map_err(|m| err("prewarm", m))?;
+        }
         if self.trail.is_some() {
             tracing::warn!(
                 "{}: `trail` is reserved and not implemented yet",
@@ -1042,6 +1151,7 @@ impl EmitterDef {
             autoplay: self.autoplay,
             playing: self.playing,
             bursts,
+            prewarm: self.prewarm,
             shape,
             shape_offset: self.shape_offset,
             shape_axis_u: self.shape_axis_u,
@@ -1084,6 +1194,7 @@ impl EmitterDef {
             stretch: self.stretch.max(0.0),
             on_death: self.on_death.as_ref().map(SubEmitterDef::resolve),
             on_birth: self.on_birth.as_ref().map(SubEmitterDef::resolve),
+            on_life: self.on_life.as_ref().map(LifeEmitterDef::resolve),
         })
     }
 
@@ -1125,6 +1236,7 @@ impl EmitterDef {
                     probability: b.probability,
                 })
                 .collect(),
+            prewarm: cfg.prewarm,
             shape: ShapeField::Def(match cfg.shape {
                 EmissionShape::Point => ShapeDef::Point,
                 EmissionShape::Sphere { radius } => ShapeDef::Sphere { radius },
@@ -1170,6 +1282,7 @@ impl EmitterDef {
             stretch: cfg.stretch,
             on_death: cfg.on_death.as_ref().map(sub_to_def),
             on_birth: cfg.on_birth.as_ref().map(sub_to_def),
+            on_life: cfg.on_life.as_ref().map(life_to_def),
             ..Default::default()
         }
     }
@@ -1280,6 +1393,10 @@ pub struct ParticleEffect {
     /// Optional alive-particle cap for this effect instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub budget: Option<u32>,
+    /// Every emitter's `prewarm` that names none of its own; `true` is the
+    /// effect's longest lifetime (#1728).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prewarm: Option<PrewarmDef>,
     #[serde(default)]
     pub emitters: Vec<EmitterDef>,
 }
@@ -1529,6 +1646,9 @@ impl ParticleEffect {
         if self.emitters.is_empty() {
             return Err("effect has no emitters".into());
         }
+        if let Some(p) = self.prewarm {
+            p.check().map_err(|m| format!("prewarm: {m}"))?;
+        }
         let mut seen = std::collections::HashSet::new();
         for (i, em) in self.emitters.iter().enumerate() {
             if em.name.is_empty() {
@@ -1554,11 +1674,16 @@ impl ParticleEffect {
         crate::extends::resolve_tables(&links).map_err(|said| said.join("\n"))?;
         for em in &self.emitters {
             em.resolve(ResolveContext::asset())?;
-            for sub in [&em.on_death, &em.on_birth].into_iter().flatten() {
-                if !seen.contains(sub.emitter.as_str()) {
+            let targets = [&em.on_death, &em.on_birth]
+                .into_iter()
+                .flatten()
+                .map(|sub| sub.emitter.as_str())
+                .chain(em.on_life.as_ref().map(|life| life.emitter.as_str()));
+            for target in targets {
+                if !seen.contains(target) {
                     return Err(format!(
                         "emitter \"{}\" targets unknown sub-emitter \"{}\"",
-                        em.name, sub.emitter
+                        em.name, target
                     ));
                 }
             }
@@ -1585,6 +1710,7 @@ impl ParticleEffect {
             name: name.to_string(),
             seed: 0,
             budget: None,
+            prewarm: None,
             emitters: vec![emitter],
         }
     }
@@ -1689,6 +1815,50 @@ lifetime = 0.4
         assert!(err.contains("emision_rate"), "{err}");
         let bad_top = "name = \"x\"\nsead = 3\n[[emitters]]\nname = \"a\"\n";
         assert!(ParticleEffect::from_toml_str(bad_top, "t").is_err());
+    }
+
+    fn with_life(life: &str) -> String {
+        format!(
+            "name = \"x\"\n[[emitters]]\nname = \"a\"\non_life = {life}\n[[emitters]]\nname = \"b\"\n"
+        )
+    }
+
+    #[test]
+    fn on_life_reads_and_round_trips() {
+        let src = with_life("{ emitter = \"b\", rate = 30, inherit_velocity = 0.25 }");
+        let fx = ParticleEffect::from_toml_str(&src, "t").unwrap();
+        let cfg = fx.emitters[0].resolve(ResolveContext::asset()).unwrap();
+        let life = cfg.on_life.as_ref().unwrap();
+        assert_eq!(
+            (
+                life.emitter.as_str(),
+                life.rate,
+                life.per_meter,
+                life.inherit_velocity
+            ),
+            ("b", 30.0, 0.0, 0.25)
+        );
+        assert_eq!(
+            EmitterDef::from_config(&cfg).on_life,
+            fx.emitters[0].on_life
+        );
+    }
+
+    #[test]
+    fn on_life_problems_are_named() {
+        let fail = |life: &str| ParticleEffect::from_toml_str(&with_life(life), "t").unwrap_err();
+        let selfref = fail("{ emitter = \"a\", rate = 5 }");
+        assert!(selfref.contains("cannot target itself"), "{selfref}");
+        let unknown = fail("{ emitter = \"nope\", rate = 5 }");
+        assert!(
+            unknown.contains("unknown sub-emitter \"nope\""),
+            "{unknown}"
+        );
+        let idle = fail("{ emitter = \"b\" }");
+        assert!(
+            idle.contains("on_life") && idle.contains("spawns nothing"),
+            "{idle}"
+        );
     }
 
     #[test]
@@ -1849,7 +2019,7 @@ count = 4
         assert_eq!(EmitterDef::unknown_keys(table), Vec::<String>::new());
         assert_eq!(
             field_names::of::<ParticleEffect>(),
-            ["name", "seed", "budget", "emitters"]
+            ["name", "seed", "budget", "prewarm", "emitters"]
         );
 
         let schema = concat!(

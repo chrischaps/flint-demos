@@ -89,6 +89,8 @@ pub struct Registry {
     ground_readers: Vec<(&'static str, ReadGround)>,
     scene_reads: Vec<(&'static str, SceneRead)>,
     hud: Option<(&'static str, crate::hud::MakeHud)>,
+    /// Each package's render feature's maker (ADR 0141, #1736).
+    render_features: crate::render::RenderFeatures,
     player_args: Vec<(&'static str, FlagGroup)>,
     /// Registration points, one value per Rust type (ADR 0137 section 4).
     points: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
@@ -226,6 +228,24 @@ impl Registry {
         self
     }
 
+    /// A render feature's maker (ADR 0141 section 1, #1736): every host
+    /// that builds a renderer makes one of it, in registration order, and
+    /// the renderer draws it at the places and bands it names. Registered
+    /// once here; the command line's points carry the same list.
+    pub fn render_feature(&mut self, make: flint_render::feature::MakeFeature) -> &mut Self {
+        self.render_features.add(self.current, make);
+        self
+    }
+
+    /// The run's view composer's maker (ADR 0141 section 13, #1739): what
+    /// draws the frame as several views on one page (comic panels). Every
+    /// host that builds a renderer makes one into it. One a run: a second
+    /// package's replaces the first's, with a warning.
+    pub fn view_composer(&mut self, make: flint_render::view_composer::MakeComposer) -> &mut Self {
+        self.render_features.set_composer(self.current, make);
+        self
+    }
+
     /// The run's debug HUD (#1559): what makes the F3/F4 panels, lays them
     /// out and drives the keys. One a run: a second package's replaces the
     /// first's, with a warning.
@@ -249,6 +269,47 @@ impl Registry {
     pub fn insert_point<T: Any + Send + Sync>(&mut self, value: T) -> &mut Self {
         self.points.insert(TypeId::of::<T>(), Box::new(value));
         self
+    }
+
+    /// This package's debug view (#1770): lines over the frame under a
+    /// `--debug-mode` name, in the player and `flint render`
+    /// ([`crate::debug_view`]). A name a shading mode or an earlier view
+    /// has is refused with a warning.
+    pub fn debug_view(
+        &mut self,
+        name: &'static str,
+        does: &'static str,
+        draw: crate::debug_view::DrawView,
+    ) -> &mut Self {
+        use crate::debug_view::{DebugView, DebugViews};
+        let package = self.current;
+        let taken = flint_render::DebugMode::named(name).is_some()
+            || self
+                .point::<DebugViews>()
+                .is_some_and(|views| views.named(name).is_some());
+        if taken {
+            tracing::warn!(
+                "debug view '{name}' ({package}) is already a --debug-mode name; left out"
+            );
+            return self;
+        }
+        if self.point::<DebugViews>().is_none() {
+            self.insert_point(DebugViews::default());
+        }
+        if let Some(views) = self.point_mut::<DebugViews>() {
+            views.0.push(DebugView {
+                package,
+                name,
+                does,
+                draw,
+            });
+        }
+        self
+    }
+
+    /// Every package's debug view, in registration order (#1770).
+    pub fn debug_views(&self) -> Option<&crate::debug_view::DebugViews> {
+        self.point::<crate::debug_view::DebugViews>()
     }
 
     /// A registration point an earlier package inserted, to fill; `None`
@@ -432,6 +493,12 @@ impl Registry {
             .map(|(_, m)| *m)
     }
 
+    /// Every render feature's maker, in the order registered: what each
+    /// host makes its renderer's features from (ADR 0141, #1736).
+    pub fn render_features(&self) -> crate::render::RenderFeatures {
+        self.render_features.clone()
+    }
+
     /// Every scene binder, each with its package, in the order registered:
     /// what a host without this registry is handed (the scene viewer).
     pub fn scene_binders(&self) -> SceneBinders {
@@ -453,7 +520,7 @@ impl Registry {
     pub fn read_ground(
         &self,
         packages: Option<&InUse>,
-        ctx: &crate::bind::GroundCtx,
+        ctx: &mut crate::bind::GroundCtx,
     ) -> Option<crate::bind::SceneGround> {
         crate::bind::read_with(self.ground_readers.iter().copied(), packages, ctx)
     }
@@ -508,6 +575,36 @@ mod tests {
 
     fn none(_: &mut SceneCtx) -> Option<Box<dyn Subsystem>> {
         None
+    }
+
+    fn no_feature(
+        _: &flint_render::feature::FeatureCx,
+    ) -> Box<dyn flint_render::feature::RenderFeature> {
+        unreachable!("the test makes none")
+    }
+
+    /// A render feature's maker belongs to its package, in registration
+    /// order, and the command line's points carry the same list (#1736).
+    #[test]
+    fn render_features_are_listed_by_package_in_order() {
+        let a = Named("ocean", |r| {
+            r.render_feature(no_feature);
+        });
+        let b = Named("grass", |r| {
+            r.render_feature(no_feature);
+        });
+        let registry = Registry::of(&[&a, &b]);
+        let features = registry.render_features();
+        assert_eq!(features.packages().collect::<Vec<_>>(), ["ocean", "grass"]);
+        let mut points = crate::cli::Points::new();
+        points.insert(features);
+        crate::render::RenderFeatures::add_to(&mut points, "game", no_feature);
+        let listed = points.get::<crate::render::RenderFeatures>().unwrap();
+        assert_eq!(
+            listed.packages().collect::<Vec<_>>(),
+            ["ocean", "grass", "game"]
+        );
+        assert!(Registry::default().render_features().is_empty());
     }
 
     #[test]

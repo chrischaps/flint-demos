@@ -5,7 +5,7 @@
 //! iteration — and therefore draw order and RNG consumption — is
 //! deterministic frame to frame and run to run (ADR 0068).
 
-use crate::effect::{EmitterDef, ParticleEffect};
+use crate::effect::{EmitterDef, ParticleEffect, PrewarmDef};
 use crate::emitter::{EmitterConfig, EmitterState, SortMode};
 use crate::particle::ParticleInstance;
 use crate::sim::{apply_spawn_requests, step_emitter, EmitterFrame, SpawnRequest, IDENTITY};
@@ -21,6 +21,11 @@ use std::sync::Arc;
 
 /// Default cap on alive particles across every emitter.
 pub const DEFAULT_BUDGET: usize = 100_000;
+
+/// The step a prewarm runs at (#1728): the one `flint render --particle-time`
+/// and a capture take, so a prewarmed instance is the state that many
+/// seconds of fixed-step play leave, whatever the host's frame rate.
+pub const PREWARM_DT: f32 = 1.0 / 60.0;
 
 /// Where an instance's emitters came from.
 #[derive(Clone, Debug)]
@@ -77,6 +82,51 @@ pub struct EffectInstance {
     has_prev: bool,
     spawn_requests: Vec<SpawnRequest>,
     deferred_requests: Vec<SpawnRequest>,
+    /// Seconds each emitter has already run when the instance first
+    /// appears (#1728, [`prewarm_plan`]); empty or all zero for none.
+    prewarm: Vec<f32>,
+    /// The plan hasn't run yet: it runs when the instance is placed (or
+    /// restarted), before its first frame.
+    prewarm_pending: bool,
+    /// While a prewarm runs, the steps each emitter sits out before its own
+    /// prewarm begins, so each starts its own seconds before the end.
+    prewarm_wait: Vec<u32>,
+    /// The seconds a prewarm ran: the instance's clock (what noise is
+    /// sampled at) runs this far ahead of the system's, so it goes on
+    /// exactly as an instance placed that long earlier would.
+    time_offset: f32,
+}
+
+/// Seconds each emitter of an instance prewarms (#1728): its own `prewarm`
+/// (`true` its longest lifetime), else `effect`'s (`true` the longest of
+/// every emitter's), else none. A sub-emitter's target runs at least as long
+/// as the emitter that feeds it, so a parent's children are never frozen.
+pub fn prewarm_plan(configs: &[EmitterConfig], effect: Option<PrewarmDef>) -> Vec<f32> {
+    let longest = configs.iter().map(|c| c.lifetime_max).fold(0.0, f32::max);
+    let mut plan: Vec<f32> = configs
+        .iter()
+        .map(|c| match c.prewarm {
+            Some(p) => p.seconds(c.lifetime_max),
+            None => effect.map_or(0.0, |p| p.seconds(longest)),
+        })
+        .collect();
+    for _ in 0..configs.len() {
+        let mut changed = false;
+        for (i, c) in configs.iter().enumerate() {
+            for sub in [&c.on_death, &c.on_birth].into_iter().flatten() {
+                if let Some(j) = configs.iter().position(|t| t.name == sub.emitter) {
+                    if plan[j] < plan[i] {
+                        plan[j] = plan[i];
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    plan
 }
 
 impl EffectInstance {
@@ -92,6 +142,13 @@ impl EffectInstance {
             EffectSource::Asset(fx) => fx.budget.map(|b| b as usize),
             EffectSource::Inline => None,
         };
+        let effect_prewarm = match &source {
+            EffectSource::Asset(fx) => fx.prewarm,
+            EffectSource::Inline => None,
+        };
+        let configs: Vec<EmitterConfig> = emitters.iter().map(|e| e.config.clone()).collect();
+        let prewarm = prewarm_plan(&configs, effect_prewarm);
+        let prewarm_pending = prewarm.iter().any(|s| *s > 0.0);
         Self {
             source,
             name,
@@ -113,7 +170,68 @@ impl EffectInstance {
             has_prev: false,
             spawn_requests: Vec::new(),
             deferred_requests: Vec::new(),
+            prewarm,
+            prewarm_pending,
+            prewarm_wait: Vec::new(),
+            time_offset: 0.0,
         }
+    }
+
+    /// Prewarm with `over` in place of the effect's own `prewarm` (the
+    /// `particle_effect` component's, or `play_effect`'s): emitters naming
+    /// their own keep theirs. Before the instance is placed.
+    pub fn set_prewarm(&mut self, over: PrewarmDef) {
+        let configs: Vec<EmitterConfig> = self.emitters.iter().map(|e| e.config.clone()).collect();
+        self.prewarm = prewarm_plan(&configs, Some(over));
+        self.prewarm_pending = self.prewarm.iter().any(|s| *s > 0.0);
+    }
+
+    /// Seconds each emitter prewarms (#1728).
+    pub fn prewarm_seconds(&self) -> &[f32] {
+        &self.prewarm
+    }
+
+    /// Whether a prewarm is waiting for the instance to be placed.
+    pub fn prewarm_pending(&self) -> bool {
+        self.prewarm_pending
+    }
+
+    /// How far the instance's clock runs ahead of the system's: the seconds
+    /// its prewarm ran.
+    pub fn time_offset(&self) -> f32 {
+        self.time_offset
+    }
+
+    /// Run the pending prewarm (#1728): its seconds at [`PREWARM_DT`],
+    /// through [`step`](Self::step), as play would have run them from
+    /// `time` (the system's clock now) that much earlier. `budget` is the
+    /// system's and `others` what every other instance has alive, so the
+    /// caps bind as they would in play; sub-emitters fire as in play. Each
+    /// emitter starts its own seconds before the end. An instance that
+    /// isn't playing has nothing to warm, and doesn't.
+    pub fn run_prewarm(&mut self, time: f32, budget: usize, others: usize) {
+        if !std::mem::take(&mut self.prewarm_pending) || !self.playing {
+            return;
+        }
+        let steps: Vec<u32> = self
+            .prewarm
+            .iter()
+            .map(|s| (s / PREWARM_DT).round().max(0.0) as u32)
+            .collect();
+        let n = steps.iter().copied().max().unwrap_or(0);
+        if n == 0 {
+            return;
+        }
+        flint_core::scope!("particles::prewarm", n);
+        self.prewarm_wait = steps.iter().map(|s| n - s).collect();
+        let mut t = time;
+        for _ in 0..n {
+            t += PREWARM_DT;
+            let mut left = budget.saturating_sub(others + self.alive());
+            self.step(PREWARM_DT, t, &mut left);
+        }
+        self.prewarm_wait.clear();
+        self.time_offset = t - time;
     }
 
     pub fn alive(&self) -> usize {
@@ -156,6 +274,9 @@ impl EffectInstance {
         self.spawn_requests.clear();
         self.deferred_requests.clear();
         self.has_prev = false;
+        // A restart is a new start: warm again
+        self.time_offset = 0.0;
+        self.prewarm_pending = self.prewarm.iter().any(|s| *s > 0.0);
     }
 
     /// Move the instance (detached effects, editors).
@@ -211,8 +332,10 @@ impl EffectInstance {
     }
 
     /// Advance every emitter by `dt`, resolving sub-emitter requests once.
-    /// Returns the number of particles spawned.
+    /// `time` is the system's clock; the instance samples its own, that
+    /// plus the seconds its prewarm ran.
     pub fn step(&mut self, dt: f32, time: f32, global_budget_left: &mut usize) {
+        let time = time + self.time_offset;
         if self.has_prev && dt > 0.0 {
             // From the live positions: held or not, the world moves smoothly
             self.velocity = [
@@ -250,6 +373,13 @@ impl EffectInstance {
 
         self.spawn_requests.clear();
         for (i, em) in self.emitters.iter_mut().enumerate() {
+            // An emitter whose prewarm hasn't begun sits this step out
+            if let Some(w) = self.prewarm_wait.get_mut(i) {
+                if *w > 0 {
+                    *w -= 1;
+                    continue;
+                }
+            }
             step_emitter(
                 em,
                 i,
@@ -292,6 +422,11 @@ fn resolve_sub_emitter_targets(emitters: &mut [EmitterState]) {
             .on_birth
             .as_ref()
             .and_then(|s| names.iter().position(|n| *n == s.emitter));
+        e.on_life_target = e
+            .config
+            .on_life
+            .as_ref()
+            .and_then(|s| names.iter().position(|n| *n == s.emitter));
     }
 }
 
@@ -330,22 +465,14 @@ pub fn fnv1a(bytes: &[u8]) -> u32 {
     h
 }
 
-/// One emitter's draw, as the renderer takes it (`FrameInputs::particles`):
-/// the renderer's plain data since #1615, so it links no particle system.
-pub use flint_render::ParticleDraw;
+/// One emitter's draw, borrowed from the packed frame (`crate::frame`).
+pub use crate::frame::ParticleDraw;
+use crate::frame::{FrameDraw, ParticleFrame};
 
 /// The project and scene directory effects are searched from.
 struct EffectSearch {
     project: Project,
     scene_dir: PathBuf,
-}
-
-struct DrawRange {
-    key: InstanceKey,
-    emitter: usize,
-    start: usize,
-    count: usize,
-    sort_key: f32,
 }
 
 /// Manages effect instances, syncing between ECS components and simulation
@@ -355,8 +482,9 @@ pub struct ParticleSync {
     detached: BTreeMap<u64, EffectInstance>,
     budget: usize,
     time: f32,
-    instance_buffer: Vec<ParticleInstance>,
-    ranges: Vec<DrawRange>,
+    /// The last pack: every alive particle and each emitter's draw, what
+    /// the package lends the renderer's frame (#1738).
+    frame: ParticleFrame,
     order_scratch: Vec<usize>,
     warned_missing: HashSet<String>,
     /// Inline emitters whose table didn't resolve when first seen, with the
@@ -427,8 +555,7 @@ impl ParticleSync {
             detached: BTreeMap::new(),
             budget: DEFAULT_BUDGET,
             time: 0.0,
-            instance_buffer: Vec::new(),
-            ranges: Vec::new(),
+            frame: ParticleFrame::default(),
             order_scratch: Vec::new(),
             warned_missing: HashSet::new(),
             rejected: HashMap::new(),
@@ -541,8 +668,7 @@ impl ParticleSync {
         self.states.clear();
         self.detached.clear();
         self.effects.clear();
-        self.instance_buffer.clear();
-        self.ranges.clear();
+        self.frame.clear();
         self.warned_missing.clear();
         self.rejected.clear();
         self.hold.kept.clear();
@@ -555,8 +681,7 @@ impl ParticleSync {
         self.states.clear();
         self.rejected.clear();
         self.detached.clear();
-        self.instance_buffer.clear();
-        self.ranges.clear();
+        self.frame.clear();
         self.time = 0.0;
     }
 
@@ -566,6 +691,7 @@ impl ParticleSync {
             inst.reset();
         }
         self.time = 0.0;
+        self.run_prewarms();
     }
 
     // ----- World sync -----
@@ -690,6 +816,9 @@ impl ParticleSync {
                 inst.effect_scale = params.scale;
                 inst.emission_scale = params.emission_scale;
                 inst.fingerprint = fp;
+                if let Some(p) = params.prewarm {
+                    inst.set_prewarm(p);
+                }
                 if !params.playing {
                     inst.set_playing(false);
                 }
@@ -714,6 +843,27 @@ impl ParticleSync {
         self.states.retain(|id, _| seen.contains(id));
         self.rejected.retain(|id, _| seen.contains(id));
         self.hold.kept.retain(|id, _| seen.contains(id));
+
+        // New instances are placed now: warm them before their first frame
+        self.run_prewarms();
+    }
+
+    /// Run every instance's pending prewarm (#1728), entities then detached,
+    /// each against the budget the others leave it.
+    fn run_prewarms(&mut self) {
+        let pending: Vec<InstanceKey> = self
+            .instances()
+            .filter(|(_, inst)| inst.prewarm_pending)
+            .map(|(key, _)| key)
+            .collect();
+        for key in pending {
+            let mine = self.instance(key).map_or(0, EffectInstance::alive);
+            let others = self.total_alive() - mine;
+            let (time, budget) = (self.time, self.budget);
+            if let Some(inst) = self.instance_mut(key) {
+                inst.run_prewarm(time, budget, others);
+            }
+        }
     }
 
     fn apply_world_transform(
@@ -765,8 +915,10 @@ impl ParticleSync {
     /// `camera_pos` enables back-to-front sorting; call after `update()`.
     pub fn pack_instances(&mut self, camera_pos: Option<[f32; 3]>) {
         flint_core::scope!("particles::pack", self.instance_count());
-        self.instance_buffer.clear();
-        self.ranges.clear();
+        // The draws' slots are filled again in place (their strings' room
+        // kept), so a steady frame allocates nothing
+        self.frame.instances.clear();
+        let mut drawn = 0usize;
 
         let mut scratch = std::mem::take(&mut self.order_scratch);
         let all = self
@@ -830,7 +982,7 @@ impl ParticleSync {
                     _ => {}
                 }
 
-                let start = self.instance_buffer.len();
+                let start = self.frame.instances.len();
                 for &i in &scratch {
                     let p = &alive[i];
                     let mut instance = p.instance(cfg.frames_x, cfg.frames_y, cfg.stretch);
@@ -847,53 +999,63 @@ impl ParticleSync {
                             v[..3].copy_from_slice(&t);
                         }
                     }
-                    self.instance_buffer.push(instance);
+                    self.frame.instances.push(instance);
                 }
-                self.ranges.push(DrawRange {
-                    key,
-                    emitter: ei,
-                    start,
-                    count,
-                    sort_key,
-                });
-            }
-        }
-        self.order_scratch = scratch;
-    }
-
-    /// Get the packed instance data
-    pub fn instance_data(&self) -> &[ParticleInstance] {
-        &self.instance_buffer
-    }
-
-    /// Draw data for each emitter that has alive particles, in deterministic
-    /// instance order: what a host hands the renderer as
-    /// `FrameInputs::particles` (#1615).
-    pub fn draw_data(&self) -> Vec<ParticleDraw<'_>> {
-        self.ranges
-            .iter()
-            .filter_map(|r| {
-                let inst = self.instance(r.key)?;
-                let cfg = &inst.emitters.get(r.emitter)?.config;
-                Some(ParticleDraw {
-                    entity_id: r.key.entity(),
-                    emitter_index: r.emitter,
-                    emitter_name: &cfg.name,
-                    instances: &self.instance_buffer[r.start..r.start + r.count],
+                let draw = FrameDraw {
+                    entity_id: key.entity(),
+                    emitter_index: ei,
+                    first: start as u32,
+                    count: count as u32,
                     blend_mode: cfg.blend_mode,
-                    texture: &cfg.texture,
                     frames_x: cfg.frames_x,
                     frames_y: cfg.frames_y,
-                    sort_key: r.sort_key,
+                    sort_key,
                     soft_distance: cfg.soft_distance,
                     fade_near: cfg.fade_near,
                     fade_far: cfg.fade_far,
                     lighting: cfg.lighting,
                     fog: cfg.fog,
                     stretch: cfg.stretch,
-                })
-            })
-            .collect()
+                    emitter_name: String::new(),
+                    texture: String::new(),
+                };
+                match self.frame.draws.get_mut(drawn) {
+                    Some(slot) => {
+                        let FrameDraw {
+                            emitter_name,
+                            texture,
+                            ..
+                        } = std::mem::replace(slot, draw);
+                        slot.emitter_name = emitter_name;
+                        slot.texture = texture;
+                    }
+                    None => self.frame.draws.push(draw),
+                }
+                let slot = &mut self.frame.draws[drawn];
+                slot.emitter_name.clone_from(&cfg.name);
+                slot.texture.clone_from(&cfg.texture);
+                drawn += 1;
+            }
+        }
+        self.frame.draws.truncate(drawn);
+        self.order_scratch = scratch;
+    }
+
+    /// Get the packed instance data
+    pub fn instance_data(&self) -> &[ParticleInstance] {
+        &self.frame.instances
+    }
+
+    /// The last pack as one frame: what the package lends the renderer
+    /// (its render feature's input, #1738) and a capture keeps.
+    pub fn frame(&self) -> &ParticleFrame {
+        &self.frame
+    }
+
+    /// Draw data for each emitter that has alive particles, in deterministic
+    /// instance order, borrowed from [`frame`](Self::frame).
+    pub fn draw_data(&self) -> Vec<ParticleDraw<'_>> {
+        self.frame.iter().collect()
     }
 
     // ----- Script / panel controls -----
@@ -917,6 +1079,19 @@ impl ParticleSync {
     /// Spawn a detached, one-shot instance of a registered effect at
     /// `position`. Returns `false` if the effect is unknown.
     pub fn spawn_effect(&mut self, handle: u64, name: &str, position: [f32; 3]) -> bool {
+        self.spawn_effect_prewarmed(handle, name, position, None)
+    }
+
+    /// [`spawn_effect`](Self::spawn_effect), prewarmed by `prewarm` in place
+    /// of the effect's own key when given (`play_effect`'s fifth argument,
+    /// #1728). The prewarm runs here, so the effect's first frame is warm.
+    pub fn spawn_effect_prewarmed(
+        &mut self,
+        handle: u64,
+        name: &str,
+        position: [f32; 3],
+        prewarm: Option<PrewarmDef>,
+    ) -> bool {
         let Some(fx) = self.effects.get(name).cloned() else {
             return false;
         };
@@ -933,7 +1108,11 @@ impl ParticleSync {
             EffectInstance::new(EffectSource::Asset(fx), name.to_string(), configs, seed);
         inst.set_transform(position, IDENTITY, 1.0);
         inst.set_playing(true);
+        if let Some(p) = prewarm {
+            inst.set_prewarm(p);
+        }
         self.detached.insert(handle, inst);
+        self.run_prewarms();
         true
     }
 
@@ -1095,6 +1274,8 @@ fn apply_inline_config(inst: &mut EffectInstance, cfg: EmitterConfig) {
     };
     let was = em.config.starts_playing();
     let now = cfg.starts_playing();
+    // An edit doesn't warm a placed emitter again; a restart takes the new plan
+    inst.prewarm = prewarm_plan(std::slice::from_ref(&cfg), None);
     em.replace_config(cfg);
     if now && !was {
         em.restart();
@@ -1111,6 +1292,8 @@ struct EffectParams {
     scale: f32,
     seed: u32,
     emission_scale: f32,
+    /// In place of the effect's own `prewarm` (#1728).
+    prewarm: Option<PrewarmDef>,
 }
 
 impl EffectParams {
@@ -1130,7 +1313,16 @@ impl EffectParams {
                 .and_then(toml_f32)
                 .unwrap_or(1.0)
                 .max(0.0),
+            prewarm: t.get("prewarm").and_then(prewarm_value),
         }
+    }
+}
+
+/// A `prewarm` value as TOML gives it: `true`/`false` or a number of seconds.
+pub fn prewarm_value(v: &toml::Value) -> Option<PrewarmDef> {
+    match v {
+        toml::Value::Boolean(b) => Some(PrewarmDef::Longest(*b)),
+        other => toml_f32(other).map(PrewarmDef::Seconds),
     }
 }
 
@@ -1562,6 +1754,106 @@ mod tests {
         }
         sync.update(1.0 / 60.0);
         assert_eq!(sync.total_alive(), 12);
+    }
+
+    /// The fireworks rocket of #1730: it climbs against gravity leaving a
+    /// spark every sixth of a metre, and blooms where it dies.
+    const ROCKET: &str = r#"
+name = "rocket"
+seed = 11
+
+[[emitters]]
+name = "rocket"
+emission_rate = 0.0
+max_particles = 1000
+lifetime = 1.2
+speed = 12.0
+spread = 0.0
+gravity = [0, -6, 0]
+on_life = { emitter = "trail", per_meter = 6 }
+on_death = { emitter = "bloom", count = 40 }
+bursts = [{ time = 0.0, count = 1 }]
+
+[[emitters]]
+name = "trail"
+emission_rate = 0.0
+max_particles = 10000
+lifetime = 10.0
+speed = 0.0
+gravity = [0, 0, 0]
+
+[[emitters]]
+name = "bloom"
+emission_rate = 0.0
+lifetime = 10.0
+speed = 4.0
+spread = 180.0
+gravity = [0, 0, 0]
+"#;
+
+    fn rocket_sync(effect: &str) -> ParticleSync {
+        let fx = crate::ParticleEffect::from_toml_str(effect, "rocket.particles.toml").unwrap();
+        let mut sync = ParticleSync::new();
+        sync.register_effect(std::sync::Arc::new(fx));
+        assert!(sync.spawn_effect(1, "rocket", [0.0; 3]));
+        sync
+    }
+
+    #[test]
+    fn a_rocket_draws_its_trail_from_launch_to_bloom_the_same_every_run() {
+        let run = || {
+            let mut sync = rocket_sync(ROCKET);
+            for _ in 0..80 {
+                sync.update(1.0 / 60.0);
+            }
+            let inst = sync.detached.values().next().unwrap();
+            let ys = |i: usize| -> Vec<f32> {
+                let mut ys: Vec<f32> = inst.emitters[i]
+                    .pool
+                    .alive_slice()
+                    .iter()
+                    .map(|p| p.position[1])
+                    .collect();
+                ys.sort_by(f32::total_cmp);
+                ys
+            };
+            (ys(0), ys(1), inst.emitters[2].pool.alive_count())
+        };
+        let (rockets, trail, bloom) = run();
+        assert!(rockets.is_empty(), "the rocket has burst");
+        assert_eq!(bloom, 40);
+        // 12 m/s against 6 m/s²: 10.08 m climbed in 1.2 s, at 6 a metre.
+        assert!((58..=62).contains(&trail.len()), "{} motes", trail.len());
+        assert!(
+            trail[0] < 0.2,
+            "the trail starts at the launch: {}",
+            trail[0]
+        );
+        let top = *trail.last().unwrap();
+        assert!((9.8..=10.1).contains(&top), "and reaches the bloom: {top}");
+        for w in trail.windows(2) {
+            assert!(w[1] - w[0] < 0.2, "a gap in the trail at {}", w[0]);
+        }
+        let again = run();
+        assert_eq!(again.1, trail, "the same trail every run");
+    }
+
+    #[test]
+    fn a_thousand_trailing_particles_keep_the_global_cap() {
+        let swarm = ROCKET
+            .replace("count = 1 }]", "count = 1000 }]")
+            .replace("spread = 0.0", "spread = 60.0")
+            .replace("per_meter = 6", "rate = 500");
+        let mut sync = rocket_sync(&swarm);
+        sync.set_budget(5000);
+        let mut peak = 0;
+        for _ in 0..90 {
+            sync.update(1.0 / 60.0);
+            assert!(sync.total_alive() <= 5000, "{} alive", sync.total_alive());
+            peak = peak.max(sync.total_alive());
+        }
+        // Half a million trail spawns a second asked for; the cap held.
+        assert_eq!(peak, 5000);
     }
 
     #[test]

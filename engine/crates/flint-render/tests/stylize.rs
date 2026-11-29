@@ -3751,25 +3751,31 @@ fn a_styled_terrain_is_masked_around_the_props_on_it() {
     let mut world = FlintWorld::new();
     let ground = flat_terrain(&mut world, 40.0);
     boxed(&mut world, "cube", 2.5, 2.5, None);
+    // With the terrain package's feature, which draws its chunks (#1740)
     let mut renderer = SceneRenderer::new_headless(
         gpu.device,
         gpu.queue,
         FORMAT,
         SIZE,
         SIZE,
-        RendererConfig::default(),
+        RendererConfig {
+            features: vec![Box::new(flint_terrain::render::TerrainFeature::new())],
+            ..Default::default()
+        },
     );
     // Binding the scene and then its terrain loads the terrain and names it
-    // for the mask (#739; the terrain package's since #1615)
+    // for the mask (#739; the terrain package's since #1615). The scene is
+    // only the folder its heightmap is found from (style_terrain's went to
+    // the terrain package's goldens, #1745)
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tests/fixtures/scenes/style_terrain.scene.toml");
+        .join("../../tests/fixtures/scenes/terrain_grass.scene.toml");
     let binding = flint_render::SceneBinding::for_scene(&fixtures);
     let mut bound = renderer.bind_scene(gpu.device, gpu.queue, &world, &binding);
     let terrain = flint_terrain::scene::bind_terrain(
         &mut renderer,
         gpu.device,
         gpu.queue,
-        &world,
+        &mut world,
         &mut bound,
     );
     assert_eq!(terrain.map(|t| t.entity), Some(ground));

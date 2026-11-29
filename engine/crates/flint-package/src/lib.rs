@@ -30,6 +30,12 @@
 //!   brings, which makes the engine's panels, lays them out and drives F3
 //!   and F4 (#1559).
 //!
+//! - [`debug_view::DebugView`]: a package's lines over the frame under a
+//!   `--debug-mode` name (#1770), in the player and `flint render`.
+//!
+//! - [`render::RenderFeatures`]: a package's render half (ADR 0141,
+//!   #1736), a maker each host makes a feature from for its renderer.
+//!
 //! - [`cli::CliExtension`]: a package's commands on the `flint` command
 //!   line, and the one way a command answers (`--json`, #710), so a
 //!   package's CLI side never depends on flint-cli (#1553).
@@ -42,12 +48,14 @@ pub mod assets;
 pub mod bind;
 pub mod cli;
 mod context;
+pub mod debug_view;
 pub mod hud;
 mod launch;
 pub mod note;
 pub mod panels;
 pub mod particles;
 mod registry;
+pub mod render;
 pub mod sound;
 mod stage;
 mod subsystem;

@@ -93,6 +93,14 @@ pub struct LaunchOptions {
     /// screenshot (#102, the web's `?hold_at=`); `--screenshot-at` is the
     /// desktop's way.
     pub hold_at: Option<f64>,
+    /// `--prewarm SECS` (#1760, the web's `?prewarm=`): the first scene
+    /// opens already this many game seconds in, over its `[scene] prewarm`
+    /// (0 turns the scene's off). `scene_prewarm.rs`.
+    pub prewarm: Option<f64>,
+    /// `--debug-mode` (#1770, the web's `?debug_mode=`): a shading mode,
+    /// handed to the renderer when it is made, or a package's debug view,
+    /// shown from the first frame (`ShownViews`; the F3 panel turns it off).
+    pub debug_mode: Option<flint_package::debug_view::DebugChoice>,
     /// `--look` (#435): a look (a name or a `.look.toml` path) merged over
     /// every scene's `[post_process]` as it loads, as `flint render --look`
     /// does. Found again at each load, after that scene's user styles.
@@ -172,6 +180,8 @@ impl Default for LaunchOptions {
             safe_area: None,
             touch_device: false,
             hold_at: None,
+            prewarm: None,
+            debug_mode: None,
             look: None,
             style_specs: Vec::new(),
             style_time: None,
@@ -216,6 +226,8 @@ impl std::fmt::Debug for LaunchOptions {
             safe_area,
             touch_device,
             hold_at,
+            prewarm,
+            debug_mode,
             look,
             style_specs,
             style_time,
@@ -251,6 +263,8 @@ impl std::fmt::Debug for LaunchOptions {
             .field("safe_area", safe_area)
             .field("touch_device", touch_device)
             .field("hold_at", hold_at)
+            .field("prewarm", prewarm)
+            .field("debug_mode", debug_mode)
             .field("look", look)
             .field("style_specs", style_specs)
             .field("style_time", style_time)
@@ -304,6 +318,10 @@ pub struct SceneSettings {
     /// `[scene] input_config`: the scene's own input config, over the
     /// project's.
     pub input_config: Option<String>,
+    /// `[scene] prewarm` (#1760): game seconds the scene has run when its
+    /// first frame is drawn (`scene_prewarm.rs`). `--prewarm` stands in for
+    /// it on the first scene.
+    pub prewarm: Option<f64>,
 }
 
 impl Default for SceneSettings {
@@ -321,6 +339,7 @@ impl Default for SceneSettings {
             tables: toml::Table::new(),
             preload_audio: true,
             input_config: None,
+            prewarm: None,
         }
     }
 }

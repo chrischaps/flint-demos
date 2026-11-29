@@ -102,6 +102,9 @@ pub(super) struct Stage {
     /// The HUD's painter when scripts run (#731): their draw calls and UI
     /// documents over each capture, as the player draws them.
     hud: Option<flint_player::HeadlessHud>,
+    /// A package's debug view (`--debug-mode physics`, #1770), drawn from
+    /// the world as each capture finds it
+    view: Option<DebugViewRun>,
 }
 
 impl Stage {
@@ -112,7 +115,7 @@ impl Stage {
         scene: StageScene,
     ) -> Result<Self> {
         let StageScene {
-            world,
+            mut world,
             scene_file,
             binding,
             index,
@@ -210,6 +213,16 @@ impl Stage {
                 // The grid is an editor's. A capture of a moment is the game's view.
                 show_grid: !args.camera.no_grid && !moment,
                 sample_count: args.shading.msaa,
+                // The run's packages' render features (ADR 0141, #1736)
+                features: flint_package::render::RenderFeatures::from_points(
+                    crate::points(),
+                    "render",
+                ),
+                // and its view composer (ADR 0141 section 13): comic panels
+                composer: flint_package::render::RenderFeatures::composer_from_points(
+                    crate::points(),
+                    "render",
+                ),
             },
         );
         drop(made);
@@ -217,11 +230,11 @@ impl Stage {
         renderer.set_pass_knobs(args.measure.pass_knobs.knobs()?);
 
         // The scene bound, its levers set (#739), as the one-renderer path does
-        bind_capture_scene(
+        let ground = bind_capture_scene(
             args,
             ctx,
             &mut renderer,
-            &world,
+            &mut world,
             &scene_file,
             binding,
             packages.as_ref(),
@@ -230,10 +243,17 @@ impl Stage {
         // Load models and textures from the scene
         let config = ModelLoadConfig::from_scene_path(&args.scene);
 
+        // A package's debug view (#1770) reads the scene before its models load
+        let view = DebugViewRun::before_models(args, &world, packages.as_ref());
+
         // The scene's game (#725), which owns the world from here
         let wants_living = living_wanted(&world);
         let mut game = HeadlessGame::new(world, &args.scene, config.project.clone());
         game.set_packages(packages);
+        // The ground the bind made, kept as the player keeps it (#1731), so
+        // the terrain's subsystem, built below, hands the scripts the ground
+        // and `terrain_height` reads what the player reads
+        game.keep_scene_ground(ground);
 
         // Living props (#216), and the procgen assets their scene asks for, before the
         // model loader as in the player: catalog > procgen > file. A build
@@ -499,6 +519,7 @@ impl Stage {
             style_dt: FrameInputs::default().dt,
             replay_inputs: None,
             hud,
+            view,
         })
     }
 
@@ -651,13 +672,11 @@ impl Stage {
         // where the load put it, and the grass where the load's first step
         // left it: woozy grass's sway and comb, else at rest.
         let clocked = on_clock(args);
-        // Each emitter's draw, as the renderer takes it (#1615)
-        let particle_draws = particle_time.map(|_| {
-            self.game
-                .particles()
-                .map(|p| p.draw_data())
-                .unwrap_or_default()
-        });
+        // A package's debug view (#1770), from the world this moment holds
+        if let Some(view) = self.view.as_mut() {
+            let models = ModelLoadConfig::in_project(self.project.clone(), &args.scene);
+            view.draw(self.game.world_mut(), &models);
+        }
         let style_time = args
             .style
             .style_time
@@ -690,12 +709,23 @@ impl Stage {
         if !clocked {
             inputs.grass_time = inputs.grass_time.or(Some(0.0));
         }
-        inputs.particles = particle_draws.as_deref();
+        // The particles at this moment, when it draws them, lent to their
+        // package's render feature (#1738)
+        if particle_time.is_some() {
+            if let Some(p) = self.game.particles() {
+                p.lend(&mut inputs.features);
+            }
+        }
+        inputs.world_lines = self
+            .view
+            .as_ref()
+            .map(DebugViewRun::lines)
+            .unwrap_or_default();
         // A captured frame keeps its inputs for its replay (#1089)
         self.replay_inputs = self
             .renderer
             .capturing_frame()
-            .then(|| flint_render::frame_replay::FrameInputsState::of(&inputs, self.game.world()));
+            .then(|| self.renderer.frame_inputs_state(&inputs, self.game.world()));
         self.renderer
             .prepare(&ctx.device, &ctx.queue, self.game.world(), &inputs);
 
@@ -887,11 +917,10 @@ pub(super) fn load_particles(
     particles
         .load(project, scene, world)
         .context("Failed to initialize particles")?;
-    flint_render::load_scene_particle_textures(
+    particles.load_textures(
         renderer,
         &ctx.device,
         &ctx.queue,
-        &particles.texture_names(),
         project,
         Path::new(scene).parent().unwrap_or(Path::new(".")),
     );

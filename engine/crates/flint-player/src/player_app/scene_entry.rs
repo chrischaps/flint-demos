@@ -9,9 +9,7 @@
 //! never what the last scene left. What tears the last scene down is
 //! `teardown_current_scene` in `transition.rs`.
 
-use super::scene_loading::{
-    build_model_load_config, load_scripts_from_world, terrain_surface, LoadedGrassInfo,
-};
+use super::scene_loading::{build_model_load_config, load_scripts_from_world, LoadedGrassInfo};
 use super::PlayerApp;
 use anyhow::Result;
 use flint_core::frame_notes::{self, NoteKind};
@@ -103,6 +101,9 @@ impl PlayerApp {
         // warnings included), and one for the controls this scene binds (#716)
         self.say_loaded();
         self.say_controls();
+        // A scene that opens already running (#1760): its prewarm's frames,
+        // inside the bring-up, so a load report counts them as the load's
+        self.prewarm_scene(entry);
         // The load report's bring-up ends here; the first frame is next (#1092)
         self.load_brought_up();
 
@@ -148,14 +149,25 @@ impl PlayerApp {
             _ => {
                 // Nothing is drawn, but the scene is still stood on (#1343):
                 // the ground its packages would have bound, made with no GPU
+                // and its scatter's trunks (#1825), which the reader spawns
+                let scope = self.kept_asset_scope();
                 let ground = crate::packages::registry().read_ground(
                     self.core.packages.as_ref(),
-                    &flint_package::bind::GroundCtx {
-                        world: &self.core.world,
-                        scope: &self.kept_asset_scope(),
+                    &mut flint_package::bind::GroundCtx {
+                        world: &mut self.core.world,
+                        scope: &scope,
                     },
                 );
-                self.keep_scene_ground(ground);
+                self.core.keep_scene_ground(ground);
+                // ...and on its made meshes (#1769): the triangles its
+                // `mesh` and `convex` colliders name, made with no GPU
+                let config = build_model_load_config(
+                    &self.core.project,
+                    &self.core.scene_path,
+                    &self.core.world,
+                    self.assets.of(&self.core.project),
+                );
+                self.core.make_collider_meshes(&config, None);
                 None
             }
         };
@@ -200,7 +212,7 @@ impl PlayerApp {
                     device,
                     queue,
                 },
-                world: &self.core.world,
+                world: &mut self.core.world,
                 bound: &mut bound,
             },
         );
@@ -312,45 +324,20 @@ impl PlayerApp {
         // What a later frame would build on the frame it first shows:
         // the stage draws, `preload_looks`, `preload_styles` (#1159)
         self.preload_scene_styles(renderer, device);
-        // Comic panels (#880, ADR 0120): the scene's [panels], or one view,
-        // replacing the last scene's layout and its panels' views
-        renderer.set_panels(
-            flint_render::panels::PanelLayout::from_scene_tables(
-                &self.scene.tables,
-                &self.core.scene_path,
-            ),
+        // The view composer's share of the scene (ADR 0141 section 13, the
+        // panels package's [panels]), replacing the last scene's views
+        renderer.bind_scene_views(
+            &self.scene.tables,
+            &self.core.scene_path,
             self.scene.post_process.as_ref(),
         );
 
-        self.keep_scene_ground(ground);
+        self.core.keep_scene_ground(ground);
         bound.grass.map(|grass| LoadedGrassInfo {
             config: grass.config,
             terrain_entity_name: grass.entity_name,
             component: grass.component,
         })
-    }
-
-    /// The ground the bind made (#1623), or with no renderer the packages'
-    /// ground readers (#1343): its surface (a heightfield collider, #1219,
-    /// for the physics package, #1617), and the run resource the terrain
-    /// package's subsystem hands its scripts (`terrain_height`). None: the
-    /// last scene's goes.
-    fn keep_scene_ground(&mut self, ground: Option<flint_geometry::ground::SceneGround>) {
-        match ground {
-            Some(ground) => {
-                self.core
-                    .resources
-                    .get_or_insert_with(Surfaces::default)
-                    .grids
-                    .push(terrain_surface(&ground));
-                self.core.resources.insert(ground);
-            }
-            None => {
-                self.core
-                    .resources
-                    .remove::<flint_geometry::ground::SceneGround>();
-            }
-        }
     }
 
     /// Physics, audio, animation, particles and scripts, in that order. The

@@ -173,6 +173,14 @@ pub struct PlayerArgs {
     #[arg(long, value_name = "SECS")]
     pub frame_step: Option<f64>,
 
+    /// Open the first scene already this many game seconds in: scripts,
+    /// physics and particles run them, silently, before the first frame,
+    /// over the scene's `[scene] prewarm` (0 turns it off). The run's own
+    /// times (--exit-after, --screenshot-at, an input script) count from
+    /// the first frame
+    #[arg(long, value_name = "SECS", value_parser = parse_prewarm)]
+    pub prewarm: Option<f64>,
+
     /// Seed scripts' `random()` and `random_range()`: one sequence, the same
     /// every run (#635). `--frame-step` seeds them too, with the seed
     /// `flint render --scripts` uses, unless this names another; without
@@ -186,6 +194,14 @@ pub struct PlayerArgs {
     /// scene's `[post_process]` as `flint render --look` does
     #[arg(long, value_name = "NAME|PATH")]
     pub look: Option<String>,
+
+    /// Draw a debug view from the first frame, as `flint render
+    /// --debug-mode` does (#1770): a shading mode (wireframe, normals,
+    /// depth, ...) or a package's view (physics: every collider, joint and
+    /// contact, which the F3 Physics panel turns off and on). A word it
+    /// doesn't know lists every name
+    #[arg(long, value_name = "NAME")]
+    pub debug_mode: Option<String>,
 
     /// Draw point-sized things (ASCII cells, egui panels, the HUD) at this
     /// many pixels a point instead of the window's scale factor, so a
@@ -498,6 +514,7 @@ impl PlayerArgs {
             pass_knobs: self.pass_knobs.knobs()?,
             frame_step: self.frame_step,
             seed: self.seed,
+            prewarm: self.prewarm,
             perf: self.perf.then_some(true),
             ..Default::default()
         };
@@ -515,6 +532,11 @@ impl PlayerArgs {
         options
             .read_touch_controls(&self.touch_controls)
             .map_err(|e| anyhow::anyhow!("--touch-controls: {e}"))?;
+        if let Some(word) = &self.debug_mode {
+            options
+                .read_debug_mode(word)
+                .map_err(|e| anyhow::anyhow!("--debug-mode: {e}"))?;
+        }
         options.safe_area = self.safe_area.as_deref().map(parse_safe_area).transpose()?;
         Ok(options)
     }
@@ -800,4 +822,13 @@ fn add_late_bundles_soon(mut source: vfs::MemorySource, paths: Vec<PathBuf>) {
         }
         vfs::install(Arc::new(source));
     });
+}
+
+/// `--prewarm`'s seconds: 0 or more, at most a scene's longest prewarm.
+fn parse_prewarm(s: &str) -> Result<f64, String> {
+    let max = crate::player_app::MAX_PREWARM;
+    match s.parse::<f64>() {
+        Ok(v) if v.is_finite() && (0.0..=max).contains(&v) => Ok(v),
+        _ => Err(format!("`{s}`: seconds from 0 to {max}")),
+    }
 }

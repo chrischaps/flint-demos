@@ -73,10 +73,6 @@ pub struct FrameInputs<'a> {
     pub pixels_per_point: f32,
     /// How 2D sprites and screen-anchored entities are placed (ADR 0063).
     pub view_2d: View2d,
-    /// The particles to draw: each emitter's packed instances and how they
-    /// draw (`ParticleSync::draw_data`, after `ParticleSystem::pack`; #1615).
-    /// `None` draws none; a frame capture records whether it was given.
-    pub particles: Option<&'a [crate::particles::ParticleDraw<'a>]>,
     /// Depth-tested script lines (ADR 0083), widths in logical points.
     pub world_lines: &'a [flint_core::world_line::WorldLine],
     /// What bends the grass this frame (bend-on-contact). Empty bends none.
@@ -99,6 +95,10 @@ pub struct FrameInputs<'a> {
     /// style is off as at blend 0. Past `MAX_FIELD_SHAPES` the rest are
     /// dropped.
     pub style_field: &'a [flint_core::style_field::FieldShape],
+    /// Each render feature's input this frame, by type (ADR 0141 section
+    /// 6): what a package lends in its `Subsystem::frame_inputs`. Absent:
+    /// that feature is off for the frame.
+    pub features: crate::feature::FeatureInputs<'a>,
 }
 
 /// What a frame debugger's replay leaves out of a frame (#1089,
@@ -204,13 +204,13 @@ impl Default for FrameInputs<'_> {
             boil: Default::default(),
             pixels_per_point: 1.0,
             view_2d: View2d::default(),
-            particles: None,
             world_lines: &[],
             grass_benders: &[],
             contact_velocities: &[],
             ocean_tint: None,
             draw_controls: None,
             style_field: &[],
+            features: Default::default(),
         }
     }
 }
@@ -285,7 +285,9 @@ impl SceneRenderer {
         self.overdraw.wanted = controls.is_some_and(|c| c.overdraw);
         self.take_inputs(queue, inputs);
         self.update_from_world(world, device);
-        self.update_particles(device, queue, inputs.particles.unwrap_or_default());
+        // Each render feature's items for the frame (ADR 0141): the
+        // particles' upload among them, since #1738
+        self.prepare_features(device, queue, world, &inputs.features);
     }
 
     /// [`prepare`](Self::prepare) again within the frame, for the other half
@@ -312,7 +314,7 @@ impl SceneRenderer {
         self.pixels_per_point
     }
 
-    /// Everything of `inputs` but the world and the particles.
+    /// Everything of `inputs` but the world and the features'.
     fn take_inputs(&mut self, queue: &wgpu::Queue, inputs: &FrameInputs<'_>) {
         // The one clock and what holds part of it
         self.set_motion_time(inputs.time);
@@ -507,11 +509,8 @@ impl SceneRenderer {
         self.camera_frustum = Some(crate::frustum::Frustum::from_view_projection(&view_proj));
 
         // Draws an earlier render_to culled (another camera, same extract)
-        // come back for the shadow pass and this camera's test, and the
-        // terrain's chunks are items as the bound terrain has them now.
+        // come back for the shadow pass and this camera's test
         self.draws.uncull();
-        self.draws
-            .sync_terrain(self.terrain.draws.len(), self.terrain.entity);
 
         // Pick each model's level of detail for this camera and drop what is
         // past its draw distance (#56), before the shadow pass sees them.
@@ -519,16 +518,23 @@ impl SceneRenderer {
         // and what a replay hides (#1089), out of every pass
         self.draws.cull_hidden();
 
-        // Count visible terrain chunks for stats
-        self.terrain.visible_chunks = if let Some(ref frustum) = self.camera_frustum {
-            self.terrain
-                .draws
-                .iter()
-                .filter(|d| frustum.aabb_visible(d.aabb_min, d.aabb_max))
-                .count() as u32
-        } else {
-            self.terrain.draws.len() as u32
-        };
+        // The batches' switches for this camera and their matrices on the
+        // GPU (#1824): a replay's controls step draws one by one, so under
+        // them every member draws as itself
+        let stepped = self.draws.has_controls();
+        self.instancing.set_on(
+            !stepped && self.pipelines.instanced.is_some(),
+            !stepped
+                && self
+                    .shadow_pass
+                    .as_ref()
+                    .is_some_and(|sp| sp.instanced.is_some()),
+        );
+        self.instancing.upload(
+            device,
+            queue,
+            self.pipelines.instanced.as_ref().map(|p| &p.group_layout),
+        );
 
         let camera_pos = camera.position_array();
         let debug_mode_u32 = self.debug_state.mode.as_u32();
@@ -582,6 +588,17 @@ impl SceneRenderer {
             });
         }
 
+        // The render features placed before the shadows (ADR 0141)
+        self.encode_features(
+            crate::feature::Place::BeforeShadows,
+            device,
+            queue,
+            encoder,
+            &mut scopes,
+            None,
+            None,
+        );
+
         // Shadow pass: render depth from light perspective. It sees every
         // draw (culled per cascade), since a caster outside the view can
         // still shadow what's in it.
@@ -598,6 +615,20 @@ impl SceneRenderer {
         self.cull_draws_to_camera();
         // and, replaying, the scene pass's draws past its limit (#1089)
         self.cut_draws_to_limit();
+        // This camera's copies of each batch, as the culls left them (#1824)
+        let identity = super::helpers::identity_matrix();
+        self.instancing.prepare_scene(
+            device,
+            queue,
+            &self.draws,
+            &TransformUniforms {
+                view_proj,
+                model: identity,
+                model_inv_transpose: identity,
+                camera_pos,
+                _pad: 0.0,
+            },
+        );
 
         // All scene pipelines target Rgba16Float, so we always render to the HDR
         // buffer and composite to sRGB.
@@ -919,6 +950,18 @@ impl SceneRenderer {
             }
             self.tap_pass(device, &mut scopes, encoder, "Scene");
         }
+        // The render features placed after the scene (ADR 0141), against
+        // its single-sample depth
+        self.encode_features(
+            crate::feature::Place::AfterScene,
+            device,
+            queue,
+            encoder,
+            &mut scopes,
+            None,
+            Some(depth_view),
+        );
+
         // A replay's draw times (#1203) toward their read-back, and its
         // overdraw view of the pass just drawn
         self.draw_times.resolve(encoder);
@@ -1083,6 +1126,18 @@ impl SceneRenderer {
             scopes.skip("Selection outline", || "nothing selected".to_string());
         }
 
+        // The render features placed over the finished frame (ADR 0141),
+        // where world lines draw
+        self.encode_features(
+            crate::feature::Place::OverFrame,
+            device,
+            queue,
+            encoder,
+            &mut scopes,
+            Some(target_view),
+            Some(surface_depth_view),
+        );
+
         // World lines (ADR 0083) go over the finished image, tested against
         // the frame's single-sample depth. Without the HDR chain an MSAA depth
         // is never resolved, so they're skipped there.
@@ -1170,6 +1225,7 @@ impl SceneRenderer {
     /// `gpu objects` frame note when it created any.
     pub fn frame_submitted(&mut self) {
         flint_core::scope!("frame_submitted");
+        self.features_submitted();
         let now = crate::gpu_counts::totals();
         self.frame_gpu_calls = now.since(&self.gpu_calls_at);
         self.gpu_calls_at = now;
