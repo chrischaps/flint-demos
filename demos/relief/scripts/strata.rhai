@@ -26,7 +26,20 @@ fn gloss(op, layer) {
 
 // The strata in order, as tools/strata.py names them
 fn names() { ["1_perlin", "2_ridged", "3_region", "4_island", "5_flatten", "6_hydraulic", "7_thermal"] }
-fn scene_of(name) { `demos/relief/strata/${name}.scene.toml` }
+// Their scenes, written out whole: `flint bundle` packs a scene a script
+// names in a string, and a path built at run time is out of its sight, so
+// the web build would have no strata past the first
+fn scenes() {
+    [
+        "demos/relief/strata/1_perlin.scene.toml",
+        "demos/relief/strata/2_ridged.scene.toml",
+        "demos/relief/strata/3_region.scene.toml",
+        "demos/relief/strata/4_island.scene.toml",
+        "demos/relief/strata/5_flatten.scene.toml",
+        "demos/relief/strata/6_hydraulic.scene.toml",
+        "demos/relief/strata/7_thermal.scene.toml",
+    ]
+}
 
 fn describe(layer) {
     let skip = ["op"];
@@ -51,8 +64,8 @@ fn on_init() {
     me = #{
         index: i + 1,
         count: n,
-        next: scene_of(all[(i + 1) % n]),
-        prev: scene_of(all[(i + n - 1) % n]),
+        next: scenes()[(i + 1) % n],
+        prev: scenes()[(i + n - 1) % n],
     };
     spec = load_data(`demos/relief/strata/${all[i]}.terrain.toml`);
 }

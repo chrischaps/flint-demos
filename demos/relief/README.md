@@ -174,3 +174,9 @@ Still open:
 - `terrain_height` reads 0 under `flint render --scripts` (Flint#1731), found
   while re-framing the stations for the new island. Under `flint playtest`
   it reads the ground since Flint#1343 was fixed.
+- On the web (Flint#1803), a bundle of the scene didn't carry the terrain's
+  four layer textures, since nothing read a `.terrain.toml` for the files
+  it names (Flint#1802, fixed with #1803's PR; the site packs with Flint's
+  own CLI, so it holds there before this repo's `engine/` catches up). The
+  strata were missing too, their paths built at run time from a name:
+  `strata.rhai` now writes each scene's path out whole.
