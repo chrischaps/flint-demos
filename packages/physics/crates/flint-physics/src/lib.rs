@@ -6,7 +6,9 @@
 //! - `PhysicsSystem` — the fixed-step simulation the player steps; its contacts go
 //!   into the caller's `EventBus`
 
+mod contact;
 pub mod debug_view;
+pub mod gravity;
 pub mod layers;
 pub mod nav;
 /// The package's share of the player (#1617): what `[rust] player` names.
@@ -25,7 +27,11 @@ mod change_tests;
 #[cfg(test)]
 mod combine_tests;
 #[cfg(test)]
+mod contact_tests;
+#[cfg(test)]
 mod debug_view_tests;
+#[cfg(test)]
+mod gravity_tests;
 #[cfg(test)]
 mod heightfield_tests;
 #[cfg(test)]
@@ -176,6 +182,9 @@ pub struct PhysicsSystem {
     frame_span: f32,
     /// What scripts asked of bodies' motion since the last step (#1761)
     pushes: push::Pushes,
+    /// Contacts the last step began, published after the next step's
+    /// solve has met them (#1772, [`contact`])
+    starting: Vec<contact::Starting>,
     /// The last step's time in Rapier and the steps taken since the scene
     /// came up, for the F3 Physics panel (#1770)
     last_step_ms: Option<f32>,
@@ -197,6 +206,7 @@ impl PhysicsSystem {
             step_in_frame: 0,
             frame_span: 1.0,
             pushes: push::Pushes::default(),
+            starting: Vec::new(),
             last_step_ms: None,
             steps_taken: 0,
         }
@@ -303,6 +313,24 @@ impl PhysicsSystem {
     /// controller's fall, #1618).
     pub fn gravity(&self) -> Vector<Real> {
         self.physics_world.gravity
+    }
+
+    /// Set the world's gravity, metres a second a second (#1774): the
+    /// project's `[project.physics] gravity`, a scene's `[physics] gravity`,
+    /// a script's `set_gravity`. Every dynamic body is woken, since one at
+    /// rest would otherwise sleep through a pull that turned sideways. A
+    /// world [`clear`](Self::clear)ed for the next scene is Earth's again.
+    pub fn set_gravity(&mut self, gravity: [f32; 3]) {
+        let gravity = Vector::new(gravity[0], gravity[1], gravity[2]);
+        if self.physics_world.gravity == gravity {
+            return;
+        }
+        self.physics_world.gravity = gravity;
+        for (_, body) in self.physics_world.rigid_body_set.iter_mut() {
+            if body.is_dynamic() {
+                body.wake_up(true);
+            }
+        }
     }
 
     /// A kinematic body its controller moves itself (first-person's player,
@@ -675,6 +703,7 @@ impl PhysicsSystem {
         self.physics_world = PhysicsWorld::new();
         self.sync.clear();
         self.pushes.clear();
+        self.starting.clear();
         self.last_step_ms = None;
         self.steps_taken = 0;
     }
@@ -832,6 +861,13 @@ impl PhysicsSystem {
     /// triggers onto `events`, then dynamic poses back to the world
     /// (`StepStage::Integrate`, #1617).
     pub fn step_and_publish(&mut self, world: &mut FlintWorld, dt: f64, events: &mut EventBus) {
+        // The contacts the last step began are measured by this step's
+        // solve (#1772)
+        let collector = &self.physics_world.event_handler;
+        if !self.starting.is_empty() {
+            collector.expect(self.starting.iter().map(|s| (s.h1, s.h2)));
+        }
+
         // Step physics
         {
             flint_core::scope!("physics::step", self.physics_world.rigid_body_set.len());
@@ -839,6 +875,18 @@ impl PhysicsSystem {
             self.physics_world.step(dt as f32);
             self.last_step_ms = Some(began.elapsed().as_secs_f32() * 1000.0);
             self.steps_taken += 1;
+        }
+
+        // Those contacts, where and how hard from the solve's impulses
+        if !self.starting.is_empty() {
+            let met = self.physics_world.event_handler.take();
+            for (start, met) in std::mem::take(&mut self.starting).into_iter().zip(met) {
+                events.push(GameEvent::CollisionStarted {
+                    entity_a: start.entity_a,
+                    entity_b: start.entity_b,
+                    contact: met.or(start.predicted),
+                });
+            }
         }
 
         // This step's collisions and triggers, onto the caller's bus
@@ -860,9 +908,21 @@ impl PhysicsSystem {
                             let (trigger, entity) = if a_is_sensor { (a, b) } else { (b, a) };
                             events.push(GameEvent::TriggerEntered { entity, trigger });
                         } else {
-                            events.push(GameEvent::CollisionStarted {
+                            // Raised by the collision pass that ends the
+                            // step, before any solve has pushed the two
+                            // apart: published after the next step's
+                            // (#1772)
+                            let world = &self.physics_world;
+                            let predicted = world
+                                .narrow_phase
+                                .contact_pair(h1, h2)
+                                .and_then(|pair| contact::measure(pair, &world.collider_set, h1));
+                            self.starting.push(contact::Starting {
+                                h1,
+                                h2,
                                 entity_a: a,
                                 entity_b: b,
+                                predicted,
                             });
                         }
                     }
