@@ -88,7 +88,7 @@ seconds = 15.0
 id = "grass"
 title = "Grass"
 lines = [
-    "Forty-five blades a square metre wherever the grass layer is painted:",
+    "Forty-five tufts a square metre wherever the grass layer is painted:",
     "a compute pass scatters them round the camera every frame. The script",
     "sends a gust through them, and they lean away from the camera as it passes.",
 ]

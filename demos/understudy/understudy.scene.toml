@@ -135,6 +135,8 @@ metallic = 0.0
 [entities.meadow]
 [entities.meadow.transform]
 position = [-48, 0, -48]
+# Tuned for the grass of tufts and blades (Flint#1788, ADR 0142): blade_width
+# is one blade's, and the sun lights grass as it lights the ground.
 [entities.meadow.grass_ground]
 mask = "meadow_mask.png"
 width = 96.0
@@ -143,12 +145,12 @@ scale_by_mask = true
 "grass.density" = 40.0
 "grass.max_distance" = 70.0
 "grass.fade_start" = 50.0
-"grass.blade_width" = 0.2
+"grass.blade_width" = 0.05
 "grass.blade_height" = 0.45
 "grass.height_variation" = 0.4
-"grass.color_base" = [0.12, 0.38, 0.08]
-"grass.color_tip" = [0.42, 0.70, 0.20]
-"grass.color_dry" = [0.62, 0.54, 0.24]
+"grass.color_base" = [0.05, 0.15, 0.03]
+"grass.color_tip" = [0.17, 0.30, 0.08]
+"grass.color_dry" = [0.26, 0.22, 0.10]
 "grass.dry_amount" = 0.3
 "grass.wind_direction" = [0.8, 0.0, 0.6]
 "grass.wind_speed" = 0.6
