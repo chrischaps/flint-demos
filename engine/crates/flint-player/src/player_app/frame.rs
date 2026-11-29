@@ -1808,17 +1808,14 @@ fn render_stats_overlay(
             if stats.skinned_draws > 0 {
                 ui.label(format!("Skinned: {}", stats.skinned_draws));
             }
-            ui.label(format!(
-                "Terrain: {}/{} chunks",
-                stats.terrain_draws, stats.terrain_total_chunks
-            ));
             if stats.transparent_draws > 0 {
                 ui.label(format!("Transparent: {}", stats.transparent_draws));
             }
             if stats.billboard_draws > 0 {
                 ui.label(format!("Billboards: {}", stats.billboard_draws));
             }
-            // Each render feature kind's draws (#1738: particles')
+            // Each render feature kind's draws (#1738: particles'; #1740:
+            // the terrain's chunks)
             for kind in &stats.kinds {
                 ui.label(format!(
                     "{}: {} ({} tris)",
@@ -1834,6 +1831,14 @@ fn render_stats_overlay(
                 ui.label(format!(
                     "Grass: {} inst",
                     format_count(stats.grass_instances)
+                ));
+            }
+            // Repeated meshes drawn a batch at a time (#1824)
+            if stats.instanced_batches > 0 {
+                ui.label(format!(
+                    "Instanced: {} copies in {} draws",
+                    format_count(stats.instanced_copies),
+                    stats.instanced_batches
                 ));
             }
             // Style chain memory (#302): every target, and how

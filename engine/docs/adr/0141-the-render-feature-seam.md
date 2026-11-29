@@ -351,6 +351,14 @@ reason this stays goes into `crates/flint-render/CLAUDE.md`. The names stay
 too (`wooze`, `ShallowWoozeDraw` in `flint_core::field_frame`). #1746's
 names check takes them as plain data, as it takes `BoilFrame`.
 
+**As built (#1743).** Nothing moved. The reason is now beside the code:
+`wooze_pipeline.rs`'s module doc and `crates/flint-render/CLAUDE.md`'s
+"Wooze's vertex stage stays the core's". Its pay-nothing claim is the
+existing test `a_scene_without_it_builds_none_of_it_and_one_with_it_only_what_it_uses`,
+and only living's subsystem, the viewer's `living` feature and a replay
+fill `FrameInputs::shallow_wooze`. The comb stays in #1742's scope, which
+already lists `grass_wooze` and the `[with.living]` part.
+
 ### 5. Pipelines: built in `ScenePipelines::build`, and the bind group budget
 
 `ScenePipelines` keeps the core's pipelines by name (`main`, `billboard`,
@@ -543,6 +551,24 @@ golden is byte-identical. Four amendments, each the least the move needed:
 What it doesn't do yet, filed for this epic: a feature kind's scene draws
 are untimed by `--draw-times` and left out of the overdraw view
 (`draw_kind` skips both), which the core's particle layer had.
+
+**As built (#1740): terrain, the first `AsMesh` kind.**
+`flint_terrain::render::TerrainFeature` is one kind, `Terrain` at
+`Ground(10)` (the core's old rank, freed in `RESERVED_RANKS`): an item a
+chunk, `Cull::Bounds`, `shadow` and `geometry` `AsMesh` through its
+`MeshRef`, styled, selectable, no input (the binder loads it through
+`feature_mut`). Its WGSL composes the prelude into the bytes `wgsl!` made.
+Every golden is byte-identical (134 cases), and 44 of 44 A/B images
+against main's binary. Two amendments:
+
+1. **A kind's lines** (`KindAnswers::wireframe: Lines`, `None | Own`):
+   the wireframe views hand an `Own` kind its drawn items through
+   `draw_items(PassKind::Wireframe { depth_first }, ..)` (terrain's chunk
+   edges, #1692).
+2. **The debug view in the contexts** (`PrepareCx::debug`,
+   `CameraCx::debug`): terrain builds its debug views at `prepare` the
+   first frame one meets it and picks them at its draw. (`debug_mode`'s
+   `as_u32` is 0 for the wireframe views, so the enum is lent.)
 
 ### 10. Quality keys, F4 rows and GPU timer scopes
 

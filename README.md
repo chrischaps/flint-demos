@@ -13,6 +13,7 @@ frame is drawn live by the engine.
 | [Relief](demos/relief/README.md) | An island grown from one terrain recipe, shown round in nine stations or walked: splat layers, grass, a heightfield, `terrain_height`, light and looks. The terrain package's showcase. |
 | [The Luminarium](demos/luminarium/README.md) | A hall of PBR stone, wood and tile under many coloured lights and cascaded shadows, to walk through. |
 | [Murmuration](demos/murmuration/README.md) | A night garden of particle effects round a flock of four thousand motes, shown round in twelve stations, a live bench among them. The particles package's showcase. |
+| [Cascade](demos/cascade/README.md) | A stone hall round a marble machine that plays itself, shown round in thirteen stations or walked: bodies, shapes, bounce and friction, joints and motors, layers, rays, paths, and a live bench. The physics package's showcase. |
 
 `demos/index.toml` lists them with a topic and a line each.
 

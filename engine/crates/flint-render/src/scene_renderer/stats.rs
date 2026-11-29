@@ -133,13 +133,6 @@ impl SceneRenderer {
                     billboard_draws += 1;
                     triangles += 2;
                 }
-                // Every chunk, and the visible ones as draw calls below
-                Draw::Terrain(n) => {
-                    let chunk = self.terrain.draws.get(*n as usize);
-                    let t = chunk.map_or(0, |d| d.index_count / 3);
-                    triangles += t;
-                    shadow_caster_triangles += t;
-                }
                 // A feature's: by its kind's blend, and as it casts (ADR 0141)
                 Draw::Feature(_) if !item.drawn() => culled_draws += 1,
                 Draw::Feature(d) => {
@@ -168,14 +161,15 @@ impl SceneRenderer {
                 }
             }
         }
-        let terrain_draws = self.terrain.visible_chunks;
         let transparent_draws = blended_draws;
         let sprite_batches = self.sprite2d_batches.len() as u32;
         let grass_draw_calls = if self.grass.drawing { 1u32 } else { 0 };
 
-        let draw_calls = entity_draws
+        // A batch's copies are one draw (#1824)
+        let (instanced_batches, instanced_copies) = self.instancing.scene_drawn;
+        let draw_calls = (entity_draws - instanced_copies.min(entity_draws))
+            + instanced_batches
             + skinned_draws
-            + terrain_draws
             + transparent_draws
             + billboard_draws
             + sprite_batches
@@ -193,8 +187,11 @@ impl SceneRenderer {
         // cascades, a spot's, #504, and a point light's six faces, #1112),
         // counting only the draws that cast (ADR 0100)
         let cascade_count = self.shadow_views_drawn();
-        let shadow_entity_draws = shadow_casters + terrain_draws;
-        let shadow_draw_calls = shadow_entity_draws * cascade_count;
+        let shadow_entity_draws = shadow_casters;
+        // less the batched copies the views drew, plus their batch draws (#1824)
+        let (shadow_batches, shadow_copies) = self.instancing.shadow_drawn;
+        let shadow_draw_calls =
+            (shadow_entity_draws * cascade_count).saturating_sub(shadow_copies) + shadow_batches;
         let shadow_triangles = shadow_caster_triangles * cascade_count;
 
         let style_memory = self.style_target_summary();
@@ -210,14 +207,14 @@ impl SceneRenderer {
             culled_draws,
             lod_culled_draws: self.lod_culled,
             skinned_draws,
-            terrain_draws,
-            terrain_total_chunks: self.terrain.total_chunks,
             transparent_draws,
             billboard_draws,
             kinds,
             sprite_batches,
             grass_instances: self.grass.instance_count,
             grass_draw_calls,
+            instanced_batches,
+            instanced_copies,
             shadow_draw_calls,
             shadow_triangles,
             gpu_passes: self

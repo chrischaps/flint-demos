@@ -37,6 +37,11 @@ topic = "place"
 purpose = "Murmuration: a night garden of particle effects, twelve stations (shapes, curves, forces, bursts, sub-emitters, blends, stretch, sprites, trails, script effects, a live bench) round a flock of four thousand motes"
 
 [[example]]
+scene = "cascade/cascade.scene.toml"
+topic = "place"
+purpose = "Cascade: a hall of physics round a marble machine that plays itself, thirteen stations (bodies, shapes, bounce and grip, dominoes, joints, a wrecking ball, motors, layers, rays, paths, a live bench) or walked"
+
+[[example]]
 scene = "relief/strata/1_perlin.scene.toml"
 topic = "bench"
 purpose = "Relief's recipe after height layer 1, the bones: perlin hills"
