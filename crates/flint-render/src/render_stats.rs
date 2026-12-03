@@ -8,6 +8,9 @@ pub struct KindStats {
     pub name: String,
     pub draws: u32,
     pub triangles: u32,
+    /// The instances a feature's listed draw drew (#1742: the grass
+    /// package's tufts, read back a frame or so late); 0 for a kind's.
+    pub instances: u32,
 }
 
 /// All rendering metrics for a single frame.
@@ -27,7 +30,8 @@ pub struct RenderStats {
     // Totals
     pub draw_calls: u32,
     pub triangles: u32,
-    /// Of `draw_calls`: living props' echoes.
+    /// Of `draw_calls`: living props' echoes. 0 since #1744: they are the
+    /// rig package's `Echo` kind, counted in [`kinds`](Self::kinds).
     pub echo_draws: u32,
     // Per-system breakdown
     pub entity_draws: u32,
@@ -43,18 +47,26 @@ pub struct RenderStats {
     /// Each render feature kind's draws and triangles (#1738: the particles
     /// package's `Particles`; #1740: the terrain package's `Terrain`, a
     /// chunk the draw, where `terrain_draws` was), in the renderer's kind
-    /// order; a kind with no
-    /// draw this frame is left out. Its draws are in `draw_calls` and
-    /// `entity_draws` or `transparent_draws` too.
+    /// order, then what a feature's band places list by what they draw
+    /// (#1665: the sprite package's `Sprite batch`, once the frame's
+    /// `sprite_batches`; #1742: the grass package's `Grass`, with its tufts
+    /// as `instances`, where `grass_instances` was); a kind with no draw
+    /// this frame is left out. Its draws are in `draw_calls`, and a kind's
+    /// in `entity_draws` or `transparent_draws` too.
     pub kinds: Vec<KindStats>,
-    pub sprite_batches: u32,
-    pub grass_instances: u32,
-    pub grass_draw_calls: u32,
     /// The scene pass's instanced draws (#1824), one a mesh and material,
     /// each counted once in `draw_calls`.
     pub instanced_batches: u32,
     /// The copies those draws drew: `entity_draws` holds them one each.
     pub instanced_copies: u32,
+    /// The model entities the last extraction pushed as they were the
+    /// frame before (#1831: still, nothing they read changed), and those
+    /// it read afresh. CPU work, not the picture, so a frame's description
+    /// leaves them out.
+    #[serde(skip)]
+    pub kept_entities: u32,
+    #[serde(skip)]
+    pub read_entities: u32,
     // Shadow pass (estimated)
     pub shadow_draw_calls: u32,
     pub shadow_triangles: u32,

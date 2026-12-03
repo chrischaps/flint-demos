@@ -11,6 +11,7 @@
 //! or cylinder scaled alike in x and z, and a `mesh` or `convex`, and
 //! approximated (with a warning, once) for the rest.
 
+use crate::components;
 use crate::layers::{CollisionLayers, LayerMask};
 use crate::world::PhysicsWorld;
 use crate::ColliderMesh;
@@ -19,13 +20,13 @@ use flint_core::components as comp;
 use flint_core::diagnostic::{codes, Diagnostic};
 use flint_core::toml_util::toml_f32;
 use flint_core::{
-    euler_deg_to_quat, mat4_scale, mat4_to_rigid, quat_rotate_vec3, rigid_inverse_apply, EntityId,
-    Transform, Vec3,
+    euler_deg_to_quat, mat4_scale, mat4_to_rigid, quat_normalize, quat_rotate_vec3,
+    rigid_inverse_apply, EntityId, Transform, Vec3,
 };
-use flint_ecs::{ComponentView, FlintWorld};
+use flint_ecs::{ComponentView, FlintWorld, WriteMark};
 use rapier3d::na;
 use rapier3d::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// What `rigidbody.body_type` may be. `kinematic` is position-based.
@@ -100,14 +101,32 @@ fn raw_fields<const N: usize>(
 
 /// What a body was last made or changed from, so a script's later write
 /// to its `rigidbody` table is heard (#1773), as [`ColliderSeen`] hears a
-/// collider's. A step where nothing of the entity was written compares
-/// its write stamp and reads nothing else.
+/// collider's, and a write to its transform too (#1650). A step where
+/// nothing of the entity was written compares its write stamp and reads
+/// nothing else.
 pub(crate) struct BodySeen {
     handle: RigidBodyHandle,
     /// The entity's `write_stamp` at the last look
     stamp: Option<u64>,
     /// [`BODY_FIELDS`] as written when last applied
     fields: [Option<toml::Value>; BODY_FIELDS.len()],
+    /// The transform's pose when last looked at, or as `sync_from_rapier`
+    /// last wrote it (#1650): one that differs at a look was written by
+    /// something else, a script's `set_position`, and moves a dynamic body
+    pose: Option<Pose>,
+}
+
+/// A transform's local pose as physics compares it (#1650): its position
+/// and the rotation it renders with ([`Transform::effective_quat`]), to
+/// the bit, so the pose `sync_from_rapier` writes reads back equal.
+type Pose = ([f32; 3], [f32; 4]);
+
+/// An entity's [`Pose`], `None` with no transform.
+fn pose_of(world: &FlintWorld, id: EntityId) -> Option<Pose> {
+    world.get_transform(id).map(|t| {
+        let p = t.position;
+        ([p.x, p.y, p.z], t.effective_quat())
+    })
 }
 
 /// A combine rule from its name in [`COMBINE_RULES`].
@@ -219,6 +238,8 @@ pub(crate) struct ColliderRereads {
     pub surfaces: usize,
     /// Bodies whose `rigidbody` fields were written, so set again (#1773)
     pub bodies: usize,
+    /// Dynamic bodies moved to where a script put their transform (#1650)
+    pub placed: usize,
 }
 
 /// A cached mesh shape and the triangles it was made from.
@@ -281,6 +302,20 @@ pub struct PhysicsSync {
     trimesh_pending: Vec<EntityId>,
     /// Track which entities we've already synced
     pub(crate) synced_entities: HashSet<EntityId>,
+    /// Where each pass over the bodies and colliders last read the
+    /// world's writes (#1839): a pass visits only the entities written
+    /// since, so a forest standing still costs it nothing
+    marks: Marks,
+    /// Entities `remove_entity` took out, which may still hold a
+    /// `rigidbody`: the next `sync_to_rapier` looks at them again, as its
+    /// walk of every body did
+    pub(crate) recheck: BTreeSet<EntityId>,
+    /// The dynamic bodies and the kinematic ones, by entity: what
+    /// `sync_from_rapier` and `update_kinematic_bodies` walk (#1839), so
+    /// static bodies cost them nothing. Kept wherever physics makes a body
+    /// or sets its type (`file_body`)
+    pub(crate) dynamic_bodies: HashSet<EntityId>,
+    pub(crate) kinematic_bodies: HashSet<EntityId>,
     /// Jointed entity -> its impulse joint (the entity is always `body2`)
     pub(crate) joint_map: HashMap<EntityId, ImpulseJointHandle>,
     /// Last motor/limit parameters pushed into Rapier, per jointed entity
@@ -311,6 +346,29 @@ pub struct PhysicsSync {
     pub(crate) carried: HashMap<EntityId, Carried>,
 }
 
+/// Where each of the step's passes last read the world's writes (#1839).
+#[derive(Default)]
+struct Marks {
+    new_bodies: WriteMark,
+    bodies: WriteMark,
+    colliders: WriteMark,
+}
+
+/// The entities written since `mark`, each once and in id order, with
+/// `mark` moved to now: `None` when the world's log doesn't reach back to
+/// it (the first pass, another world, more writes than the log holds), and
+/// the caller walks everything, as every pass did before #1839.
+fn written_since(world: &FlintWorld, mark: &mut WriteMark) -> Option<Vec<EntityId>> {
+    let ids = world.written_since(*mark).map(|ids| {
+        let mut ids: Vec<EntityId> = ids.collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    });
+    *mark = world.write_mark();
+    ids
+}
+
 /// A body's `rigidbody.mass` as physics set it on the body (#1762)
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Carried {
@@ -339,6 +397,10 @@ impl PhysicsSync {
         self.joint_scale_warned.clear();
         self.trimesh_pending.clear();
         self.synced_entities.clear();
+        self.marks = Marks::default();
+        self.recheck.clear();
+        self.dynamic_bodies.clear();
+        self.kinematic_bodies.clear();
         self.joint_map.clear();
         self.joint_cache.clear();
         self.warned.clear();
@@ -353,8 +415,28 @@ impl PhysicsSync {
 
     /// Push Flint entities with rigidbody/collider components into Rapier
     pub fn sync_to_rapier(&mut self, world: &FlintWorld, physics: &mut PhysicsWorld) {
-        // Find entities with rigidbody components
-        for &entity_id in world.entities_with_component(comp::RIGIDBODY) {
+        // Entities with a rigidbody and no body yet: a body comes with a
+        // write (the component's), so only the entities written since the
+        // last pass are looked at, in id order as the walk of all of them
+        // met them (#688)
+        let fresh = written_since(world, &mut self.marks.new_bodies);
+        let with_body = world.entities_with_component(components::RIGIDBODY);
+        let recheck = std::mem::take(&mut self.recheck);
+        let candidates: Vec<EntityId> = match &fresh {
+            Some(ids) => {
+                let mut ids: Vec<EntityId> = ids
+                    .iter()
+                    .chain(&recheck)
+                    .copied()
+                    .filter(|id| with_body.contains(id))
+                    .collect();
+                ids.sort_unstable();
+                ids.dedup();
+                ids
+            }
+            None => with_body.iter().copied().collect(),
+        };
+        for entity_id in candidates {
             if self.synced_entities.contains(&entity_id) {
                 continue;
             }
@@ -365,7 +447,7 @@ impl PhysicsSync {
             };
 
             // Need at least a rigidbody component to create a physics body
-            let rb = world.view(entity_id, comp::RIGIDBODY);
+            let rb = world.view(entity_id, components::RIGIDBODY);
             if !rb.exists() {
                 continue;
             }
@@ -396,7 +478,7 @@ impl PhysicsSync {
             // a collider takes it in the collider's shape (`carry_mass`,
             // below); one with none, as a 0.2 m solid sphere, so it has the
             // angular inertia a joint or a motor needs to turn it.
-            let builder = if components.get(comp::COLLIDER).is_none() {
+            let builder = if components.get(components::COLLIDER).is_none() {
                 builder.additional_mass_properties(sphere_mass(Vector::zeros(), mass))
             } else {
                 builder
@@ -414,6 +496,7 @@ impl PhysicsSync {
             }
 
             let body = builder.build();
+            self.file_body(entity_id, body.body_type());
 
             let body_handle = physics.insert_rigid_body(body);
             self.body_map.insert(entity_id, body_handle);
@@ -423,11 +506,12 @@ impl PhysicsSync {
                     handle: body_handle,
                     stamp: world.write_stamp(entity_id),
                     fields: raw_fields(&rb, &BODY_FIELDS),
+                    pose: pose_of(world, entity_id),
                 },
             );
 
             // Build collider if present
-            let col = world.view(entity_id, comp::COLLIDER);
+            let col = world.view(entity_id, components::COLLIDER);
             if col.exists() {
                 let (collider, scale) =
                     self.make_collider(world, entity_id, &col, mode_2d, body_type);
@@ -449,7 +533,7 @@ impl PhysicsSync {
         // A host's trimesh (terrain, a spline) takes its entity's
         // `collider.layer` and `mask` too, when it has a collider table
         for entity_id in std::mem::take(&mut self.trimesh_pending) {
-            let col = world.view(entity_id, comp::COLLIDER);
+            let col = world.view(entity_id, components::COLLIDER);
             if !col.exists() {
                 continue;
             }
@@ -467,7 +551,25 @@ impl PhysicsSync {
             }
         }
 
-        self.report_lone_colliders(world);
+        self.report_lone_colliders(world, fresh.as_deref());
+    }
+
+    /// Keep an entity's body in the set of its type (#1839): the dynamic
+    /// and kinematic bodies are what the per-step passes walk.
+    pub(crate) fn file_body(&mut self, entity_id: EntityId, body_type: RigidBodyType) {
+        self.dynamic_bodies.remove(&entity_id);
+        self.kinematic_bodies.remove(&entity_id);
+        if body_type.is_dynamic() {
+            self.dynamic_bodies.insert(entity_id);
+        } else if body_type.is_kinematic() {
+            self.kinematic_bodies.insert(entity_id);
+        }
+    }
+
+    /// Forget an entity's body's type (#1839).
+    pub(crate) fn unfile_body(&mut self, entity_id: EntityId) {
+        self.dynamic_bodies.remove(&entity_id);
+        self.kinematic_bodies.remove(&entity_id);
     }
 
     /// An entity's collider from its `collider` table, at its world scale,
@@ -593,11 +695,11 @@ impl PhysicsSync {
         let Some(&body_handle) = self.body_map.get(&entity_id) else {
             return;
         };
-        let col = world.view(entity_id, comp::COLLIDER);
+        let col = world.view(entity_id, components::COLLIDER);
         if !col.exists() {
             return;
         }
-        let rb = world.view(entity_id, comp::RIGIDBODY);
+        let rb = world.view(entity_id, components::RIGIDBODY);
         let body_type = rb.choice("body_type", BODY_TYPES, "static");
         let mode_2d = rb.bool("mode_2d", false);
         let (collider, scale) = self.make_collider(world, entity_id, &col, mode_2d, body_type);
@@ -861,8 +963,8 @@ impl PhysicsSync {
     /// triangles over with [`set_mesh`](Self::set_mesh).
     pub fn mesh_requests(world: &FlintWorld) -> Vec<(EntityId, String)> {
         let mut wanted = Vec::new();
-        for &entity_id in world.entities_with_component(comp::COLLIDER) {
-            let col = world.view(entity_id, comp::COLLIDER);
+        for &entity_id in world.entities_with_component(components::COLLIDER) {
+            let col = world.view(entity_id, components::COLLIDER);
             if !matches!(col.opt_str("shape"), Some("mesh" | "convex")) {
                 continue;
             }
@@ -924,17 +1026,39 @@ impl PhysicsSync {
     /// with nothing. Say so, once per entity, the second pass it is seen
     /// that way. Terrain and spline meshes register their own trimesh and
     /// are in `synced_entities`, so they are not this.
-    fn report_lone_colliders(&mut self, world: &FlintWorld) {
-        for &entity_id in world.entities_with_component(comp::COLLIDER) {
+    ///
+    /// `fresh` is what `sync_to_rapier` read from the world's log: with
+    /// it, only those entities and the ones seen alone last pass are
+    /// looked at (#1839).
+    fn report_lone_colliders(&mut self, world: &FlintWorld, fresh: Option<&[EntityId]>) {
+        let with_collider = world.entities_with_component(components::COLLIDER);
+        // Seen alone on an earlier pass: one still alone now is reported
+        let waiting = std::mem::take(&mut self.lone_colliders);
+        let candidates: Vec<EntityId> = match fresh {
+            Some(ids) => {
+                let mut ids: Vec<EntityId> = ids
+                    .iter()
+                    .chain(&waiting)
+                    .copied()
+                    .filter(|id| with_collider.contains(id))
+                    .collect();
+                ids.sort_unstable();
+                ids.dedup();
+                ids
+            }
+            None => with_collider.iter().copied().collect(),
+        };
+        for entity_id in candidates {
             if self.synced_entities.contains(&entity_id) || self.lone_reported.contains(&entity_id)
             {
                 continue;
             }
-            if self.lone_colliders.insert(entity_id) {
+            if !waiting.contains(&entity_id) {
+                self.lone_colliders.insert(entity_id);
                 continue;
             }
             self.lone_reported.insert(entity_id);
-            world.view(entity_id, comp::COLLIDER).report("", || {
+            world.view(entity_id, components::COLLIDER).report("", || {
                 Diagnostic::warning(
                     codes::NEEDS_COMPONENT,
                     "a collider with no rigidbody collides with nothing",
@@ -1037,7 +1161,11 @@ impl PhysicsSync {
         // Read everything from the immutable world first, then write.
         let mut writes: Vec<(EntityId, Vec3, [f32; 4])> = Vec::new();
 
-        for (entity_id, body_handle) in &self.body_map {
+        // The dynamic bodies only: a static one is never written back
+        for entity_id in &self.dynamic_bodies {
+            let Some(body_handle) = self.body_map.get(entity_id) else {
+                continue;
+            };
             let body = match physics.get_rigid_body(*body_handle) {
                 Some(b) => b,
                 None => continue,
@@ -1078,7 +1206,7 @@ impl PhysicsSync {
             };
 
             if world
-                .view(*entity_id, comp::RIGIDBODY)
+                .view(*entity_id, components::RIGIDBODY)
                 .bool("mode_2d", false)
             {
                 local_pos.z = 0.0;
@@ -1115,11 +1243,14 @@ impl PhysicsSync {
                     seen.stamp = after;
                 }
             }
-            // Nor is it a `rigidbody` field (#1773)
+            // Nor is it a `rigidbody` field (#1773), and it is the pose a
+            // script's write is told from (#1650): the same numbers read
+            // back as `pose_of` reads them, an f32 through an f64
             if let Some(seen) = self.bodies_seen.get_mut(&entity_id) {
                 if seen.stamp.is_some() && seen.stamp == before {
                     seen.stamp = after;
                 }
+                seen.pose = Some(([pos.x, pos.y, pos.z], quat_normalize(&quat)));
             }
         }
     }
@@ -1133,16 +1264,41 @@ impl PhysicsSync {
     /// itself keeps it until the field is written. Runs before the
     /// kinematic poses, so a body made kinematic this step is posed this
     /// step and one let go is not.
+    ///
+    /// A dynamic body whose transform was written since the last look
+    /// (not by `sync_from_rapier`: a script's `set_position`,
+    /// `set_rotation`, a tween) is moved there, keeping its velocity
+    /// (#1650); before, the step's write-back put it straight back. Its
+    /// fields are set first, so a body made dynamic and placed in one
+    /// frame starts where it was put.
     pub fn update_bodies(&mut self, world: &FlintWorld, physics: &mut PhysicsWorld) {
         let mut changed: Vec<(EntityId, RigidBodyHandle, [bool; BODY_FIELDS.len()], bool)> =
             Vec::new();
-        for (&entity_id, seen) in self.bodies_seen.iter_mut() {
+        let mut placed: Vec<(EntityId, RigidBodyHandle)> = Vec::new();
+        // Only a body whose entity was written can have moved a field
+        // (#1839); every one when the world's log doesn't say
+        let ids: Vec<EntityId> = match written_since(world, &mut self.marks.bodies) {
+            Some(ids) => ids
+                .into_iter()
+                .filter(|id| self.bodies_seen.contains_key(id))
+                .collect(),
+            None => self.bodies_seen.keys().copied().collect(),
+        };
+        for entity_id in ids {
+            let Some(seen) = self.bodies_seen.get_mut(&entity_id) else {
+                continue;
+            };
             let stamp = world.write_stamp(entity_id);
             if stamp.is_some() && stamp == seen.stamp {
                 continue;
             }
             seen.stamp = stamp;
-            let rb = world.view(entity_id, comp::RIGIDBODY);
+            let pose = pose_of(world, entity_id);
+            if pose != seen.pose {
+                seen.pose = pose;
+                placed.push((entity_id, seen.handle));
+            }
+            let rb = world.view(entity_id, components::RIGIDBODY);
             if !rb.exists() {
                 continue;
             }
@@ -1163,6 +1319,48 @@ impl PhysicsSync {
             self.rereads.bodies += 1;
             self.change_body(world, physics, entity_id, handle, moved, was_2d);
         }
+
+        for (entity_id, handle) in placed {
+            self.place_body(world, physics, entity_id, handle);
+        }
+    }
+
+    /// Whether the entity's transform was moved since physics last wrote or
+    /// read its pose (#1650): its body goes there at the next step's
+    /// sync-in, and until then it stands somewhere no step left it.
+    pub(crate) fn moved_by_hand(&self, world: &FlintWorld, entity_id: EntityId) -> bool {
+        self.bodies_seen.get(&entity_id).is_some_and(|seen| {
+            let stamp = world.write_stamp(entity_id);
+            (stamp.is_none() || stamp != seen.stamp) && pose_of(world, entity_id) != seen.pose
+        })
+    }
+
+    /// Move a dynamic body to where its transform now says (#1650): the
+    /// world pose a body is made at (parents, sprite lift, 2D clamp),
+    /// woken, its velocity kept. A kinematic body is posed by
+    /// `update_kinematic_bodies` and a fixed one stays where it was made.
+    fn place_body(
+        &mut self,
+        world: &FlintWorld,
+        physics: &mut PhysicsWorld,
+        entity_id: EntityId,
+        handle: RigidBodyHandle,
+    ) {
+        if !physics
+            .rigid_body_set
+            .get(handle)
+            .is_some_and(|b| b.is_dynamic())
+        {
+            return;
+        }
+        let mode_2d = world
+            .view(entity_id, components::RIGIDBODY)
+            .bool("mode_2d", false);
+        let iso = self.body_world_pose(world, entity_id, mode_2d);
+        if let Some(body) = physics.rigid_body_set.get_mut(handle) {
+            body.set_position(iso, true);
+            self.rereads.placed += 1;
+        }
     }
 
     /// Set the `rigidbody` fields marked in `moved` on an entity's body.
@@ -1175,7 +1373,7 @@ impl PhysicsSync {
         moved: [bool; BODY_FIELDS.len()],
         was_2d: bool,
     ) {
-        let rb = world.view(entity_id, comp::RIGIDBODY);
+        let rb = world.view(entity_id, components::RIGIDBODY);
         let body_type = rb.choice("body_type", BODY_TYPES, "static");
         let mode_2d = rb.bool("mode_2d", false);
         let Some(body) = physics.rigid_body_set.get_mut(handle) else {
@@ -1188,6 +1386,7 @@ impl PhysicsSync {
             body.set_body_type(rapier_body_type(body_type), true);
             // A body made kinematic mid-frame is posed from where it is
             self.kin_frame_start.remove(&handle);
+            self.file_body(entity_id, body.body_type());
         }
         if moved[BODY_TYPE] || moved[MODE_2D] {
             // A 2D body turns about z only while dynamic, as when made
@@ -1249,7 +1448,7 @@ impl PhysicsSync {
         }
         // A dynamic body's `mesh` is a hull, and a 2D box is thin: the
         // collider again, for what the body now is
-        let col = world.view(entity_id, comp::COLLIDER);
+        let col = world.view(entity_id, components::COLLIDER);
         let shape = col.choice("shape", COLLIDER_SHAPES, "box");
         if col.exists() && (moved[MODE_2D] || (shape == "mesh" && was_dynamic != is_dynamic)) {
             self.reshape(world, physics, entity_id);
@@ -1289,8 +1488,12 @@ impl PhysicsSync {
         };
         let first_step = step_idx == 0;
         let frac = ((step_idx + 1) as f32 / span).min(1.0);
-        let handles: Vec<(EntityId, RigidBodyHandle)> =
-            self.body_map.iter().map(|(e, h)| (*e, *h)).collect();
+        // The kinematic bodies only (#1839)
+        let handles: Vec<(EntityId, RigidBodyHandle)> = self
+            .kinematic_bodies
+            .iter()
+            .filter_map(|e| self.body_map.get(e).map(|h| (*e, *h)))
+            .collect();
         if first_step {
             self.kin_frame_start.clear();
         }
@@ -1317,7 +1520,7 @@ impl PhysicsSync {
             }
 
             let mode_2d = world
-                .view(entity_id, comp::RIGIDBODY)
+                .view(entity_id, components::RIGIDBODY)
                 .bool("mode_2d", false);
             let iso = self.body_world_pose(world, entity_id, mode_2d);
 
@@ -1350,9 +1553,35 @@ impl PhysicsSync {
     /// shape is remade only when the scale moved.
     pub fn update_colliders(&mut self, world: &FlintWorld, physics: &mut PhysicsWorld) {
         let mut moved: Vec<(EntityId, ColliderHandle, [f32; 3])> = Vec::new();
+        // Only a collider whose entity, or an ancestor, was written can
+        // need a look (#1839): those entities and everything under them,
+        // or every collider when the world's log doesn't say
+        let ids: Vec<EntityId> = match written_since(world, &mut self.marks.colliders) {
+            Some(written) => {
+                let mut ids = Vec::new();
+                let mut under = Vec::new();
+                for id in written {
+                    under.push(id);
+                    while let Some(e) = under.pop() {
+                        if self.seen.contains_key(&e) {
+                            ids.push(e);
+                        }
+                        under.extend_from_slice(world.children(e));
+                    }
+                }
+                ids.sort_unstable();
+                ids.dedup();
+                ids
+            }
+            None => self.seen.keys().copied().collect(),
+        };
         let layers = &self.layers;
         let rereads = &mut self.rereads;
-        for (&entity_id, seen) in self.seen.iter_mut() {
+        let seen_of = &mut self.seen;
+        for entity_id in ids {
+            let Some(seen) = seen_of.get_mut(&entity_id) else {
+                continue;
+            };
             // Nothing of the entity, nor of an ancestor, written since the
             // last look: nothing to read (a parent link that changed moved
             // the child's stamp, so the ancestors are still these)
@@ -1371,7 +1600,7 @@ impl PhysicsSync {
             rereads.looks += 1;
 
             let col_handle = seen.handle;
-            let col = world.view(entity_id, comp::COLLIDER);
+            let col = world.view(entity_id, components::COLLIDER);
             if !col.exists() {
                 continue;
             }
@@ -1475,8 +1704,8 @@ impl PhysicsSync {
         scale: [f32; 3],
     ) {
         self.rereads.shapes += 1;
-        let col = world.view(entity_id, comp::COLLIDER);
-        let rb = world.view(entity_id, comp::RIGIDBODY);
+        let col = world.view(entity_id, components::COLLIDER);
+        let rb = world.view(entity_id, components::RIGIDBODY);
         // An unknown `body_type` was reported when the body was made, and
         // a field is reported once
         let body_type = rb.choice("body_type", BODY_TYPES, "static");
@@ -1520,11 +1749,11 @@ impl PhysicsSync {
     /// Anchors and axes are authored in the child's local frame and converted
     /// into each body's frame from the current world matrices.
     pub fn sync_joints(&mut self, world: &FlintWorld, physics: &mut PhysicsWorld) {
-        for &entity_id in world.entities_with_component(comp::JOINT) {
+        for &entity_id in world.entities_with_component(components::JOINT) {
             if self.joint_map.contains_key(&entity_id) {
                 continue;
             }
-            let jd = world.view(entity_id, comp::JOINT);
+            let jd = world.view(entity_id, components::JOINT);
             if !jd.exists() {
                 continue;
             }
@@ -1652,7 +1881,7 @@ impl PhysicsSync {
     /// and Rapier is only touched when something differs from the last push.
     pub fn update_joint_targets(&mut self, world: &FlintWorld, physics: &mut PhysicsWorld) {
         for (entity_id, handle) in &self.joint_map {
-            let jd = world.view(*entity_id, comp::JOINT);
+            let jd = world.view(*entity_id, components::JOINT);
             if !jd.exists() {
                 continue;
             }
@@ -1971,37 +2200,40 @@ impl PhysicsSync {
         friction: f32,
         restitution: f32,
     ) {
-        let crate::StaticHeightfield {
-            columns,
-            rows,
-            ref heights,
-            width,
-            depth,
-            origin,
-        } = *field;
-        if columns < 2 || rows < 2 || heights.len() != columns * rows {
-            tracing::warn!(
-                "heightfield for entity {entity_id:?}: {columns} x {rows} samples \
-                 ({} heights) make no collider",
-                heights.len()
-            );
+        let Some(shape) = heightfield_shape(entity_id, field) else {
             return;
-        }
-        let matrix = na::DMatrix::from_fn(rows, columns, |i, j| heights[i * columns + j]);
-        let mut shape = rapier3d::parry::shape::HeightField::with_flags(
-            matrix,
-            vector![width, 1.0, depth],
-            rapier3d::parry::shape::HeightFieldFlags::FIX_INTERNAL_EDGES,
+        };
+        self.register_static_heightfield_shape(
+            entity_id,
+            physics,
+            shape,
+            [field.width, field.depth],
+            field.origin,
+            friction,
+            restitution,
         );
-        shape
-            .cells_statuses_mut()
-            .fill(rapier3d::parry::shape::HeightFieldCellStatus::ZIGZAG_SUBDIVISION);
+    }
 
+    /// [`register_static_heightfield`](Self::register_static_heightfield)
+    /// with its shape made already ([`heightfield_shape`], #1889: on a
+    /// streamed tile's worker), `size` its width and depth.
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_static_heightfield_shape(
+        &mut self,
+        entity_id: EntityId,
+        physics: &mut PhysicsWorld,
+        shape: SharedShape,
+        size: [f32; 2],
+        origin: [f32; 3],
+        friction: f32,
+        restitution: f32,
+    ) {
+        let [width, depth] = size;
         let body_handle = physics.insert_rigid_body(RigidBodyBuilder::fixed().build());
         self.body_map.insert(entity_id, body_handle);
         // Parry centres a heightfield on its origin; the terrain's grid
         // starts at `origin`
-        let collider = ColliderBuilder::new(SharedShape::new(shape))
+        let collider = ColliderBuilder::new(shape)
             .translation(vector![
                 origin[0] + width * 0.5,
                 origin[1],
@@ -2168,7 +2400,7 @@ fn apply_joint_params(joint: &mut GenericJoint, p: &JointParams) {
 // ----------------------------------------------------------------------
 
 /// Column-major `[col][row]` matrix of a rigid pose, matching `Transform::to_matrix`.
-fn iso_to_mat4(iso: &Isometry<f32>) -> [[f32; 4]; 4] {
+pub(crate) fn iso_to_mat4(iso: &Isometry<f32>) -> [[f32; 4]; 4] {
     let m = iso.to_homogeneous();
     let mut out = [[0.0f32; 4]; 4];
     for c in 0..4 {
@@ -2412,6 +2644,42 @@ fn compute_bounds_center(bounds: &ComponentView) -> Option<[f32; 3]> {
         (min[1] + max[1]) / 2.0,
         (min[2] + max[2]) / 2.0,
     ])
+}
+
+/// A terrain's heightfield shape (#1219): every cell split as the chunk
+/// mesh is, its internal edges fixed. `None` (warned) for a grid that makes
+/// none. It needs no world, so a streamed tile's is made on its worker
+/// thread (#1889).
+pub fn heightfield_shape(
+    entity_id: EntityId,
+    field: &crate::StaticHeightfield,
+) -> Option<SharedShape> {
+    let crate::StaticHeightfield {
+        columns,
+        rows,
+        ref heights,
+        width,
+        depth,
+        origin: _,
+    } = *field;
+    if columns < 2 || rows < 2 || heights.len() != columns * rows {
+        tracing::warn!(
+            "heightfield for entity {entity_id:?}: {columns} x {rows} samples \
+                 ({} heights) make no collider",
+            heights.len()
+        );
+        return None;
+    }
+    let matrix = na::DMatrix::from_fn(rows, columns, |i, j| heights[i * columns + j]);
+    let mut shape = rapier3d::parry::shape::HeightField::with_flags(
+        matrix,
+        vector![width, 1.0, depth],
+        rapier3d::parry::shape::HeightFieldFlags::FIX_INTERNAL_EDGES,
+    );
+    shape
+        .cells_statuses_mut()
+        .fill(rapier3d::parry::shape::HeightFieldCellStatus::ZIGZAG_SUBDIVISION);
+    Some(SharedShape::new(shape))
 }
 
 #[cfg(test)]
