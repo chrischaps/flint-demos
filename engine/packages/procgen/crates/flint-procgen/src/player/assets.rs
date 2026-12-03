@@ -33,6 +33,10 @@ use crate::{
 };
 use flint_core::components as comp;
 use flint_core::project::Project;
+
+/// Physics' component, by its name (`flint_physics::components::COLLIDER`):
+/// procgen makes a `mesh` collider's triangles and links no physics (#1688).
+const COLLIDER: &str = "collider";
 use flint_core::EntityId;
 use flint_ecs::FlintWorld;
 use flint_package::assets::MadeMeshes;
@@ -175,7 +179,7 @@ pub fn collect_requests_of(
         // A `mesh` or `convex` collider's own `model` (#1768): a spec only
         // a collider names is made as one a model names, for its triangles
         // (`Recording` keeps them for physics); nothing draws it
-        let collider = world.view(id, comp::COLLIDER);
+        let collider = world.view(id, COLLIDER);
         if matches!(collider.opt_str("shape"), Some("mesh" | "convex")) {
             if let Some(name) = collider.opt_str("model") {
                 want(name, AssetKind::Model, position);
@@ -209,7 +213,7 @@ pub fn collider_requests(
         Some(ids) => ids,
         None => {
             all = world
-                .entities_with_component(comp::COLLIDER)
+                .entities_with_component(COLLIDER)
                 .iter()
                 .copied()
                 .collect::<Vec<_>>();
@@ -219,7 +223,7 @@ pub fn collider_requests(
     let mut seen: HashSet<&str> = HashSet::new();
     let mut requests = Vec::new();
     for &id in ids {
-        let collider = world.view(id, comp::COLLIDER);
+        let collider = world.view(id, COLLIDER);
         if !matches!(collider.opt_str("shape"), Some("mesh" | "convex")) {
             continue;
         }
@@ -541,9 +545,20 @@ impl AssetSink for GpuSink<'_> {
             .load_skinned_model(self.device, self.queue, name, &import);
     }
 
+    /// A living rig's pose, to the rig package's render half (the
+    /// `[with.rig]` part, #1744); without it no skinned mesh draws.
     fn upload_bones(&mut self, entity: EntityId, name: &str, palette: &[[[f32; 4]; 4]]) {
-        self.renderer
-            .update_bone_matrices(self.device, self.queue, entity, name, palette);
+        #[cfg(feature = "rig")]
+        flint_rig::render::upload_skin(
+            self.renderer,
+            self.device,
+            self.queue,
+            entity,
+            name,
+            palette,
+        );
+        #[cfg(not(feature = "rig"))]
+        let _ = (entity, name, palette);
     }
 
     fn upload_image(&mut self, name: &str, image: &ImageData) {

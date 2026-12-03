@@ -341,7 +341,10 @@ impl ReplayHost {
         // Every pipeline's description kept from here, so the overdraw
         // view can make its twins (#1203); a replay builds a bounded set
         flint_render::pipeline_twins::keep(true);
-        let binding = flint_render::SceneBinding::for_scene(&scene_path);
+        let binding = flint_render::SceneBinding::over(
+            flint_core::project::AssetScope::for_scene(&scene_path),
+            &crate::base_styles_for(Some(&scene_path)),
+        );
         for message in binding.style_messages() {
             notes.push(format!("style: {message}"));
         }
@@ -417,7 +420,12 @@ impl ReplayHost {
         }
         notes.extend(owned.notes.iter().cloned());
 
-        let mut quality = flint_render::QualitySettings::default();
+        // Over the replay's own feature keys (#1783), so a captured
+        // `<package>.<key>` reads back where this build has the feature
+        let mut quality = flint_render::QualitySettings {
+            features: stage.renderer.quality().features.clone(),
+            ..Default::default()
+        };
         for e in quality.apply_str(&quality_text.join(",")) {
             notes.push(format!("quality: {e}"));
         }
@@ -469,7 +477,7 @@ impl ReplayHost {
     pub fn draw(&mut self, controls: &Controls, out: &Path) -> Result<Drawn> {
         let mut refused = Vec::new();
         let mut config = self.config.clone();
-        let mut quality = self.quality;
+        let mut quality = self.quality.clone();
         for pass in &controls.skip {
             if !switch_off(pass, &mut config, &mut quality) {
                 refused.push(format!("the {pass} pass can't be switched off"));

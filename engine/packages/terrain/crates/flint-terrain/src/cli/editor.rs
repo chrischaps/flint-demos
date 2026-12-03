@@ -217,7 +217,7 @@ impl TerrainEditApp {
         self.camera.aspect = context.aspect();
         self.frame_terrain();
         // Its own terrain feature (#1740): the terrain is no longer the
-        // renderer's own, and this window is lent no package's features
+        // renderer's own. The host adds the run's others (#1785)
         self.scene_renderer = Some(context.scene_renderer(RendererConfig {
             show_grid: !self.args.no_grid,
             features: vec![Box::new(TerrainFeature::new())],
@@ -271,9 +271,10 @@ impl TerrainEditApp {
             texture_tile: self.spec.textures.texture_tile,
             splat_map_path: String::new(),
             layer_textures: self.spec.layer_paths(),
+            layer_surfaces: Default::default(),
             metallic: self.spec.textures.metallic,
             roughness: self.spec.textures.roughness,
-            grass: None,
+            lod_distance: 0.0,
         };
         let terrain = Terrain::generate(&hm, &config);
         let spec_dir = self
@@ -301,6 +302,7 @@ impl TerrainEditApp {
                 &splat_data,
                 resolution,
                 &layer_paths,
+                &self.spec.layer_surfaces(),
                 &spec_dir,
             );
         }
@@ -320,9 +322,10 @@ impl TerrainEditApp {
             texture_tile: self.spec.textures.texture_tile,
             splat_map_path: String::new(),
             layer_textures: self.spec.layer_paths(),
+            layer_surfaces: Default::default(),
             metallic: self.spec.textures.metallic,
             roughness: self.spec.textures.roughness,
-            grass: None,
+            lod_distance: 0.0,
         };
         let terrain = Terrain::generate(&hm, &config);
 
@@ -1608,8 +1611,8 @@ fn render_texture_layer_ui(
             }
         } else if ui.small_button("+").clicked() {
             *layer = Some(crate::spec::TextureLayer {
-                path: String::new(),
                 label: format!("Layer {idx}"),
+                ..Default::default()
             });
             dirty = true;
         }

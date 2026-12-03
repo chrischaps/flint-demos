@@ -78,6 +78,9 @@ pub struct PlayOptions {
     /// (`--debug-mode`, `?debug_mode=`, #1770): `physics` draws every
     /// collider, joint and contact.
     pub debug_mode: Option<flint_package::debug_view::DebugChoice>,
+    /// HDR output (`?hdr_output=on`, #1356): a browser's extended canvas,
+    /// Chrome only. `None` leaves the launch's (`--hdr-output`) as it is.
+    pub hdr_output: Option<flint_render::HdrWish>,
 }
 
 impl Default for PlayOptions {
@@ -106,6 +109,7 @@ impl Default for PlayOptions {
             perf: None,
             old_mix: false,
             debug_mode: None,
+            hdr_output: None,
         }
     }
 }
@@ -135,6 +139,9 @@ impl PlayOptions {
         launch.hold_at = self.hold_at;
         launch.prewarm = self.prewarm;
         launch.debug_mode = self.debug_mode;
+        if self.hdr_output.is_some() {
+            launch.hdr_output = self.hdr_output;
+        }
         if self.procgen_defer {
             launch.procgen_mode = ProcGenMode::Deferred;
         }
@@ -177,11 +184,13 @@ impl PlayOptions {
 
     /// Keep quality settings, `key=value,...`. A setting that doesn't read
     /// is the error (the first of them); the string is kept either way, so
-    /// a host that plays on anyway applies the ones that do.
+    /// a host that plays on anyway applies the ones that do. A render
+    /// feature's `<package>.<key>` (#1783) is the renderer's to know, so it
+    /// is judged once the renderer exists (`startup_quality`), not here.
     pub fn read_quality(&mut self, value: &str) -> Result<(), String> {
         self.quality = value.to_string();
         let errors = flint_render::QualitySettings::default().apply_str(value);
-        match errors.first() {
+        match errors.iter().find(|e| !e.is_unknown_feature_key()) {
             Some(e) => Err(e.to_string()),
             None => Ok(()),
         }
@@ -253,6 +262,12 @@ impl PlayOptions {
                 said("debug_mode", v, e);
             }
         }
+        if let Some(v) = query.get("hdr_output") {
+            match flint_render::HdrWish::parse(v) {
+                Some(wish) => options.hdr_output = Some(wish),
+                None => said("hdr_output", v, "on, force or off".into()),
+            }
+        }
         if let Some(v) = query.get("frame_step") {
             match secs(v).filter(|s| *s > 0.0) {
                 Some(s) => options.frame_step = Some(s),
@@ -308,8 +323,8 @@ impl PlayOptions {
 /// (a user style registers later); anything else that doesn't parse is the
 /// error. Also clap's check of `--style`.
 pub fn check_style_word(word: &str) -> Result<(), String> {
-    use flint_render::stylize::{StyleRegistry, StyleSpec};
-    match StyleSpec::parse(word, &StyleRegistry::new()) {
+    use flint_render::stylize::StyleSpec;
+    match StyleSpec::parse(word, &crate::packages::base_styles(None)) {
         Ok(_) => Ok(()),
         Err(e) if e.starts_with("unknown style") => Ok(()),
         Err(e) => Err(e),

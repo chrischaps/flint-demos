@@ -12,7 +12,6 @@
 //! | `Stage::Scripts` | the made and runtime meshes' triangles, the frame's span for kinematic bodies (`begin_frame`) |
 //! | step `SyncIn` | new bodies and joints, kinematic poses, colliders, joint targets |
 //! | step `Integrate` | Rapier's step, the contacts onto the bus, poses back |
-//! | `Stage::MadeAssets` | the ocean hulls' velocities, for the frame's foam |
 //! | `scene_unloading` | everything cleared |
 //!
 //! A capture (`flint render --scripts`) steps no physics: its subsystem
@@ -40,8 +39,8 @@ pub use panel::{PhysicsDebugPanel, PHYSICS_DEBUG_PANEL};
 pub use subsystem::PhysicsSubsystem;
 pub use view::VIEW;
 
+use crate::components;
 use crate::PhysicsSystem;
-use flint_core::components as comp;
 use flint_package::{Package, Registry, Resources, SceneCtx};
 
 /// The package's name, as its manifest says it.
@@ -86,16 +85,23 @@ impl Package for PhysicsPackage {
 fn put(resources: &mut Resources) {
     resources.insert(PhysicsSystem::new());
     resources.insert(Colliders::default());
+    // A grid's heightfield made where its grid is made (#1889: a streamed
+    // terrain tile's worker thread), not on the frame
+    resources.insert(flint_package::surfaces::ShapeMaker(subsystem::grid_shape));
 }
 
 /// What a scene with bodies hears when the project's `[packages]` leaves
 /// `physics` out.
 fn left_out(ctx: &SceneCtx) -> Option<String> {
     let in_use = ctx.packages?;
-    let uses: Vec<&str> = [comp::COLLIDER, comp::RIGIDBODY, comp::JOINT]
-        .into_iter()
-        .filter(|c| !ctx.world.entities_with_component(c).is_empty())
-        .collect();
+    let uses: Vec<&str> = [
+        components::COLLIDER,
+        components::RIGIDBODY,
+        components::JOINT,
+    ]
+    .into_iter()
+    .filter(|c| !ctx.world.entities_with_component(c).is_empty())
+    .collect();
     flint_package::left_out_line(
         in_use,
         PACKAGE_NAME,

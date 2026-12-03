@@ -22,6 +22,14 @@
 //! ground read, for a host with no renderer), after the scene's own
 //! entities, so the scene's ids are what they were (#688) and the
 //! placements' come after them in one order every load.
+//!
+//! **Where a model is looked for** ([`MODEL_LOOKUP`], #1880): a rule's
+//! model written as a file (`../models/pine.glb`) is the recipe's own path,
+//! found from the recipe's folder as its layer textures are, so a recipe
+//! named from a scene in another folder still draws its forest; a bare
+//! name (`pine`) is the scene's search's. [`ModelAssets`] makes each into
+//! the `model.asset` the placements write, which the loader finds from the
+//! scene.
 
 use crate::bake::TerrainMaps;
 use crate::spec::{ScatterRule, TerrainSpec};
@@ -29,12 +37,25 @@ use crate::splatgen::{compute_slope, noise_factor, sample_bilinear, Bands};
 use crate::{Heightmap, TerrainConfig};
 use flint_core::components as comp;
 use flint_core::EntityId;
+
+/// Physics' components, by their names (`flint_physics::components`): a
+/// scatter rule's bodies are written for physics, which terrain doesn't
+/// link (#1688).
+const RIGIDBODY: &str = "rigidbody";
+const COLLIDER: &str = "collider";
 use flint_ecs::FlintWorld;
 use noise::Perlin;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 /// The most placements one terrain spawns, whatever its rules ask: past it
 /// the rest are left out and said.
 pub const SCATTER_LIMIT: usize = 100_000;
+
+/// The most placements one terrain draws only as cards (#1892: a rule
+/// with `impostor.mesh = false`), which spawn nothing and so don't count
+/// toward [`SCATTER_LIMIT`]: each is 32 bytes on the GPU and six vertices.
+pub const IMPOSTOR_LIMIT: usize = 1_000_000;
 
 /// One placement, in the terrain's own frame (its first corner at the
 /// origin, +X along its width, +Z along its depth).
@@ -45,6 +66,8 @@ pub struct Placement {
     /// `<rule>_<column>_<row>`: the entity is the terrain's name, `__`,
     /// and this.
     pub name: String,
+    /// The model as the rule writes it ([`ModelAssets`] makes it the
+    /// entity's `model.asset`).
     pub model: String,
     /// On the drawn surface, less the rule's `sink`.
     pub position: [f32; 3],
@@ -69,7 +92,8 @@ pub struct Scattered {
 pub struct Capped {
     pub rule: String,
     pub kept: usize,
-    /// The terrain's [`SCATTER_LIMIT`] stopped it, not its `max`.
+    /// The terrain's [`SCATTER_LIMIT`] (or, for cards alone,
+    /// [`IMPOSTOR_LIMIT`]) stopped it, not its `max`.
     pub by_limit: bool,
 }
 
@@ -112,6 +136,86 @@ fn cell_draws(rule_seed: u64, column: u32, row: u32) -> Draws {
     Draws(mix.next_u64())
 }
 
+/// What a range's rules place on one tile of it (#1888): every placement
+/// over the whole range, as a terrain of its own made from the recipe would
+/// make them, kept where it lies on the tile. A placement on a border is
+/// the tile's past it only on the range's far edges (each tile holds
+/// `[start, end)` of x and z, the last ones the end too), so no tree stands
+/// on two tiles and none is two trees. Positions stay in the range's frame,
+/// the tiles' entity's transform. A tile places at most what
+/// [`SCATTER_LIMIT`] lets the range place, a tile's share each.
+fn tile_placements(
+    spec: &TerrainSpec,
+    recipe: &crate::source::Recipe,
+    made: &crate::source::MadeTerrain,
+    tile: &crate::tile::MadeTile,
+) -> Scattered {
+    let mut all = range_placements(spec, recipe, made, tile);
+    keep_tiles(&mut all, made, tile);
+    all
+}
+
+/// Every placement over the whole range `tile` is cut from: what
+/// [`tile_placements`] keeps a tile's share of.
+fn range_placements(
+    spec: &TerrainSpec,
+    recipe: &crate::source::Recipe,
+    made: &crate::source::MadeTerrain,
+    tile: &crate::tile::MadeTile,
+) -> Scattered {
+    let maps = &recipe.maps;
+    let tiles = tile.range.tiles;
+    let heights = Heightmap::from_raw(maps.png_heights(), maps.resolution, maps.resolution);
+    let mut range = made.config.clone();
+    range.width *= tiles as f32;
+    range.depth *= tiles as f32;
+    let limit = SCATTER_LIMIT.saturating_mul((tiles * tiles) as usize);
+    place_up_to(spec, maps, &heights, &range, recipe.seed, limit)
+}
+
+/// `all`'s placements that stand on `tile`, kept.
+fn keep_tiles(
+    all: &mut Scattered,
+    made: &crate::source::MadeTerrain,
+    tile: &crate::tile::MadeTile,
+) {
+    let tiles = tile.range.tiles;
+    let [c, r] = tile.range.tile;
+    let holds = |at: f32, i: u32, size: f32| {
+        let (from, to) = (i as f32 * size, (i + 1) as f32 * size);
+        at >= from && (at < to || (i + 1 == tiles && at <= to))
+    };
+    let (w, d) = (made.config.width, made.config.depth);
+    all.placements
+        .retain(|p| holds(p.position[0], c, w) && holds(p.position[2], r, d));
+}
+
+/// What a range's rules place over the whole range a tile `made` is cut
+/// from (#1893), with no world: placed once, it is every tile's
+/// [`placed`] by [`share_of`], where `placed` places the range again for
+/// each tile. `None` for a terrain that isn't a tile, has no recipe, or
+/// whose recipe has no rule.
+pub fn range_placed(made: &crate::source::MadeTerrain) -> Option<Scattered> {
+    let recipe = made.recipe.as_ref()?;
+    let spec = &recipe.source.spec;
+    let tile = made.tile.as_ref()?;
+    if spec.scatter.is_empty() {
+        return None;
+    }
+    flint_core::scope!("terrain::scatter::range");
+    Some(range_placements(spec, recipe, made, tile))
+}
+
+/// The share of `all` (a [`range_placed`]) that tile `made` holds: its
+/// [`placed`], to the placement.
+pub fn share_of(all: &Scattered, made: &crate::source::MadeTerrain) -> Scattered {
+    let mut share = all.clone();
+    if let Some(tile) = &made.tile {
+        keep_tiles(&mut share, made, tile);
+    }
+    share
+}
+
 /// Every placement `spec`'s scatter rules make over `maps` (the recipe's
 /// bake, whose heights and splat the rules test) at `seed` (the bake's),
 /// on the surface `heightmap` draws at `config`'s size (the terrain's, a
@@ -123,9 +227,31 @@ pub fn place(
     config: &TerrainConfig,
     seed: u64,
 ) -> Scattered {
+    place_up_to(spec, maps, heightmap, config, seed, SCATTER_LIMIT)
+}
+
+/// [`place`] with `limit` in place of [`SCATTER_LIMIT`]: a range's, which
+/// is the limit once a tile (#1888).
+fn place_up_to(
+    spec: &TerrainSpec,
+    maps: &TerrainMaps,
+    heightmap: &Heightmap,
+    config: &TerrainConfig,
+    seed: u64,
+    limit: usize,
+) -> Scattered {
     let mut out = Scattered::default();
+    // Spawned placements and cards alone count toward their own limits
+    let (mut spawned, mut cards) = (0, 0);
+    let card_limit = IMPOSTOR_LIMIT.saturating_mul((limit / SCATTER_LIMIT).max(1));
     for (index, rule) in spec.scatter.iter().enumerate() {
-        let room = SCATTER_LIMIT - out.placements.len();
+        // Spawned trees against `limit` (a range's, once a tile, #1888),
+        // cards alone against theirs, scaled for a range the same way
+        let room = if rule.spawns() {
+            limit.saturating_sub(spawned)
+        } else {
+            card_limit.saturating_sub(cards)
+        };
         let cap = rule.max.map_or(room, |m| (m as usize).min(room));
         let kept = place_rule(
             index,
@@ -137,6 +263,12 @@ pub fn place(
             cap,
             &mut out.placements,
         );
+        let n = kept.unwrap_or(0);
+        if rule.spawns() {
+            spawned += n;
+        } else {
+            cards += n;
+        }
         if kept.is_some_and(|n| n >= cap) {
             out.capped.push(Capped {
                 rule: rule.name.clone(),
@@ -277,6 +409,62 @@ fn splat_share(maps: &TerrainMaps, u: f32, v: f32, layer: u8) -> f32 {
         .map_or(0.0, |&w| w as f32 / 255.0)
 }
 
+/// Where a scatter rule's model is looked for (#1880): what `flint check`
+/// and `flint gen --describe terrain_v1` say, and what [`model_asset`] does.
+pub const MODEL_LOOKUP: &str = "a model written as a file (with its extension: `../models/pine.glb`) is looked for from the recipe's folder, as its layer textures are, then by the scene's search; a bare name (`pine`) is a `models/` file or a procgen spec's name, found by the scene's search";
+
+/// The file beside the recipe at `recipe` that a model written as a file
+/// names: `None` for a bare name (no extension) or an absolute path, which
+/// the scene's search takes as written.
+pub fn beside_recipe(name: &str, recipe: &Path) -> Option<PathBuf> {
+    let path = Path::new(name);
+    if path.extension().is_none() || path.is_absolute() || path.has_root() {
+        return None;
+    }
+    Some(recipe.parent().unwrap_or(Path::new("")).join(path))
+}
+
+/// The `model.asset` a placement of the model `name` writes, for the recipe
+/// at `recipe` named from a scene in `scene_dir` ([`MODEL_LOOKUP`]): a
+/// file the recipe's folder holds, as a path from the scene's folder
+/// beginning `./` (which the loader's search takes as written), made as
+/// the recipe's layer textures are ([`crate::source::from_scene_dir`]);
+/// else `name`, which the scene's search finds as before.
+pub fn model_asset(name: &str, recipe: &Path, scene_dir: &Path) -> String {
+    match beside_recipe(name, recipe) {
+        Some(file) if flint_core::vfs::is_file(&file) => {
+            crate::source::from_scene_dir(&file, scene_dir)
+        }
+        _ => name.to_string(),
+    }
+}
+
+/// Each model a recipe's rules name, as the `model.asset` its placements
+/// write ([`model_asset`]). Empty ([`Default`]): every model as written.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModelAssets(HashMap<String, String>);
+
+impl ModelAssets {
+    /// Every model of `spec`'s rules, for its recipe at `recipe` named from
+    /// a scene in `scene_dir`.
+    pub fn of(spec: &TerrainSpec, recipe: &Path, scene_dir: &Path) -> Self {
+        let mut assets = HashMap::new();
+        for rule in &spec.scatter {
+            for (name, _) in rule.choices() {
+                assets
+                    .entry(name.to_string())
+                    .or_insert_with(|| model_asset(name, recipe, scene_dir));
+            }
+        }
+        Self(assets)
+    }
+
+    /// The `model.asset` for the model a rule writes as `name`.
+    pub fn get<'a>(&'a self, name: &'a str) -> &'a str {
+        self.0.get(name).map_or(name, String::as_str)
+    }
+}
+
 /// What [`spawn`] did.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Spawned {
@@ -287,17 +475,26 @@ pub struct Spawned {
 }
 
 /// Each placement made an entity under `terrain` (named `terrain_name`):
-/// its transform, model and, with its rule's `collider`, a static body and
-/// a capsule standing on the ground.
+/// its transform, model (its `model.asset` from `models`) and, with its
+/// rule's `collider`, a static body and a capsule standing on the ground.
+/// A rule with an `impostor` gives its trees a `lod` that dithers the mesh
+/// away from `distance` to `distance + fade` (#1892), where the card takes
+/// over; one whose trees are only cards (`impostor.mesh = false`) spawns
+/// nothing.
 pub fn spawn(
     world: &mut FlintWorld,
     terrain: EntityId,
     terrain_name: &str,
     spec: &TerrainSpec,
     placements: &[Placement],
+    models: &ModelAssets,
 ) -> Spawned {
     let mut spawned = Spawned::default();
     for p in placements {
+        let rule = spec.scatter.get(p.rule);
+        if rule.is_some_and(|r| !r.spawns()) {
+            continue;
+        }
         let name = format!("{terrain_name}__{}", p.name);
         let Ok(id) = world.spawn(&name) else {
             spawned.taken_names.push(name);
@@ -322,22 +519,37 @@ pub fn spawn(
         let _ = world.set_component(
             id,
             comp::MODEL,
-            table(vec![("asset", toml::Value::String(p.model.clone()))]),
+            table(vec![(
+                "asset",
+                toml::Value::String(models.get(&p.model).into()),
+            )]),
         );
-        let capsule = spec
-            .scatter
-            .get(p.rule)
+        if let Some(imp) = rule.and_then(|r| r.impostor) {
+            let fade = imp.fade.max(0.0);
+            let _ = world.set_component(
+                id,
+                "lod",
+                table(vec![
+                    (
+                        "draw_distance",
+                        toml::Value::Float((imp.distance + fade) as f64),
+                    ),
+                    ("fade", toml::Value::Float(fade as f64)),
+                ]),
+            );
+        }
+        let capsule = rule
             .and_then(|rule| rule.collider.capsule())
             .filter(|&(r, h)| r > 0.0 && h > 0.0);
         if let Some((radius, height)) = capsule {
             let _ = world.set_component(
                 id,
-                comp::RIGIDBODY,
+                RIGIDBODY,
                 table(vec![("body_type", toml::Value::String("static".into()))]),
             );
             let _ = world.set_component(
                 id,
-                comp::COLLIDER,
+                COLLIDER,
                 table(vec![
                     ("shape", toml::Value::String("capsule".into())),
                     ("size", vec3([radius * 2.0, height, radius * 2.0])),
@@ -393,28 +605,51 @@ impl ScatterReport {
     }
 }
 
-/// [`place`] and [`spawn`] for a terrain made from its recipe.
-pub fn scatter_made(
-    world: &mut FlintWorld,
-    terrain: EntityId,
-    terrain_name: &str,
-    made: &crate::source::MadeTerrain,
-) -> Option<ScatterReport> {
+/// What a terrain made from its recipe places, with no world (#1889: a
+/// streamed tile's are placed on its worker, then spawned a share a frame):
+/// [`place`]'s, or a tile's share of its range's. `None` when the terrain
+/// has no recipe or its recipe no rule.
+pub fn placed(made: &crate::source::MadeTerrain) -> Option<Scattered> {
     let recipe = made.recipe.as_ref()?;
     let spec = &recipe.source.spec;
     if spec.scatter.is_empty() {
         return None;
     }
     flint_core::scope!("terrain::scatter");
+    Some(match &made.tile {
+        None => place(
+            spec,
+            &recipe.maps,
+            &made.heightmap,
+            &made.config,
+            recipe.seed,
+        ),
+        Some(tile) => tile_placements(spec, recipe, made, tile),
+    })
+}
+
+/// [`place`] and [`spawn`] for a terrain made from its recipe, named from
+/// a scene in `scene_dir` (its models are looked for from both).
+pub fn scatter_made(
+    world: &mut FlintWorld,
+    terrain: EntityId,
+    terrain_name: &str,
+    made: &crate::source::MadeTerrain,
+    scene_dir: &Path,
+) -> Option<ScatterReport> {
     let start = web_time::Instant::now();
-    let scattered = place(
+    let scattered = placed(made)?;
+    let recipe = made.recipe.as_ref()?;
+    let spec = &recipe.source.spec;
+    let models = ModelAssets::of(spec, &recipe.source.path, scene_dir);
+    let spawned = spawn(
+        world,
+        terrain,
+        terrain_name,
         spec,
-        &recipe.maps,
-        &made.heightmap,
-        &made.config,
-        recipe.seed,
+        &scattered.placements,
+        &models,
     );
-    let spawned = spawn(world, terrain, terrain_name, spec, &scattered.placements);
     Some(ScatterReport {
         scattered,
         spawned,
@@ -595,6 +830,71 @@ mod tests {
         );
     }
 
+    /// An impostor rule's trees carry the handover (#1892): a `lod` whose
+    /// draw distance is where the card has taken over and whose fade is
+    /// the band; a rule of cards alone spawns nothing, and its count
+    /// isn't the terrain's spawn limit's.
+    #[test]
+    fn an_impostor_rules_trees_hand_over_and_cards_alone_spawn_nothing() {
+        let (mut spec, maps, hm, config) = ramp(33);
+        let mut near = pines(0.05);
+        near.impostor = Some(crate::spec::ScatterImpostor {
+            distance: 300.0,
+            fade: 40.0,
+            mesh: true,
+            thin: 0.0,
+        });
+        let mut far = pines(0.05);
+        far.name = "far".into();
+        far.impostor = Some(crate::spec::ScatterImpostor {
+            mesh: false,
+            ..Default::default()
+        });
+        spec.scatter.push(near);
+        spec.scatter.push(far);
+        let placed = place(&spec, &maps, &hm, &config, 2);
+        assert!(placed.count_of(0) > 0 && placed.count_of(1) > 0);
+        let mut world = FlintWorld::new();
+        let hill = world.spawn("hill").unwrap();
+        let spawned = spawn(
+            &mut world,
+            hill,
+            "hill",
+            &spec,
+            &placed.placements,
+            &ModelAssets::default(),
+        );
+        assert_eq!(
+            spawned.ids.len(),
+            placed.count_of(0),
+            "cards alone spawn nothing"
+        );
+        let lod = world.view(spawned.ids[0], "lod");
+        assert_eq!(lod.f32("draw_distance", 0.0), 340.0);
+        assert_eq!(lod.f32("fade", 0.0), 40.0);
+        assert!(!spec.scatter[1].spawns() && spec.scatter[0].spawns());
+    }
+
+    #[test]
+    fn cards_alone_count_toward_their_own_limit() {
+        let (mut spec, maps, hm, config) = ramp(65);
+        let mut spawned = pines(10.0);
+        spawned.max = Some(30);
+        let mut cards = pines(10.0);
+        cards.name = "cards".into();
+        cards.impostor = Some(crate::spec::ScatterImpostor {
+            mesh: false,
+            ..Default::default()
+        });
+        spec.scatter.push(spawned);
+        spec.scatter.push(cards);
+        let placed = place(&spec, &maps, &hm, &config, 4);
+        // The cards rule isn't stopped by what the first spawned
+        assert_eq!(placed.count_of(0), 30);
+        assert!(placed.count_of(1) > 30, "{}", placed.count_of(1));
+        const { assert!(IMPOSTOR_LIMIT > SCATTER_LIMIT) };
+    }
+
     #[test]
     fn a_spawned_tree_is_the_terrains_child_with_a_capsule_on_the_ground() {
         let (mut spec, maps, hm, config) = ramp(33);
@@ -607,12 +907,19 @@ mod tests {
         let placed = place(&spec, &maps, &hm, &config, 2);
         let mut world = FlintWorld::new();
         let hill = world.spawn("hill").unwrap();
-        let spawned = spawn(&mut world, hill, "hill", &spec, &placed.placements);
+        let spawned = spawn(
+            &mut world,
+            hill,
+            "hill",
+            &spec,
+            &placed.placements,
+            &ModelAssets::default(),
+        );
         assert_eq!(spawned.ids.len(), placed.placements.len());
         let id = spawned.ids[0];
         assert_eq!(world.get_parent(id), Some(hill));
         assert!(world.get_name(id).unwrap().starts_with("hill__pines_"));
-        let col = world.view(id, comp::COLLIDER);
+        let col = world.view(id, COLLIDER);
         assert_eq!(col.str("shape", ""), "capsule");
         assert_eq!(col.vec3("size", [0.0; 3]), [0.6, 6.0, 0.6]);
         assert_eq!(col.vec3("offset", [0.0; 3]), [0.0, 3.0, 0.0]);
@@ -622,7 +929,14 @@ mod tests {
             spawned.ids.len()
         );
         // Again: every name is taken, nothing is made twice
-        let again = spawn(&mut world, hill, "hill", &spec, &placed.placements);
+        let again = spawn(
+            &mut world,
+            hill,
+            "hill",
+            &spec,
+            &placed.placements,
+            &ModelAssets::default(),
+        );
         assert!(again.ids.is_empty());
         assert_eq!(again.taken_names.len(), placed.placements.len());
     }

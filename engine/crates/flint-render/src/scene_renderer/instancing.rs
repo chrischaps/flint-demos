@@ -5,17 +5,20 @@
 //! had a draw an entity: a thousand trees were thousands of draws in the
 //! scene pass and as many again in each shadow view, and their recording
 //! and submission were most of the frame. Now, after each extraction,
-//! [`Instancing::group`] finds the opaque statics of a `model` that share
-//! a vertex buffer, an index buffer and a material bind group (the mesh
-//! cache and `SharedMaterial` already share them) and cull the same faces,
-//! and makes each set of [`MIN_BATCH`] or more a [`Batch`].
+//! [`Instancing::group`] finds the opaque statics (a `model`'s meshes and
+//! procedural `bounds` boxes) that share a vertex buffer, an index buffer
+//! and a material bind group (the mesh cache, the box cache and
+//! `SharedMaterial` already share them) and cull the same faces, and makes
+//! each set of [`MIN_BATCH`] or more a [`Batch`].
 //!
 //! A batch changes the order copies of different meshes draw in (all of a
 //! batch at its first), which only exactly equal depths can see: drawn copy
 //! by copy in list order through the instanced pipeline, the frame is the
-//! per-entity frame byte for byte. Procedural `bounds` boxes draw alone for
-//! that reason: blockout lies flush (a kerb on a road), and one pixel of a
-//! golden's kerb seam went the other way when they batched.
+//! per-entity frame byte for byte. A tie between faces of two batches is
+//! no promise (#1833): under a `Less` test it goes to whichever draws
+//! first, which was the extraction walk's order and is now the batches'
+//! (the same every run). Blockout lies flush (a kerb on a road): batching
+//! boxes moved one pixel of one golden's kerb seam, re-blessed.
 //!
 //! The items stay in the list, each answering every pass as itself: the
 //! style mask, the selection outline, the veils, the frame's description,
@@ -39,7 +42,7 @@
 //! aren't built: then every member draws as itself, as before.
 
 use super::draw_list::{Blend, Draw, DrawItem, DrawList, Layer, VertexStage};
-use crate::gpu_counts::{CountedDevice, CountedQueue};
+use crate::gpu_counts::{CountedBuffer, CountedDevice, CountedQueue};
 use crate::pipeline::TransformUniforms;
 use bytemuck::{Pod, Zeroable};
 use std::ops::Range;
@@ -60,7 +63,9 @@ pub(crate) struct Member {
 
 /// One copy's matrices as `instances` holds them (mesh_vertex.wgsl's
 /// `InstanceTransform`): its model and the inverse transpose its normals
-/// take, both from its draw.
+/// take, both from its draw. A faded copy's band (#1892) is the inverse
+/// transpose's last column (`[from, to, 0, 1]`, metres times the
+/// draw-distance scale), which no normal reads: they are taken with w = 0.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct InstanceGpu {
@@ -78,38 +83,40 @@ struct Key {
     index_count: u32,
     material: usize,
     double_sided: bool,
+    /// Its copies dither away with distance (#1892): a pipeline of their own.
+    faded: bool,
 }
 
-/// An item's key, when it may join a batch: an opaque static mesh of a
-/// `model` through the plain vertex stage. A procedural box (`DrawCall::
-/// model_mesh`), a woozy draw and a blended one draw as themselves.
+/// An item's key, when it may join a batch: an opaque, solid static mesh
+/// (a `model`'s, or a procedural `bounds` box, #1833) through the plain
+/// vertex stage. A wireframe box, a woozy draw and a blended one draw as
+/// themselves.
 fn key_of(item: &DrawItem) -> Option<Key> {
     if item.blend != Blend::Opaque || !matches!(item.vertex, VertexStage::Plain) {
         return None;
     }
     match &item.draw {
-        Draw::Static(d) if d.model_mesh && !d.is_wireframe => Some(Key {
+        Draw::Static(d) if !d.is_wireframe => Some(Key {
             vertex: Arc::as_ptr(&d.vertex_buffer) as usize,
             index: Arc::as_ptr(&d.index_buffer) as usize,
             index_count: d.index_count,
             material: Arc::as_ptr(&d.material_bind_group) as usize,
             double_sided: d.double_sided,
+            faded: d.fade.is_some(),
         }),
-        Draw::Static(_)
-        | Draw::Skinned(_)
-        | Draw::Echo(_)
-        | Draw::Billboard(_)
-        | Draw::Feature(_) => None,
+        Draw::Static(_) | Draw::Billboard(_) | Draw::Feature(_) => None,
     }
 }
 
 /// One mesh under one material, and its members.
 pub(super) struct Batch {
-    pub vertex_buffer: Arc<wgpu::Buffer>,
-    pub index_buffer: Arc<wgpu::Buffer>,
+    pub vertex_buffer: Arc<CountedBuffer>,
+    pub index_buffer: Arc<CountedBuffer>,
     pub index_count: u32,
     pub material_bind_group: Arc<wgpu::BindGroup>,
     pub double_sided: bool,
+    /// Its copies dither away with distance (#1892, `lod.fade`).
+    pub faded: bool,
     /// Its slots in the instance array (and in [`Instancing::members`]).
     pub slots: Range<u32>,
     /// This camera's scene pass: the first member it draws (its index in
@@ -132,7 +139,7 @@ pub(super) struct ShadowRun {
 /// A buffer of `T`s that grows by doubling, made again only then.
 #[derive(Default)]
 struct Grown {
-    buffer: Option<wgpu::Buffer>,
+    buffer: Option<CountedBuffer>,
     /// In elements.
     capacity: u64,
 }
@@ -180,7 +187,7 @@ pub(super) struct Instancing {
     instances: Grown,
     /// The camera's uniforms an instanced scene draw reads (its `model`
     /// unread): written each camera.
-    view: Option<wgpu::Buffer>,
+    view: Option<CountedBuffer>,
     /// Group 0 of the scene pass's instanced draws: `view`, `instances`.
     scene_bind: Option<wgpu::BindGroup>,
     /// Group 0 of the shadow views' instanced draws, and the shadow draw
@@ -214,8 +221,16 @@ impl Instancing {
     /// Find the frame's batches among the opaque statics just extracted,
     /// and mark their members. After shallow wooze has marked its draws.
     /// An entity `alone` names draws as itself: one the style mask or the
-    /// selection outline draws again, through its own transform.
-    pub fn group(&mut self, draws: &mut DrawList, alone: impl Fn(flint_core::EntityId) -> bool) {
+    /// selection outline draws again, through its own transform. A faded
+    /// copy (#1892) batches even alone, since only a batch fades; its band
+    /// is written times `draw_scale`, the draw-distance scale its cut is
+    /// taken at.
+    pub fn group(
+        &mut self,
+        draws: &mut DrawList,
+        alone: impl Fn(flint_core::EntityId) -> bool,
+        draw_scale: f32,
+    ) {
         flint_core::scope!("instancing::group");
         let items = draws.layer_mut(Layer::OpaqueStatic);
         self.keyed.clear();
@@ -239,7 +254,7 @@ impl Instancing {
                     .iter()
                     .take_while(|(k, _)| *k == key)
                     .count();
-            if end - start >= MIN_BATCH {
+            if end - start >= MIN_BATCH || key.faded {
                 self.runs
                     .push((start as u32, end as u32, self.keyed[start].1));
             }
@@ -264,6 +279,7 @@ impl Instancing {
                 index_count: d.index_count,
                 material_bind_group: d.material_bind_group.clone(),
                 double_sided: d.double_sided,
+                faded: d.fade.is_some(),
                 slots,
                 lead: None,
                 scene: 0..0,
@@ -278,9 +294,13 @@ impl Instancing {
                     slot: self.members.len() as u32,
                 });
                 self.members.push(i);
+                let mut model_inv_transpose = d.model_inv_transpose;
+                if let Some([from, to]) = d.fade {
+                    model_inv_transpose[3] = [from * draw_scale, to * draw_scale, 0.0, 1.0];
+                }
                 self.transforms.push(InstanceGpu {
                     model: d.model,
-                    model_inv_transpose: d.model_inv_transpose,
+                    model_inv_transpose,
                 });
             }
         }

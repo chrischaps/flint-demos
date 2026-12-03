@@ -130,7 +130,8 @@ impl GameCore {
             script: crate::script_system(),
             state_machine: super::subsystem::state_machine(),
             store: PersistentStore::new(),
-            styles: Default::default(),
+            // The kernel's styles and the run's style packages' (#1915)
+            styles: crate::packages::base_styles(None),
             style_tweens: Default::default(),
             style_reader_generation: None,
             resources,
@@ -869,10 +870,18 @@ impl GameCore {
     ) {
         match ground {
             Some(ground) => {
-                self.resources
+                // A heightfield a tile (#1888): a range's meet on their
+                // shared edges
+                let grids = &mut self
+                    .resources
                     .get_or_insert_with(flint_package::surfaces::Surfaces::default)
-                    .grids
-                    .push(super::scene_loading::terrain_surface(&ground));
+                    .grids;
+                grids.extend(
+                    ground
+                        .tiles
+                        .iter()
+                        .map(|t| super::scene_loading::terrain_surface(t)),
+                );
                 self.resources.insert(ground);
             }
             None => {
@@ -1039,7 +1048,9 @@ pub(crate) fn dispatch_commands<H: FrameHost + ?Sized>(
 }
 
 /// Whether `command` is the presentation's, which the host carries out:
-/// sound and the pads, the camera-cut detector, a look (it re-reads the
+/// the player's own volume (a sound package leaves it to the host, which
+/// keeps it in its settings file: `flint_package::sound::UserVolume`) and
+/// the pads, the camera-cut detector, a look (it re-reads the
 /// scene's post-processing), quality (the renderer's levers), a style's
 /// reset to what the scene authored, another scene or a chunk, quitting,
 /// and the end of a transition. Everything else changes the game and the
@@ -1048,14 +1059,8 @@ pub(crate) fn for_the_host(command: &ScriptCommand) -> bool {
     use ScriptCommand as C;
     match command {
         C::FireEvent { name, .. } => name == flint_core::events::TRANSITION_COMPLETE,
-        C::PlaySound { .. }
-        | C::PlaySoundAt { .. }
-        | C::StopSound { .. }
-        | C::SetSoundVolume { .. }
-        | C::SetBusVolume { .. }
-        | C::SetUserBusVolume { .. }
-        | C::SetBusLowpass { .. }
-        | C::Rumble { .. }
+        C::Module(m) => m.payload::<flint_package::sound::UserVolume>().is_some(),
+        C::Rumble { .. }
         | C::SetCameraCutDetection { .. }
         | C::SetLook { .. }
         | C::PrepareLook { .. }
@@ -1180,10 +1185,6 @@ impl CoreCommands<'_> {
 impl ScriptHost for CoreCommands<'_> {
     fn host_name(&self) -> &'static str {
         "the game"
-    }
-
-    fn set_audio_lowpass(&mut self, cutoff_hz: f32) {
-        self.core.script_requests.audio_lowpass = Some(cutoff_hz);
     }
 
     fn fire_event(&mut self, name: String, data: toml::Value) {

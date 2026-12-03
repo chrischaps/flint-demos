@@ -10,8 +10,7 @@ use crate::{of_mut, CollisionLayers, PhysicsSystem, StaticHeightfield};
 use flint_core::frame_notes::{self, NoteKind};
 use flint_core::EntityId;
 use flint_package::surfaces::{MadeTriangles, Surfaces};
-use flint_package::{FixedCtx, FrameCtx, SceneCtx, Stage, StageCtx, StepStage, Subsystem};
-use flint_render::FrameInputs;
+use flint_package::{FixedCtx, SceneCtx, Stage, StageCtx, StepStage, Subsystem};
 use flint_script::context::ScriptCommand;
 
 /// The scene's physics at the kernel's stages.
@@ -20,9 +19,6 @@ pub struct PhysicsSubsystem {
     /// Built for a capture, which steps no physics: it only enables the
     /// modules
     capture: bool,
-    /// Each `ocean_contact` hull's velocity this frame (#749), lent to the
-    /// renderer's inputs
-    contact_velocities: Vec<(EntityId, [f32; 3])>,
 }
 
 /// The subsystem for the scene being entered: always one, since a scene's
@@ -137,6 +133,27 @@ fn prepare(ctx: &mut SceneCtx, entering: bool) {
     ctx.resources.insert(made);
 }
 
+/// A grid's heightfield shape, made wherever the grid is (#1889): the
+/// physics package's [`ShapeMaker`](flint_package::surfaces::ShapeMaker),
+/// lent in the run's resources. The shape `refresh_surfaces` makes on the
+/// frame for a grid that has none.
+pub(super) fn grid_shape(
+    grid: &flint_package::surfaces::SurfaceGrid,
+) -> Option<flint_package::surfaces::MadeShape> {
+    let field = StaticHeightfield {
+        columns: grid.columns,
+        rows: grid.rows,
+        heights: grid.heights.clone(),
+        width: grid.width,
+        depth: grid.depth,
+        origin: grid.origin,
+    };
+    let shape = crate::sync::heightfield_shape(grid.entity, &field)?;
+    Some(flint_package::surfaces::MadeShape(std::sync::Arc::new(
+        shape,
+    )))
+}
+
 impl PhysicsSubsystem {
     /// A ground that changed while the scene plays (#1697: the terrain
     /// package rebaked its recipe and put the kernel's `Surfaces` in
@@ -146,6 +163,7 @@ impl PhysicsSubsystem {
         let Some(surfaces) = ctx.resources.remove::<Surfaces>() else {
             return;
         };
+        flint_core::scope!("physics::refresh_surfaces");
         let Some(physics) = of_mut(ctx.resources) else {
             return;
         };
@@ -156,6 +174,22 @@ impl PhysicsSubsystem {
         }
         for grid in surfaces.grids {
             physics.remove_entity(grid.entity);
+            // Made already, off the frame (#1889): only its body to add
+            let made = grid
+                .shape
+                .as_ref()
+                .and_then(|m| m.0.downcast_ref::<crate::rapier::prelude::SharedShape>());
+            if let Some(shape) = made {
+                physics.register_static_heightfield_shape(
+                    grid.entity,
+                    shape.clone(),
+                    [grid.width, grid.depth],
+                    grid.origin,
+                    grid.friction,
+                    grid.restitution,
+                );
+                continue;
+            }
             let field = StaticHeightfield {
                 columns: grid.columns,
                 rows: grid.rows,
@@ -224,19 +258,21 @@ impl Subsystem for PhysicsSubsystem {
                 };
                 physics.begin_frame(ratio);
             }
-            // A hull on a dynamic body foams with the velocity the solver
-            // gave it (#749); the renderer differences the rest's motion
-            Stage::MadeAssets if !self.capture => {
-                self.contact_velocities.clear();
-                if let Some(physics) = crate::of(ctx.resources) {
-                    for &id in ctx
-                        .world
-                        .entities_with_component(flint_geometry::components::OCEAN_CONTACT)
-                    {
-                        if let Some(v) = physics.dynamic_velocity(id) {
-                            self.contact_velocities.push((id, v));
-                        }
-                    }
+            // The bodies drawn between the frame's last step and the next
+            // (#1683), before the cameras that follow them blend by the
+            // same share (first-person's and the vehicle's, after physics
+            // in the order). A frame physics doesn't run (a paused state)
+            // draws them where the last one did.
+            Stage::View => {
+                let runs = ctx
+                    .policy
+                    .is_none_or(|p| p.runs(flint_runtime::state::PHYSICS));
+                if self.capture || !runs {
+                    return;
+                }
+                let alpha = ctx.clock.interpolation_alpha();
+                if let Some(physics) = of_mut(ctx.resources) {
+                    physics.draw_between_steps(ctx.world, alpha);
                 }
             }
             _ => {}
@@ -283,10 +319,6 @@ impl Subsystem for PhysicsSubsystem {
             physics.push(p.entity, p.push);
         }
         true
-    }
-
-    fn frame_inputs<'s>(&'s self, _ctx: &FrameCtx, inputs: &mut FrameInputs<'s>) {
-        inputs.contact_velocities = &self.contact_velocities;
     }
 
     /// A chunk's bodies: its mesh colliders' triangles first (#729), then
