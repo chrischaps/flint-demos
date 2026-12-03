@@ -86,11 +86,14 @@ pub struct Registry {
     settles: Vec<(&'static str, SettleScene)>,
     makers: Vec<(&'static str, &'static dyn AssetMaker)>,
     binders: Vec<(&'static str, BindScene)>,
+    growers: Vec<(&'static str, crate::bind::GrowOnGround)>,
     ground_readers: Vec<(&'static str, ReadGround)>,
     scene_reads: Vec<(&'static str, SceneRead)>,
     hud: Option<(&'static str, crate::hud::MakeHud)>,
     /// Each package's render feature's maker (ADR 0141, #1736).
     render_features: crate::render::RenderFeatures,
+    /// Each style package's styles and looks (ADR 0143 decision 5, #1915).
+    styles: crate::styles::PackageStyles,
     player_args: Vec<(&'static str, FlagGroup)>,
     /// Registration points, one value per Rust type (ADR 0137 section 4).
     points: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
@@ -219,6 +222,14 @@ impl Registry {
         self
     }
 
+    /// What a package grows on the scene's ground (`crate::bind`, #1742):
+    /// run after every scene binder, with the ground they made, in every
+    /// host that binds a scene.
+    pub fn ground_grower(&mut self, grow: crate::bind::GrowOnGround) -> &mut Self {
+        self.growers.push((self.current, grow));
+        self
+    }
+
     /// A package's ground for a scene no renderer binds (`crate::bind`,
     /// #1343): what its scene binder hands back, made with no GPU. The
     /// player asks it when it has no renderer (`flint playtest` without
@@ -234,6 +245,27 @@ impl Registry {
     /// once here; the command line's points carry the same list.
     pub fn render_feature(&mut self, make: flint_render::feature::MakeFeature) -> &mut Self {
         self.render_features.add(self.current, make);
+        self
+    }
+
+    /// A style (ADR 0143 decision 5, #1915): a descriptor the kernel's
+    /// style frame draws, put under every host's base style registry
+    /// before a scene binds, as this package's. A style package has no
+    /// render feature and no subsystem; its place in a chain is its
+    /// descriptor's `default_order`.
+    pub fn style(&mut self, style: &'static flint_render::stylize::StyleDescriptor) -> &mut Self {
+        // Its old flat keys and shading boil, known to the run from here,
+        // before any scene is read (ADR 0143 decision 4, #1955)
+        flint_render::stylize::note_known(style);
+        self.styles.add(self.current, style);
+        self
+    }
+
+    /// A look a style package brings (`name` and a `.look.toml`'s text):
+    /// found by name, as the engine's compiled-in looks are, in every host
+    /// that installs the package list's looks.
+    pub fn look(&mut self, name: &'static str, text: &'static str) -> &mut Self {
+        self.styles.add_look(self.current, name, text);
         self
     }
 
@@ -499,10 +531,17 @@ impl Registry {
         self.render_features.clone()
     }
 
+    /// Every style and look the packages registered, in order: what each
+    /// host puts under its base style registry (ADR 0143, #1915). The
+    /// command line's points carry the same.
+    pub fn styles(&self) -> crate::styles::PackageStyles {
+        self.styles.clone()
+    }
+
     /// Every scene binder, each with its package, in the order registered:
     /// what a host without this registry is handed (the scene viewer).
     pub fn scene_binders(&self) -> SceneBinders {
-        SceneBinders(self.binders.clone())
+        SceneBinders(self.binders.clone(), self.growers.clone())
     }
 
     /// Run the scene binders of the packages `packages` lets in on `ctx`
@@ -512,7 +551,12 @@ impl Registry {
         packages: Option<&InUse>,
         ctx: &mut crate::bind::BindCtx,
     ) -> Option<crate::bind::SceneGround> {
-        crate::bind::bind_with(self.binders.iter().copied(), packages, ctx)
+        crate::bind::bind_with(
+            self.binders.iter().copied(),
+            self.growers.iter().copied(),
+            packages,
+            ctx,
+        )
     }
 
     /// Ask the ground readers of the packages `packages` lets in (`None`:
@@ -581,6 +625,54 @@ mod tests {
         _: &flint_render::feature::FeatureCx,
     ) -> Box<dyn flint_render::feature::RenderFeature> {
         unreachable!("the test makes none")
+    }
+
+    fn no_pass(
+        _: &flint_render::stylize::StyleDevice,
+    ) -> Box<dyn flint_render::stylize::StylePass> {
+        unreachable!("the test builds none")
+    }
+
+    static TOY_STYLE: flint_render::stylize::StyleDescriptor =
+        flint_render::stylize::StyleDescriptor::new(
+            "utest_pkg_style",
+            "Toy",
+            flint_render::stylize::StyleStage::Display,
+            no_pass,
+        )
+        .default_order(6.0);
+
+    /// A style package's style (#1915): registered as its package's, in
+    /// every base a host makes from the list, and left out (and named as
+    /// left out) when `[packages]` leaves its package out.
+    #[test]
+    fn a_style_belongs_to_its_package_and_every_base_holds_it() {
+        let a = Named("toy", |r| {
+            r.style(&TOY_STYLE)
+                .look("utest_toy_look", "[look]\nname = \"utest_toy_look\"\n");
+        });
+        let registry = Registry::of(&[&a]);
+        let styles = registry.styles();
+        assert_eq!(styles.packages(), ["toy"]);
+        let base = styles.base(None);
+        assert_eq!(base.package_of("utest_pkg_style"), Some("toy"));
+        assert!(base.is_game_style("utest_pkg_style"));
+        assert!(
+            base.find("mask_view").is_some(),
+            "the kernel's styles under it"
+        );
+
+        let mut points = crate::cli::Points::new();
+        points.insert(registry.styles());
+        let from_points = crate::styles::PackageStyles::of_points(&points).base(None);
+        assert!(from_points.find("utest_pkg_style").is_some());
+
+        let mut out = base.clone();
+        out.leave_out_packages(|p| p == "toy");
+        assert!(out.find("utest_pkg_style").is_none());
+        let why = out.missing("utest_pkg_style").expect("named as left out");
+        assert!(why.contains("the `toy` package's style"), "{why}");
+        assert!(Registry::default().styles().is_empty());
     }
 
     /// A render feature's maker belongs to its package, in registration

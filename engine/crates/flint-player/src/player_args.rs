@@ -486,6 +486,10 @@ fn start(args: PlayerArgs, bundle: Option<&Path>) -> Result<()> {
 
     app.awaiting_window();
     event_loop.run_app(&mut app)?;
+    // DX12's compiled shaders on disk before the process ends (#1355): a
+    // short run (`--exit-after`, a capture's take) exits soon after its
+    // pipelines are built, while their files are still being written
+    flint_render::dxil_cache::flush(std::time::Duration::from_secs(5));
     // A failed start or a screenshot that never reached the disk exits
     // non-zero, never as a clean run (#639), as does a script error under
     // --strict-scripts (#693) or a hitch gate (#1079).
@@ -601,10 +605,13 @@ impl PlayerArgs {
         let styles = if !args.styles.is_empty() || args.look.is_some() {
             crate::load_user_styles(&scene)
         } else {
-            flint_render::stylize::StyleRegistry::new()
+            crate::packages::base_styles(None)
         };
         flint_render::stylize::check_style_specs(&args.styles, &styles)
             .map_err(anyhow::Error::msg)?;
+        // A look of a package `[packages]` leaves out is refused naming the
+        // package (#2017): `--look` here, the scene's own `look` below
+        crate::packages::leave_out_looks(Path::new(&scene), &schema_dirs);
         if let Some(name) = &args.look {
             let look = flint_render::look::find(name, &scene)
                 .map_err(|e| anyhow::anyhow!("--look: {e}"))?;

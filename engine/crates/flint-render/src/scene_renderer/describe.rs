@@ -51,7 +51,7 @@ impl SceneRenderer {
     ) -> Option<FrameDescription> {
         let log = *self.frame_log.take()?;
         // Each render feature's section: its input and its state (#1737)
-        let features = self.describe_features();
+        let features = self.describe_features(world);
         let mut names = Namer {
             world,
             meshes: self.mesh_cache.names_by_buffer(),
@@ -154,7 +154,10 @@ impl SceneRenderer {
                 post_process,
                 styles,
                 gpu_frame_ms: None,
+                gpu_timestamps_unavailable: None,
                 capturing: false,
+                // A knobbed frame says so, whoever captured it (#1412)
+                pass_knobs: self.pass_knobs().map(|k| k.describe()),
             },
             stats,
             lights: fc::LightsDescription {
@@ -247,7 +250,8 @@ impl SceneRenderer {
                 out.push(fc::target("fog_veil_behind", &v.behind));
                 out.push(fc::target("fog_veil", &v.veil));
             }
-            for t in r.styles.entries() {
+            // The stage's hand-offs and the styles' own, by name (#1912)
+            for t in self.style_target_entries() {
                 out.push(TargetDescription {
                     id: t.name.to_string(),
                     format: format!("{:?}", t.format),
@@ -280,11 +284,11 @@ impl SceneRenderer {
             out.push(fc::target("overdraw_count", count));
             out.push(fc::target("overdraw", heat));
         }
-        if let Some((t, _)) = &self.water.grab.color {
-            out.push(fc::target("ocean_grab_color", t));
-        }
-        if let Some((t, _)) = &self.water.grab.depth {
-            out.push(fc::target("ocean_grab_depth", t));
+        // What the render features wrote (#1741: the ocean's grab copies)
+        for f in &self.features.list {
+            for (id, t) in f.targets() {
+                out.push(fc::target(id, &t));
+            }
         }
         out
     }
@@ -323,52 +327,49 @@ impl SceneRenderer {
             }
             // What the main pass draws between the list's layers
             match slot {
-                Slot::Grass if self.grass.drawing && self.pipelines.grass.is_some() => {
-                    let grass = self.extra_draw("Grass", "grass", self.grass.instance_count);
-                    if self.draws.grass_cut() {
-                        let mut grass = grass;
-                        grass.draw.culled = Some("past the draw limit".into());
-                        pass.culled.push(grass);
-                    } else {
-                        pass.draws.push(grass);
-                    }
-                }
-                Slot::Sprites if self.pipelines.sprite2d.is_some() => {
-                    let drawn = self.draws.sprites_drawn();
-                    for (i, batch) in self.sprite2d_batches.iter().enumerate() {
-                        let mut d =
-                            self.extra_draw("Sprite batch", "sprite2d", batch.instance_count);
-                        d.draw.triangles = batch.instance_count * 2;
+                // A feature's draws at a band that lists them (#1665: the
+                // sprite package's batches; #1742: the grass package's
+                // blades), each a draw of the pass
+                Slot::Placed { .. } if self.features.lists(slot) => {
+                    let drawn = self.draws.placed_drawn(slot);
+                    let mut i = 0;
+                    self.features.listed_at(slot, |l| {
+                        let mut d = self.extra_draw(l.what, l.pipeline, l.instances);
+                        d.draw.triangles = l.triangles;
                         if i < drawn {
                             pass.draws.push(d);
                         } else {
                             d.draw.culled = Some("past the draw limit".into());
                             pass.culled.push(d);
                         }
+                        i += 1;
+                    });
+                }
+                // A feature's draw at a band that is no item and lists none:
+                // the pass's `also`; nothing for a place idle this frame
+                // (#1742)
+                Slot::Placed { feature, band } => {
+                    let place = crate::feature::Place::Scene(band);
+                    let f = &self.features.list[feature as usize];
+                    if matches!(f.records(place), crate::feature::Records::Idle(_)) {
+                        continue;
+                    }
+                    if f.draws_at(place) {
+                        placed.extend(
+                            self.features
+                                .places
+                                .iter()
+                                .filter(|p| p.feature == feature && p.place == place)
+                                .map(|p| p.label),
+                        );
                     }
                 }
-                // A feature's draw at a band that is no item: the pass's `also`
-                Slot::Placed { feature, band } => {
-                    placed.extend(
-                        self.features
-                            .places
-                            .iter()
-                            .filter(|p| {
-                                p.feature == feature
-                                    && p.place == crate::feature::Place::Scene(band)
-                            })
-                            .map(|p| p.label),
-                    );
-                }
-                Slot::Grass | Slot::Sprites | Slot::Water | Slot::Layer(_) | Slot::Kind(_) => {}
+                Slot::Layer(_) | Slot::Kind(_) => {}
             }
         }
         let mut also = vec!["Sky"];
         if self.debug_state.mode == DebugMode::WireframeOnly {
             also.push("Wireframe");
-        }
-        if self.water_active() {
-            also.push("Water");
         }
         if self.grid_draw.is_some() {
             also.push("Grid");
@@ -402,7 +403,7 @@ impl SceneRenderer {
         }
         let lod = match &item.draw {
             Draw::Static(d) => d.lod,
-            Draw::Skinned(_) | Draw::Echo(_) | Draw::Billboard(_) | Draw::Feature(_) => None,
+            Draw::Billboard(_) | Draw::Feature(_) => None,
         };
         let Some(lod) = lod else {
             return Some("lod");
@@ -419,7 +420,9 @@ impl SceneRenderer {
         culled: Option<&str>,
         pipeline: &str,
     ) -> LoggedDraw {
-        let key = |b: &Arc<wgpu::Buffer>| Some(Arc::as_ptr(b) as usize);
+        fn key<T>(b: &Arc<T>) -> Option<usize> {
+            Some(Arc::as_ptr(b) as usize)
+        }
         let material = |m: &Arc<MaterialBuffer>| Some(Arc::as_ptr(m) as usize);
         let (mesh_key, material_key, triangles, instances, double_sided, mesh) = match &item.draw {
             Draw::Static(d) => (
@@ -430,27 +433,11 @@ impl SceneRenderer {
                 d.double_sided,
                 None,
             ),
-            Draw::Skinned(d) => (
-                key(&d.vertex_buffer),
-                material(&d.material_buffer),
-                d.index_count / 3,
-                1,
-                d.double_sided,
-                None,
-            ),
-            Draw::Echo(d) => (
-                key(&d.vertex_buffer),
-                material(&d.material_buffer),
-                d.index_count / 3,
-                1,
-                false,
-                None,
-            ),
             Draw::Billboard(_) => (None, None, 2, 1, false, Some("billboard quad".to_string())),
             Draw::Feature(d) => match &d.mesh {
                 Some(m) => (
                     key(&m.vertex),
-                    None,
+                    m.kept.as_ref().and_then(|k| material(&k.material)),
                     m.index_count / 3,
                     1,
                     m.double_sided,
@@ -492,7 +479,7 @@ impl SceneRenderer {
         }
     }
 
-    /// A draw that isn't a list item (grass, a 2D sprite batch).
+    /// A draw that isn't a list item (a feature's listed draw).
     fn extra_draw(&self, kind: &str, pipeline: &str, instances: u32) -> LoggedDraw {
         LoggedDraw {
             entity: None,
