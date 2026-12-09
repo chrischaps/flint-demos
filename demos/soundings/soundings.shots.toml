@@ -1,0 +1,135 @@
+# Soundings on film: each station clean (no words, no flight in), and the
+# whole tour as it autoplays with its words.
+#
+#   flint capture demos/soundings/soundings.shots.toml --encode mp4                    # every shot
+#   flint capture demos/soundings/soundings.shots.toml --shot 06_carillon --shot tour   # some
+#
+# A take's lamps and meters are the mixer's readings, so the mixer has to be
+# on the film's clock. A stepped run mixes on game time and keeps the mix
+# (Flint#2067): each take is its frames, a sound.wav beside them, and with
+# --encode an mp4 holding both; --verify films each twice and compares the
+# frames and the samples. points_wide lays the HUD out 1280 points across
+# whatever the take's pixels (Flint#2100).
+#
+# Takes land in captures/soundings/<shot>/ (gitignored). The list sits
+# beside the scene: a scene path with .. in it loses its project.
+
+[capture]
+title = "Soundings"
+fps = 30
+width = 1920
+height = 1080
+points_wide = 1280
+out = "../../captures/soundings"
+
+[[shot]]
+id = "tour"
+scene = "soundings.scene.toml"
+seconds = 240.0
+notes = "The whole tour, autoplaying, with its words"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/tour.timeline.json"]
+
+[[shot]]
+id = "01_soundings"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "Steering by ear, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/01_soundings.timeline.json"]
+
+[[shot]]
+id = "02_source"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "A sound has a place, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/02_source.timeline.json"]
+
+[[shot]]
+id = "03_rolloff"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "How far it carries, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/03_rolloff.timeline.json"]
+
+[[shot]]
+id = "04_ears"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "Left and right, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/04_ears.timeline.json"]
+
+[[shot]]
+id = "05_passing"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "Going past, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/05_passing.timeline.json"]
+
+[[shot]]
+id = "06_carillon"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "One sample, a whole scale, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/06_carillon.timeline.json"]
+
+[[shot]]
+id = "07_loops"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "Loops, fades and a queue, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/07_loops.timeline.json"]
+
+[[shot]]
+id = "08_pitch"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "Speed heard as pitch, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/08_pitch.timeline.json"]
+
+[[shot]]
+id = "09_buses"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "A mixer in a table, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/09_buses.timeline.json"]
+
+[[shot]]
+id = "10_duck"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "Making room, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/10_duck.timeline.json"]
+
+[[shot]]
+id = "11_lowpass"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "Something in between, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/11_lowpass.timeline.json"]
+
+[[shot]]
+id = "12_room"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "Stone, and the far shore, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/12_room.timeline.json"]
+
+[[shot]]
+id = "13_triggers"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "Sounds without a script, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/13_triggers.timeline.json"]
+
+[[shot]]
+id = "14_clock"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "The sound's own clock, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/14_clock.timeline.json"]
+
+[[shot]]
+id = "15_bench"
+scene = "soundings.scene.toml"
+seconds = 16.0
+notes = "The bench, clean"
+args = ["--expression-timeline", "demos/soundings/shots/timelines/15_bench.timeline.json"]

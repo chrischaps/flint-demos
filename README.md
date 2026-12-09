@@ -14,6 +14,7 @@ frame is drawn live by the engine.
 | [The Luminarium](demos/luminarium/README.md) | A hall of PBR stone, wood and tile under many coloured lights and cascaded shadows, to walk through. |
 | [Murmuration](demos/murmuration/README.md) | A night garden of particle effects round a flock of four thousand motes, shown round in twelve stations, a live bench among them. The particles package's showcase. |
 | [Cascade](demos/cascade/README.md) | A stone hall round a marble machine that plays itself, shown round in thirteen stations or walked: bodies, shapes, bounce and friction, joints and motors, layers, rays, paths, and a live bench. The physics package's showcase. |
+| [Soundings](demos/soundings/README.md) | A stone mole in sea fog where every light is a sound and every meter is the mixer's own reading: bell buoys, a horn across the water and its echo, a cutter going past, and a tide organ in its chamber, shown round in fifteen stations or walked. Placed sounds, rolloff, left and right, Doppler, pitch, loops and fades, a scene's own buses, a duck, low-passes, reverb and echo, triggers, the mixer's clock, and a live bench. The audio package's showcase. |
 
 `demos/index.toml` lists them with a topic and a line each.
 
@@ -21,8 +22,9 @@ frame is drawn live by the engine.
 
 Every demo plays on [play.chaps.dev](https://play.chaps.dev/), on
 WebAssembly and WebGPU: `?game=plaintext`, `kindling`, `understudy`,
-`relief`, `luminarium` or `murmuration`. Flint's site lists each in its
-`tools/play-site/games.toml` as one scene of this repo at a pinned commit
+`relief`, `luminarium`, `murmuration` or `soundings`. The site
+([chrischaps/play.chaps.dev](https://github.com/chrischaps/play.chaps.dev))
+lists each in its `games.toml` as one scene of this repo at a pinned commit
 (Flint#1803), packed with what it reaches and nothing else, so a demo's
 bundle is its own folder plus the engine's schemas. Its card's picture is
 `web/poster.jpg` beside the scene.
