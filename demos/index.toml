@@ -42,6 +42,11 @@ topic = "place"
 purpose = "Cascade: a hall of physics round a marble machine that plays itself, thirteen stations (bodies, shapes, bounce and grip, dominoes, joints, a wrecking ball, motors, layers, rays, paths, a live bench) or walked"
 
 [[example]]
+scene = "soundings/soundings.scene.toml"
+topic = "place"
+purpose = "Soundings: a mole in sea fog where every light is a sound and every meter is the mixer's own reading, fifteen stations of the audio package (placed sources, rolloff, left and right, Doppler, pitch, loops and fades, a scene's buses, a duck, low-passes, reverb and echo, triggers, the mixer's clock, a live bench) or walked"
+
+[[example]]
 scene = "relief/strata/1_perlin.scene.toml"
 topic = "bench"
 purpose = "Relief's recipe after height layer 1, the bones: perlin hills"

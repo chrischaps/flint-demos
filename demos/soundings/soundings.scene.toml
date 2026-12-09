@@ -1,0 +1,6217 @@
+# Soundings: the audio package's mole in the fog. Written by
+# tools/build_scene.py, which places the eleven exhibits on their ring; edit
+# that and run it again. The sounds are tools/sounds.py's (audio/), the tour
+# is tour.toml, the director scripts/soundings.rhai.
+
+[scene]
+name = "Soundings"
+version = "1.0"
+description = "A stone mole in sea fog at blue hour, where every sound is also a light: bell buoys, a tide organ and eleven exhibits, each one thing the audio package does"
+input_config = "soundings.input.toml"
+
+[camera]
+position = [0.0, 7.0, 30.0]
+target = [0.0, 2.5, 0.0]
+fov = 50.0
+
+[environment]
+ambient_sky = [0.13, 0.17, 0.26]
+ambient_ground = [0.04, 0.05, 0.07]
+
+[post_process]
+exposure = 1.0
+bloom_enabled = true
+bloom_threshold = 0.85
+bloom_intensity = 0.16
+ssao_enabled = true
+vignette_enabled = true
+vignette_intensity = 0.38
+fog_enabled = true
+fog_color = [0.050, 0.075, 0.120]
+fog_density = 0.016
+fog_start = 6.0
+fog_end = 240.0
+
+# The mixer's buses (ADR 0144), laid over the engine's own sfx and music
+# while this scene is loaded and taken off when it goes, so no other demo
+# carries them. The harbour's placed sounds are on world, with the weather,
+# the bells and the far shore as its children; the signal lamp calls on
+# signal. The desk (station 9) draws this tree from audio_buses().
+[audio.buses.world]
+
+[audio.buses.weather]
+parent = "world"
+
+[audio.buses.bells]
+parent = "world"
+
+# What comes back off the far shore: a bus that is all echo. The horn and a
+# clap are sent to it (play_sound's `send`), 1.3 s being 220 m there and back.
+[audio.buses.shore]
+parent = "world"
+echo = { time = 1.3, feedback = 0.35, mix = 1.0 }
+
+[audio.buses.signal]
+
+# The engine's music bus, as this scene wants it: the tide organ sounds in a
+# chamber under the deck (a reverb, turned all the way down until the
+# director turns it up with set_bus_reverb), and it ducks 12 dB under a call.
+[audio.buses.music]
+reverb = { mix = 0.0, feedback = 0.9, damping = 0.3 }
+duck = { under = "signal", by_db = -12, attack = 0.08, release = 0.8 }
+
+# Blue hour: the sun gone under the fog bank in the west, what is left of
+# its light coming down cold from the whole sky
+[entities.sky.sky]
+zenith_color = [0.012, 0.024, 0.060, 1.0]
+horizon_color = [0.045, 0.068, 0.110, 1.0]
+haze_color = [0.050, 0.075, 0.120, 0.8]
+cloud_tint = [0.06, 0.08, 0.125, 0.7]
+cloud_coverage = 0.75
+star_opacity = 0.15
+sun_disc_size = 0.0
+sun_glow = 0.15
+
+[entities.afterglow.light]
+type = "directional"
+direction = [-0.62, 0.48, 0.42]
+color = [0.48, 0.60, 0.92]
+intensity = 0.8
+
+# The sea: a low swell, dark, its foam faintly alight where it breaks on the stone
+[entities.sea.ocean]
+amplitude = 0.42
+wavelength_min = 1.5
+wavelength_max = 26.0
+choppiness = 0.55
+wind_speed = 5.0
+fetch_km = 20.0
+direction_deg = 200.0
+deep_color = [0.010, 0.030, 0.055, 1.0]
+shallow_color = [0.030, 0.085, 0.12, 1.0]
+foam_color = [0.50, 0.62, 0.70, 1.0]
+sss_color = [0.03, 0.22, 0.24, 1.0]
+foam_glow = 0.35
+foam_glow_color = [0.25, 0.85, 0.75, 1.0]
+specular_strength = 0.35
+turbidity = 0.6
+sky_reflection_strength = 0.5
+shore_foam_width = 0.7
+shore_foam_reach = 2.0
+shore_foam_strength = 0.7
+shore_foam_color = [0.55, 0.70, 0.78, 1.0]
+
+# The director: the tour, every sound a script plays, every lamp
+[entities.director]
+[entities.director.script]
+source = "soundings.rhai"
+
+# Who you walk as (Tab): the first-person package's player. It stands still
+# until then: the director gives it its speed, its jump and its mouse on a
+# walk (tour.toml's [walk]) and takes them back on the tour. The ears are on
+# the camera all the while (set_listener_to_camera, Flint#2098), so a station
+# is heard from where it is seen, not from where the walker waits.
+[entities.walker]
+archetype = "player"
+[entities.walker.transform]
+
+position = [0.0, 2.5, 7.0]
+[entities.walker.character_controller]
+move_speed = 0.0
+jump_force = 0.0
+look_sensitivity = 0.0
+start_yaw = 180.0
+
+# The swell against the stone: a sound with no place (spatial = false), on
+# the weather bus, playing under everything
+[entities.sea_bed]
+[entities.sea_bed.audio_source]
+file = "audio/sea.wav"
+loop = true
+spatial = false
+volume = 0.0
+bus = "weather"
+
+# The mole: a round head of stone standing in the sea
+[entities.mole]
+archetype = "furniture"
+[entities.mole.transform]
+position = [0.0, -1.4, 0.0]
+[entities.mole.bounds]
+min = [-17.5, -3.0, -17.5]
+max = [17.5, 3.0, 17.5]
+shape = "cylinder"
+[entities.mole.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.42
+metallic = 0.0
+[entities.mole.collider]
+shape = "cylinder"
+size = [35.0, 6.0, 35.0]
+friction = 0.8
+[entities.mole.rigidbody]
+body_type = "static"
+
+[entities.mole_inlay]
+archetype = "furniture"
+[entities.mole_inlay.transform]
+position = [0.0, 1.604, 0.0]
+[entities.mole_inlay.bounds]
+min = [-10.2, -0.006, -10.2]
+max = [10.2, 0.006, 10.2]
+shape = "cylinder"
+[entities.mole_inlay.material]
+color = [0.1, 0.105, 0.125, 1.0]
+roughness = 0.32
+metallic = 0.0
+cast_shadows = false
+
+[entities.mole_kerb]
+archetype = "furniture"
+[entities.mole_kerb.transform]
+position = [0.0, 1.606, 0.0]
+[entities.mole_kerb.bounds]
+min = [-4.5, -0.01, -4.5]
+max = [4.5, 0.01, 4.5]
+shape = "cylinder"
+[entities.mole_kerb.material]
+color = [0.2, 0.21, 0.24, 1.0]
+roughness = 0.3
+metallic = 0.0
+cast_shadows = false
+
+[entities.bollard_00]
+archetype = "furniture"
+[entities.bollard_00.transform]
+position = [2.4122, 1.88, 16.7775]
+[entities.bollard_00.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_00.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_00_cap]
+archetype = "furniture"
+[entities.bollard_00_cap.transform]
+position = [2.4122, 2.18, 16.7775]
+[entities.bollard_00_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_00_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_01]
+archetype = "furniture"
+[entities.bollard_01.transform]
+position = [7.0413, 1.88, 15.4183]
+[entities.bollard_01.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_01.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_01_cap]
+archetype = "furniture"
+[entities.bollard_01_cap.transform]
+position = [7.0413, 2.18, 15.4183]
+[entities.bollard_01_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_01_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_02]
+archetype = "furniture"
+[entities.bollard_02.transform]
+position = [11.0999, 1.88, 12.81]
+[entities.bollard_02.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_02.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_02_cap]
+archetype = "furniture"
+[entities.bollard_02_cap.transform]
+position = [11.0999, 2.18, 12.81]
+[entities.bollard_02_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_02_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_03]
+archetype = "furniture"
+[entities.bollard_03.transform]
+position = [14.2592, 1.88, 9.1639]
+[entities.bollard_03.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_03.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_03_cap]
+archetype = "furniture"
+[entities.bollard_03_cap.transform]
+position = [14.2592, 2.18, 9.1639]
+[entities.bollard_03_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_03_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_04]
+archetype = "furniture"
+[entities.bollard_04.transform]
+position = [16.2634, 1.88, 4.7754]
+[entities.bollard_04.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_04.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_04_cap]
+archetype = "furniture"
+[entities.bollard_04_cap.transform]
+position = [16.2634, 2.18, 4.7754]
+[entities.bollard_04_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_04_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_05]
+archetype = "furniture"
+[entities.bollard_05.transform]
+position = [16.95, 1.88, 0.0]
+[entities.bollard_05.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_05.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_05_cap]
+archetype = "furniture"
+[entities.bollard_05_cap.transform]
+position = [16.95, 2.18, 0.0]
+[entities.bollard_05_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_05_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_06]
+archetype = "furniture"
+[entities.bollard_06.transform]
+position = [16.2634, 1.88, -4.7754]
+[entities.bollard_06.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_06.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_06_cap]
+archetype = "furniture"
+[entities.bollard_06_cap.transform]
+position = [16.2634, 2.18, -4.7754]
+[entities.bollard_06_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_06_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_07]
+archetype = "furniture"
+[entities.bollard_07.transform]
+position = [14.2592, 1.88, -9.1639]
+[entities.bollard_07.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_07.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_07_cap]
+archetype = "furniture"
+[entities.bollard_07_cap.transform]
+position = [14.2592, 2.18, -9.1639]
+[entities.bollard_07_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_07_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_08]
+archetype = "furniture"
+[entities.bollard_08.transform]
+position = [11.0999, 1.88, -12.81]
+[entities.bollard_08.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_08.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_08_cap]
+archetype = "furniture"
+[entities.bollard_08_cap.transform]
+position = [11.0999, 2.18, -12.81]
+[entities.bollard_08_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_08_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_09]
+archetype = "furniture"
+[entities.bollard_09.transform]
+position = [7.0413, 1.88, -15.4183]
+[entities.bollard_09.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_09.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_09_cap]
+archetype = "furniture"
+[entities.bollard_09_cap.transform]
+position = [7.0413, 2.18, -15.4183]
+[entities.bollard_09_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_09_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_10]
+archetype = "furniture"
+[entities.bollard_10.transform]
+position = [2.4122, 1.88, -16.7775]
+[entities.bollard_10.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_10.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_10_cap]
+archetype = "furniture"
+[entities.bollard_10_cap.transform]
+position = [2.4122, 2.18, -16.7775]
+[entities.bollard_10_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_10_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_11]
+archetype = "furniture"
+[entities.bollard_11.transform]
+position = [-2.4122, 1.88, -16.7775]
+[entities.bollard_11.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_11.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_11_cap]
+archetype = "furniture"
+[entities.bollard_11_cap.transform]
+position = [-2.4122, 2.18, -16.7775]
+[entities.bollard_11_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_11_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_12]
+archetype = "furniture"
+[entities.bollard_12.transform]
+position = [-7.0413, 1.88, -15.4183]
+[entities.bollard_12.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_12.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_12_cap]
+archetype = "furniture"
+[entities.bollard_12_cap.transform]
+position = [-7.0413, 2.18, -15.4183]
+[entities.bollard_12_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_12_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_13]
+archetype = "furniture"
+[entities.bollard_13.transform]
+position = [-11.0999, 1.88, -12.81]
+[entities.bollard_13.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_13.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_13_cap]
+archetype = "furniture"
+[entities.bollard_13_cap.transform]
+position = [-11.0999, 2.18, -12.81]
+[entities.bollard_13_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_13_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_14]
+archetype = "furniture"
+[entities.bollard_14.transform]
+position = [-14.2592, 1.88, -9.1639]
+[entities.bollard_14.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_14.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_14_cap]
+archetype = "furniture"
+[entities.bollard_14_cap.transform]
+position = [-14.2592, 2.18, -9.1639]
+[entities.bollard_14_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_14_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_15]
+archetype = "furniture"
+[entities.bollard_15.transform]
+position = [-16.2634, 1.88, -4.7754]
+[entities.bollard_15.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_15.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_15_cap]
+archetype = "furniture"
+[entities.bollard_15_cap.transform]
+position = [-16.2634, 2.18, -4.7754]
+[entities.bollard_15_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_15_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_16]
+archetype = "furniture"
+[entities.bollard_16.transform]
+position = [-16.95, 1.88, -0.0]
+[entities.bollard_16.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_16.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_16_cap]
+archetype = "furniture"
+[entities.bollard_16_cap.transform]
+position = [-16.95, 2.18, -0.0]
+[entities.bollard_16_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_16_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_17]
+archetype = "furniture"
+[entities.bollard_17.transform]
+position = [-16.2634, 1.88, 4.7754]
+[entities.bollard_17.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_17.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_17_cap]
+archetype = "furniture"
+[entities.bollard_17_cap.transform]
+position = [-16.2634, 2.18, 4.7754]
+[entities.bollard_17_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_17_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_18]
+archetype = "furniture"
+[entities.bollard_18.transform]
+position = [-14.2592, 1.88, 9.1639]
+[entities.bollard_18.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_18.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_18_cap]
+archetype = "furniture"
+[entities.bollard_18_cap.transform]
+position = [-14.2592, 2.18, 9.1639]
+[entities.bollard_18_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_18_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_19]
+archetype = "furniture"
+[entities.bollard_19.transform]
+position = [-11.0999, 1.88, 12.81]
+[entities.bollard_19.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_19.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_19_cap]
+archetype = "furniture"
+[entities.bollard_19_cap.transform]
+position = [-11.0999, 2.18, 12.81]
+[entities.bollard_19_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_19_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_20]
+archetype = "furniture"
+[entities.bollard_20.transform]
+position = [-7.0413, 1.88, 15.4183]
+[entities.bollard_20.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_20.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_20_cap]
+archetype = "furniture"
+[entities.bollard_20_cap.transform]
+position = [-7.0413, 2.18, 15.4183]
+[entities.bollard_20_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_20_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.bollard_21]
+archetype = "furniture"
+[entities.bollard_21.transform]
+position = [-2.4122, 1.88, 16.7775]
+[entities.bollard_21.bounds]
+min = [-0.17, -0.28, -0.17]
+max = [0.17, 0.28, 0.17]
+shape = "cylinder"
+[entities.bollard_21.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bollard_21_cap]
+archetype = "furniture"
+[entities.bollard_21_cap.transform]
+position = [-2.4122, 2.18, 16.7775]
+[entities.bollard_21_cap.bounds]
+min = [-0.21, -0.07, -0.21]
+max = [0.21, 0.07, 0.21]
+shape = "sphere"
+[entities.bollard_21_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.4
+metallic = 0.8
+
+[entities.rose_00]
+archetype = "furniture"
+[entities.rose_00.transform]
+position = [0.0, 1.608, 6.3]
+rotation = [0.0, 0.0, 0.0]
+[entities.rose_00.bounds]
+min = [-0.045, -0.006, -1.7]
+max = [0.045, 0.006, 1.7]
+[entities.rose_00.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_01]
+archetype = "furniture"
+[entities.rose_01.transform]
+position = [1.99, 1.608, 4.8042]
+rotation = [0.0, 22.5, 0.0]
+[entities.rose_01.bounds]
+min = [-0.045, -0.006, -0.6]
+max = [0.045, 0.006, 0.6]
+[entities.rose_01.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_02]
+archetype = "furniture"
+[entities.rose_02.transform]
+position = [4.0305, 1.608, 4.0305]
+rotation = [0.0, 45.0, 0.0]
+[entities.rose_02.bounds]
+min = [-0.045, -0.006, -1.1]
+max = [0.045, 0.006, 1.1]
+[entities.rose_02.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_03]
+archetype = "furniture"
+[entities.rose_03.transform]
+position = [4.8042, 1.608, 1.99]
+rotation = [0.0, 67.5, 0.0]
+[entities.rose_03.bounds]
+min = [-0.045, -0.006, -0.6]
+max = [0.045, 0.006, 0.6]
+[entities.rose_03.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_04]
+archetype = "furniture"
+[entities.rose_04.transform]
+position = [6.3, 1.608, 0.0]
+rotation = [0.0, 90.0, 0.0]
+[entities.rose_04.bounds]
+min = [-0.045, -0.006, -1.7]
+max = [0.045, 0.006, 1.7]
+[entities.rose_04.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_05]
+archetype = "furniture"
+[entities.rose_05.transform]
+position = [4.8042, 1.608, -1.99]
+rotation = [0.0, 112.5, 0.0]
+[entities.rose_05.bounds]
+min = [-0.045, -0.006, -0.6]
+max = [0.045, 0.006, 0.6]
+[entities.rose_05.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_06]
+archetype = "furniture"
+[entities.rose_06.transform]
+position = [4.0305, 1.608, -4.0305]
+rotation = [0.0, 135.0, 0.0]
+[entities.rose_06.bounds]
+min = [-0.045, -0.006, -1.1]
+max = [0.045, 0.006, 1.1]
+[entities.rose_06.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_07]
+archetype = "furniture"
+[entities.rose_07.transform]
+position = [1.99, 1.608, -4.8042]
+rotation = [0.0, 157.5, 0.0]
+[entities.rose_07.bounds]
+min = [-0.045, -0.006, -0.6]
+max = [0.045, 0.006, 0.6]
+[entities.rose_07.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_08]
+archetype = "furniture"
+[entities.rose_08.transform]
+position = [0.0, 1.608, -6.3]
+rotation = [0.0, 180.0, 0.0]
+[entities.rose_08.bounds]
+min = [-0.045, -0.006, -1.7]
+max = [0.045, 0.006, 1.7]
+[entities.rose_08.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_09]
+archetype = "furniture"
+[entities.rose_09.transform]
+position = [-1.99, 1.608, -4.8042]
+rotation = [0.0, 202.5, 0.0]
+[entities.rose_09.bounds]
+min = [-0.045, -0.006, -0.6]
+max = [0.045, 0.006, 0.6]
+[entities.rose_09.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_10]
+archetype = "furniture"
+[entities.rose_10.transform]
+position = [-4.0305, 1.608, -4.0305]
+rotation = [0.0, 225.0, 0.0]
+[entities.rose_10.bounds]
+min = [-0.045, -0.006, -1.1]
+max = [0.045, 0.006, 1.1]
+[entities.rose_10.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_11]
+archetype = "furniture"
+[entities.rose_11.transform]
+position = [-4.8042, 1.608, -1.99]
+rotation = [0.0, 247.5, 0.0]
+[entities.rose_11.bounds]
+min = [-0.045, -0.006, -0.6]
+max = [0.045, 0.006, 0.6]
+[entities.rose_11.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_12]
+archetype = "furniture"
+[entities.rose_12.transform]
+position = [-6.3, 1.608, -0.0]
+rotation = [0.0, 270.0, 0.0]
+[entities.rose_12.bounds]
+min = [-0.045, -0.006, -1.7]
+max = [0.045, 0.006, 1.7]
+[entities.rose_12.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_13]
+archetype = "furniture"
+[entities.rose_13.transform]
+position = [-4.8042, 1.608, 1.99]
+rotation = [0.0, 292.5, 0.0]
+[entities.rose_13.bounds]
+min = [-0.045, -0.006, -0.6]
+max = [0.045, 0.006, 0.6]
+[entities.rose_13.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_14]
+archetype = "furniture"
+[entities.rose_14.transform]
+position = [-4.0305, 1.608, 4.0305]
+rotation = [0.0, 315.0, 0.0]
+[entities.rose_14.bounds]
+min = [-0.045, -0.006, -1.1]
+max = [0.045, 0.006, 1.1]
+[entities.rose_14.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+[entities.rose_15]
+archetype = "furniture"
+[entities.rose_15.transform]
+position = [-1.99, 1.608, 4.8042]
+rotation = [0.0, 337.5, 0.0]
+[entities.rose_15.bounds]
+min = [-0.045, -0.006, -0.6]
+max = [0.045, 0.006, 0.6]
+[entities.rose_15.material]
+color = [0.42, 0.43, 0.46, 1.0]
+roughness = 0.35
+metallic = 0.0
+cast_shadows = false
+
+# ---------------------------------------------------------------------------
+#  The tide organ: twelve pipes round a lantern. The music is its one
+#  audio_source, on the music bus; the pipes glow with it.
+# ---------------------------------------------------------------------------
+
+[entities.organ_dais]
+archetype = "furniture"
+[entities.organ_dais.transform]
+position = [0.0, 1.74, 0.0]
+[entities.organ_dais.bounds]
+min = [-2.6, -0.14, -2.6]
+max = [2.6, 0.14, 2.6]
+shape = "cylinder"
+[entities.organ_dais.material]
+color = [0.11, 0.115, 0.135, 1.0]
+roughness = 0.4
+metallic = 0.0
+[entities.organ_dais.collider]
+shape = "cylinder"
+size = [5.2, 0.28, 5.2]
+[entities.organ_dais.rigidbody]
+body_type = "static"
+
+[entities.organ_dais_ring]
+archetype = "furniture"
+[entities.organ_dais_ring.transform]
+position = [0.0, 1.89, 0.0]
+[entities.organ_dais_ring.bounds]
+min = [-2.3, -0.015, -2.3]
+max = [2.3, 0.015, 2.3]
+shape = "cylinder"
+[entities.organ_dais_ring.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+cast_shadows = false
+
+# The organ's voice: the eight-bar loop, placed, on the music bus
+[entities.organ]
+[entities.organ.transform]
+position = [0.0, 3.6, 0.0]
+[entities.organ.audio_source]
+file = "audio/music.wav"
+loop = true
+spatial = true
+volume = 0.0
+autoplay = false
+min_distance = 9.0
+max_distance = 90.0
+bus = "music"
+
+[entities.organ_pipe_00]
+archetype = "furniture"
+[entities.organ_pipe_00.transform]
+position = [0.0, 3.4172, 1.75]
+[entities.organ_pipe_00.bounds]
+min = [-0.1376, -1.5372, -0.1376]
+max = [0.1376, 1.5372, 0.1376]
+shape = "cylinder"
+[entities.organ_pipe_00.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_00]
+archetype = "furniture"
+[entities.organ_mouth_00.transform]
+position = [0.0, 2.35, 1.8725]
+rotation = [0.0, 0.0, 0.0]
+[entities.organ_mouth_00.bounds]
+min = [-0.0964, -0.035, -0.025]
+max = [0.0964, 0.035, 0.025]
+[entities.organ_mouth_00.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_01]
+archetype = "furniture"
+[entities.organ_pipe_01.transform]
+position = [0.875, 3.1611, 1.5155]
+[entities.organ_pipe_01.bounds]
+min = [-0.1254, -1.2811, -0.1254]
+max = [0.1254, 1.2811, 0.1254]
+shape = "cylinder"
+[entities.organ_pipe_01.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_01]
+archetype = "furniture"
+[entities.organ_mouth_01.transform]
+position = [0.9362, 2.35, 1.6216]
+rotation = [0.0, 30.0, 0.0]
+[entities.organ_mouth_01.bounds]
+min = [-0.0878, -0.035, -0.025]
+max = [0.0878, 0.035, 0.025]
+[entities.organ_mouth_01.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_02]
+archetype = "furniture"
+[entities.organ_pipe_02.transform]
+position = [1.5155, 2.6724, 0.875]
+[entities.organ_pipe_02.bounds]
+min = [-0.102, -0.7924, -0.102]
+max = [0.102, 0.7924, 0.102]
+shape = "cylinder"
+[entities.organ_pipe_02.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_02]
+archetype = "furniture"
+[entities.organ_mouth_02.transform]
+position = [1.6216, 2.35, 0.9363]
+rotation = [0.0, 60.0, 0.0]
+[entities.organ_mouth_02.bounds]
+min = [-0.0714, -0.035, -0.025]
+max = [0.0714, 0.035, 0.025]
+[entities.organ_mouth_02.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_03]
+archetype = "furniture"
+[entities.organ_pipe_03.transform]
+position = [1.75, 2.6802, 0.0]
+[entities.organ_pipe_03.bounds]
+min = [-0.1024, -0.8002, -0.1024]
+max = [0.1024, 0.8002, 0.1024]
+shape = "cylinder"
+[entities.organ_pipe_03.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_03]
+archetype = "furniture"
+[entities.organ_mouth_03.transform]
+position = [1.8725, 2.35, 0.0]
+rotation = [0.0, 90.0, 0.0]
+[entities.organ_mouth_03.bounds]
+min = [-0.0717, -0.035, -0.025]
+max = [0.0717, 0.035, 0.025]
+[entities.organ_mouth_03.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_04]
+archetype = "furniture"
+[entities.organ_pipe_04.transform]
+position = [1.5155, 3.0942, -0.875]
+[entities.organ_pipe_04.bounds]
+min = [-0.1222, -1.2142, -0.1222]
+max = [0.1222, 1.2142, 0.1222]
+shape = "cylinder"
+[entities.organ_pipe_04.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_04]
+archetype = "furniture"
+[entities.organ_mouth_04.transform]
+position = [1.6216, 2.35, -0.9362]
+rotation = [0.0, 120.0, 0.0]
+[entities.organ_mouth_04.bounds]
+min = [-0.0855, -0.035, -0.025]
+max = [0.0855, 0.035, 0.025]
+[entities.organ_mouth_04.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_05]
+archetype = "furniture"
+[entities.organ_pipe_05.transform]
+position = [0.875, 3.7235, -1.5155]
+[entities.organ_pipe_05.bounds]
+min = [-0.1523, -1.8435, -0.1523]
+max = [0.1523, 1.8435, 0.1523]
+shape = "cylinder"
+[entities.organ_pipe_05.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_05]
+archetype = "furniture"
+[entities.organ_mouth_05.transform]
+position = [0.9362, 2.35, -1.6216]
+rotation = [0.0, 150.0, 0.0]
+[entities.organ_mouth_05.bounds]
+min = [-0.1066, -0.035, -0.025]
+max = [0.1066, 0.035, 0.025]
+[entities.organ_mouth_05.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_06]
+archetype = "furniture"
+[entities.organ_pipe_06.transform]
+position = [0.0, 3.4172, -1.75]
+[entities.organ_pipe_06.bounds]
+min = [-0.1376, -1.5372, -0.1376]
+max = [0.1376, 1.5372, 0.1376]
+shape = "cylinder"
+[entities.organ_pipe_06.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_06]
+archetype = "furniture"
+[entities.organ_mouth_06.transform]
+position = [0.0, 2.35, -1.8725]
+rotation = [0.0, 180.0, 0.0]
+[entities.organ_mouth_06.bounds]
+min = [-0.0964, -0.035, -0.025]
+max = [0.0964, 0.035, 0.025]
+[entities.organ_mouth_06.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_07]
+archetype = "furniture"
+[entities.organ_pipe_07.transform]
+position = [-0.875, 2.8956, -1.5155]
+[entities.organ_pipe_07.bounds]
+min = [-0.1127, -1.0156, -0.1127]
+max = [0.1127, 1.0156, 0.1127]
+shape = "cylinder"
+[entities.organ_pipe_07.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_07]
+archetype = "furniture"
+[entities.organ_mouth_07.transform]
+position = [-0.9362, 2.35, -1.6216]
+rotation = [0.0, 210.0, 0.0]
+[entities.organ_mouth_07.bounds]
+min = [-0.0789, -0.035, -0.025]
+max = [0.0789, 0.035, 0.025]
+[entities.organ_mouth_07.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_08]
+archetype = "furniture"
+[entities.organ_pipe_08.transform]
+position = [-1.5155, 2.6724, -0.875]
+[entities.organ_pipe_08.bounds]
+min = [-0.102, -0.7924, -0.102]
+max = [0.102, 0.7924, 0.102]
+shape = "cylinder"
+[entities.organ_pipe_08.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_08]
+archetype = "furniture"
+[entities.organ_mouth_08.transform]
+position = [-1.6216, 2.35, -0.9363]
+rotation = [0.0, 240.0, 0.0]
+[entities.organ_mouth_08.bounds]
+min = [-0.0714, -0.035, -0.025]
+max = [0.0714, 0.035, 0.025]
+[entities.organ_mouth_08.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_09]
+archetype = "furniture"
+[entities.organ_pipe_09.transform]
+position = [-1.75, 2.7304, -0.0]
+[entities.organ_pipe_09.bounds]
+min = [-0.1048, -0.8504, -0.1048]
+max = [0.1048, 0.8504, 0.1048]
+shape = "cylinder"
+[entities.organ_pipe_09.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_09]
+archetype = "furniture"
+[entities.organ_mouth_09.transform]
+position = [-1.8725, 2.35, -0.0]
+rotation = [0.0, 270.0, 0.0]
+[entities.organ_mouth_09.bounds]
+min = [-0.0734, -0.035, -0.025]
+max = [0.0734, 0.035, 0.025]
+[entities.organ_mouth_09.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_10]
+archetype = "furniture"
+[entities.organ_pipe_10.transform]
+position = [-1.5155, 3.0942, 0.875]
+[entities.organ_pipe_10.bounds]
+min = [-0.1222, -1.2142, -0.1222]
+max = [0.1222, 1.2142, 0.1222]
+shape = "cylinder"
+[entities.organ_pipe_10.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_10]
+archetype = "furniture"
+[entities.organ_mouth_10.transform]
+position = [-1.6216, 2.35, 0.9363]
+rotation = [0.0, 300.0, 0.0]
+[entities.organ_mouth_10.bounds]
+min = [-0.0855, -0.035, -0.025]
+max = [0.0855, 0.035, 0.025]
+[entities.organ_mouth_10.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+[entities.organ_pipe_11]
+archetype = "furniture"
+[entities.organ_pipe_11.transform]
+position = [-0.875, 3.1767, 1.5155]
+[entities.organ_pipe_11.bounds]
+min = [-0.1261, -1.2967, -0.1261]
+max = [0.1261, 1.2967, 0.1261]
+shape = "cylinder"
+[entities.organ_pipe_11.material]
+color = [0.52, 0.36, 0.2, 1.0]
+roughness = 0.28
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.organ_mouth_11]
+archetype = "furniture"
+[entities.organ_mouth_11.transform]
+position = [-0.9363, 2.35, 1.6216]
+rotation = [0.0, 330.0, 0.0]
+[entities.organ_mouth_11.bounds]
+min = [-0.0883, -0.035, -0.025]
+max = [0.0883, 0.035, 0.025]
+[entities.organ_mouth_11.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+# The lantern in the organ: the music's light
+[entities.organ_lamp]
+archetype = "furniture"
+[entities.organ_lamp.transform]
+position = [0.0, 3.1, 0.0]
+[entities.organ_lamp.bounds]
+min = [-0.275, -0.275, -0.275]
+max = [0.275, 0.275, 0.275]
+shape = "sphere"
+[entities.organ_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.04, 0.021, 0.05]
+cast_shadows = false
+[entities.organ_lamp.light]
+type = "point"
+color = [0.8, 0.42, 1.0]
+intensity = 3.0
+range = 16.0
+
+[entities.organ_lamp_post]
+archetype = "furniture"
+[entities.organ_lamp_post.transform]
+position = [0.0, 2.35, 0.0]
+[entities.organ_lamp_post.bounds]
+min = [-0.06, -0.5, -0.06]
+max = [0.06, 0.5, 0.06]
+shape = "cylinder"
+[entities.organ_lamp_post.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+# The lighthouse: 220 m off, a glow in the fog and a horn heard across the water
+[entities.lighthouse]
+archetype = "furniture"
+[entities.lighthouse.transform]
+position = [-70.0, 13.0, -210.0]
+[entities.lighthouse.bounds]
+min = [-3.5, -13.0, -3.5]
+max = [3.5, 13.0, 3.5]
+shape = "cylinder"
+[entities.lighthouse.material]
+color = [0.2, 0.21, 0.24, 1.0]
+roughness = 0.7
+metallic = 0.0
+
+[entities.lighthouse_lamp]
+archetype = "furniture"
+[entities.lighthouse_lamp.transform]
+position = [-70.0, 28.5, -210.0]
+[entities.lighthouse_lamp.bounds]
+min = [-2.5, -2.5, -2.5]
+max = [2.5, 2.5, 2.5]
+shape = "sphere"
+[entities.lighthouse_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+
+# The horn: an audio_source the director sounds with play_audio. `send` gives it a second voice on the shore bus, which is all echo, so it comes back 1.3 s later (Flint#2102)
+[entities.lighthouse_horn]
+[entities.lighthouse_horn.transform]
+position = [-70.0, 28.5, -210.0]
+[entities.lighthouse_horn.audio_source]
+file = "audio/horn.wav"
+loop = false
+spatial = true
+volume = 1.0
+autoplay = false
+min_distance = 60.0
+max_distance = 1200.0
+rolloff = 0.6
+bus = "world"
+send = "shore"
+send_volume = 0.6
+
+# ---------------------------------------------------------------------------
+#  Seven bell buoys round the mole. The director floats each on the swell
+#  (ocean_height) and rings it with play_sound_on, so the bell rides with it;
+#  its lamp is its bell.
+# ---------------------------------------------------------------------------
+
+[entities.buoy_0]
+[entities.buoy_0.transform]
+position = [9.5766, 0.0, 26.3114]
+
+[entities.buoy_0_float]
+archetype = "furniture"
+parent = "buoy_0"
+[entities.buoy_0_float.transform]
+position = [0.0, 0.1, 0.0]
+[entities.buoy_0_float.bounds]
+min = [-0.85, -0.35, -0.85]
+max = [0.85, 0.35, 0.85]
+shape = "cylinder"
+[entities.buoy_0_float.material]
+color = [0.55, 0.1, 0.07, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.buoy_0_deck]
+archetype = "furniture"
+parent = "buoy_0"
+[entities.buoy_0_deck.transform]
+position = [0.0, 0.48, 0.0]
+[entities.buoy_0_deck.bounds]
+min = [-0.65, -0.04, -0.65]
+max = [0.65, 0.04, 0.65]
+shape = "cylinder"
+[entities.buoy_0_deck.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.6
+
+[entities.buoy_0_leg_0]
+archetype = "furniture"
+parent = "buoy_0"
+[entities.buoy_0_leg_0.transform]
+position = [0.0, 1.35, 0.36]
+rotation = [-12.6051, 0.0, 0.0]
+[entities.buoy_0_leg_0.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_0_leg_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_0_leg_1]
+archetype = "furniture"
+parent = "buoy_0"
+[entities.buoy_0_leg_1.transform]
+position = [0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, 10.9163]
+[entities.buoy_0_leg_1.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_0_leg_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_0_leg_2]
+archetype = "furniture"
+parent = "buoy_0"
+[entities.buoy_0_leg_2.transform]
+position = [-0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, -10.9163]
+[entities.buoy_0_leg_2.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_0_leg_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_0_bell]
+archetype = "furniture"
+parent = "buoy_0"
+[entities.buoy_0_bell.transform]
+position = [0.0, 1.35, 0.0]
+[entities.buoy_0_bell.bounds]
+min = [-0.22, -0.23, -0.22]
+max = [0.22, 0.23, 0.22]
+shape = "cylinder"
+[entities.buoy_0_bell.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_0_crown]
+archetype = "furniture"
+parent = "buoy_0"
+[entities.buoy_0_crown.transform]
+position = [0.0, 1.62, 0.0]
+[entities.buoy_0_crown.bounds]
+min = [-0.2, -0.11, -0.2]
+max = [0.2, 0.11, 0.2]
+shape = "sphere"
+[entities.buoy_0_crown.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_0_lamp]
+archetype = "furniture"
+parent = "buoy_0"
+[entities.buoy_0_lamp.transform]
+position = [0.0, 2.45, 0.0]
+[entities.buoy_0_lamp.bounds]
+min = [-0.25, -0.25, -0.25]
+max = [0.25, 0.25, 0.25]
+shape = "sphere"
+[entities.buoy_0_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+
+[entities.buoy_1]
+[entities.buoy_1.transform]
+position = [40.1041, 0.0, 8.5244]
+
+[entities.buoy_1_float]
+archetype = "furniture"
+parent = "buoy_1"
+[entities.buoy_1_float.transform]
+position = [0.0, 0.1, 0.0]
+[entities.buoy_1_float.bounds]
+min = [-0.85, -0.35, -0.85]
+max = [0.85, 0.35, 0.85]
+shape = "cylinder"
+[entities.buoy_1_float.material]
+color = [0.06, 0.3, 0.22, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.buoy_1_deck]
+archetype = "furniture"
+parent = "buoy_1"
+[entities.buoy_1_deck.transform]
+position = [0.0, 0.48, 0.0]
+[entities.buoy_1_deck.bounds]
+min = [-0.65, -0.04, -0.65]
+max = [0.65, 0.04, 0.65]
+shape = "cylinder"
+[entities.buoy_1_deck.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.6
+
+[entities.buoy_1_leg_0]
+archetype = "furniture"
+parent = "buoy_1"
+[entities.buoy_1_leg_0.transform]
+position = [0.0, 1.35, 0.36]
+rotation = [-12.6051, 0.0, 0.0]
+[entities.buoy_1_leg_0.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_1_leg_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_1_leg_1]
+archetype = "furniture"
+parent = "buoy_1"
+[entities.buoy_1_leg_1.transform]
+position = [0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, 10.9163]
+[entities.buoy_1_leg_1.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_1_leg_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_1_leg_2]
+archetype = "furniture"
+parent = "buoy_1"
+[entities.buoy_1_leg_2.transform]
+position = [-0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, -10.9163]
+[entities.buoy_1_leg_2.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_1_leg_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_1_bell]
+archetype = "furniture"
+parent = "buoy_1"
+[entities.buoy_1_bell.transform]
+position = [0.0, 1.35, 0.0]
+[entities.buoy_1_bell.bounds]
+min = [-0.22, -0.23, -0.22]
+max = [0.22, 0.23, 0.22]
+shape = "cylinder"
+[entities.buoy_1_bell.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_1_crown]
+archetype = "furniture"
+parent = "buoy_1"
+[entities.buoy_1_crown.transform]
+position = [0.0, 1.62, 0.0]
+[entities.buoy_1_crown.bounds]
+min = [-0.2, -0.11, -0.2]
+max = [0.2, 0.11, 0.2]
+shape = "sphere"
+[entities.buoy_1_crown.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_1_lamp]
+archetype = "furniture"
+parent = "buoy_1"
+[entities.buoy_1_lamp.transform]
+position = [0.0, 2.45, 0.0]
+[entities.buoy_1_lamp.bounds]
+min = [-0.25, -0.25, -0.25]
+max = [0.25, 0.25, 0.25]
+shape = "sphere"
+[entities.buoy_1_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+
+[entities.buoy_2]
+[entities.buoy_2.transform]
+position = [26.0044, 0.0, -20.3168]
+
+[entities.buoy_2_float]
+archetype = "furniture"
+parent = "buoy_2"
+[entities.buoy_2_float.transform]
+position = [0.0, 0.1, 0.0]
+[entities.buoy_2_float.bounds]
+min = [-0.85, -0.35, -0.85]
+max = [0.85, 0.35, 0.85]
+shape = "cylinder"
+[entities.buoy_2_float.material]
+color = [0.55, 0.1, 0.07, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.buoy_2_deck]
+archetype = "furniture"
+parent = "buoy_2"
+[entities.buoy_2_deck.transform]
+position = [0.0, 0.48, 0.0]
+[entities.buoy_2_deck.bounds]
+min = [-0.65, -0.04, -0.65]
+max = [0.65, 0.04, 0.65]
+shape = "cylinder"
+[entities.buoy_2_deck.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.6
+
+[entities.buoy_2_leg_0]
+archetype = "furniture"
+parent = "buoy_2"
+[entities.buoy_2_leg_0.transform]
+position = [0.0, 1.35, 0.36]
+rotation = [-12.6051, 0.0, 0.0]
+[entities.buoy_2_leg_0.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_2_leg_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_2_leg_1]
+archetype = "furniture"
+parent = "buoy_2"
+[entities.buoy_2_leg_1.transform]
+position = [0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, 10.9163]
+[entities.buoy_2_leg_1.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_2_leg_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_2_leg_2]
+archetype = "furniture"
+parent = "buoy_2"
+[entities.buoy_2_leg_2.transform]
+position = [-0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, -10.9163]
+[entities.buoy_2_leg_2.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_2_leg_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_2_bell]
+archetype = "furniture"
+parent = "buoy_2"
+[entities.buoy_2_bell.transform]
+position = [0.0, 1.35, 0.0]
+[entities.buoy_2_bell.bounds]
+min = [-0.22, -0.23, -0.22]
+max = [0.22, 0.23, 0.22]
+shape = "cylinder"
+[entities.buoy_2_bell.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_2_crown]
+archetype = "furniture"
+parent = "buoy_2"
+[entities.buoy_2_crown.transform]
+position = [0.0, 1.62, 0.0]
+[entities.buoy_2_crown.bounds]
+min = [-0.2, -0.11, -0.2]
+max = [0.2, 0.11, 0.2]
+shape = "sphere"
+[entities.buoy_2_crown.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_2_lamp]
+archetype = "furniture"
+parent = "buoy_2"
+[entities.buoy_2_lamp.transform]
+position = [0.0, 2.45, 0.0]
+[entities.buoy_2_lamp.bounds]
+min = [-0.25, -0.25, -0.25]
+max = [0.25, 0.25, 0.25]
+shape = "sphere"
+[entities.buoy_2_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+
+[entities.buoy_3]
+[entities.buoy_3.transform]
+position = [8.1346, 0.0, -51.3598]
+
+[entities.buoy_3_float]
+archetype = "furniture"
+parent = "buoy_3"
+[entities.buoy_3_float.transform]
+position = [0.0, 0.1, 0.0]
+[entities.buoy_3_float.bounds]
+min = [-0.85, -0.35, -0.85]
+max = [0.85, 0.35, 0.85]
+shape = "cylinder"
+[entities.buoy_3_float.material]
+color = [0.06, 0.3, 0.22, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.buoy_3_deck]
+archetype = "furniture"
+parent = "buoy_3"
+[entities.buoy_3_deck.transform]
+position = [0.0, 0.48, 0.0]
+[entities.buoy_3_deck.bounds]
+min = [-0.65, -0.04, -0.65]
+max = [0.65, 0.04, 0.65]
+shape = "cylinder"
+[entities.buoy_3_deck.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.6
+
+[entities.buoy_3_leg_0]
+archetype = "furniture"
+parent = "buoy_3"
+[entities.buoy_3_leg_0.transform]
+position = [0.0, 1.35, 0.36]
+rotation = [-12.6051, 0.0, 0.0]
+[entities.buoy_3_leg_0.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_3_leg_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_3_leg_1]
+archetype = "furniture"
+parent = "buoy_3"
+[entities.buoy_3_leg_1.transform]
+position = [0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, 10.9163]
+[entities.buoy_3_leg_1.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_3_leg_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_3_leg_2]
+archetype = "furniture"
+parent = "buoy_3"
+[entities.buoy_3_leg_2.transform]
+position = [-0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, -10.9163]
+[entities.buoy_3_leg_2.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_3_leg_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_3_bell]
+archetype = "furniture"
+parent = "buoy_3"
+[entities.buoy_3_bell.transform]
+position = [0.0, 1.35, 0.0]
+[entities.buoy_3_bell.bounds]
+min = [-0.22, -0.23, -0.22]
+max = [0.22, 0.23, 0.22]
+shape = "cylinder"
+[entities.buoy_3_bell.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_3_crown]
+archetype = "furniture"
+parent = "buoy_3"
+[entities.buoy_3_crown.transform]
+position = [0.0, 1.62, 0.0]
+[entities.buoy_3_crown.bounds]
+min = [-0.2, -0.11, -0.2]
+max = [0.2, 0.11, 0.2]
+shape = "sphere"
+[entities.buoy_3_crown.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_3_lamp]
+archetype = "furniture"
+parent = "buoy_3"
+[entities.buoy_3_lamp.transform]
+position = [0.0, 2.45, 0.0]
+[entities.buoy_3_lamp.bounds]
+min = [-0.25, -0.25, -0.25]
+max = [0.25, 0.25, 0.25]
+shape = "sphere"
+[entities.buoy_3_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+
+[entities.buoy_4]
+[entities.buoy_4.transform]
+position = [-19.6818, 0.0, -22.6413]
+
+[entities.buoy_4_float]
+archetype = "furniture"
+parent = "buoy_4"
+[entities.buoy_4_float.transform]
+position = [0.0, 0.1, 0.0]
+[entities.buoy_4_float.bounds]
+min = [-0.85, -0.35, -0.85]
+max = [0.85, 0.35, 0.85]
+shape = "cylinder"
+[entities.buoy_4_float.material]
+color = [0.55, 0.1, 0.07, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.buoy_4_deck]
+archetype = "furniture"
+parent = "buoy_4"
+[entities.buoy_4_deck.transform]
+position = [0.0, 0.48, 0.0]
+[entities.buoy_4_deck.bounds]
+min = [-0.65, -0.04, -0.65]
+max = [0.65, 0.04, 0.65]
+shape = "cylinder"
+[entities.buoy_4_deck.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.6
+
+[entities.buoy_4_leg_0]
+archetype = "furniture"
+parent = "buoy_4"
+[entities.buoy_4_leg_0.transform]
+position = [0.0, 1.35, 0.36]
+rotation = [-12.6051, 0.0, 0.0]
+[entities.buoy_4_leg_0.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_4_leg_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_4_leg_1]
+archetype = "furniture"
+parent = "buoy_4"
+[entities.buoy_4_leg_1.transform]
+position = [0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, 10.9163]
+[entities.buoy_4_leg_1.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_4_leg_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_4_leg_2]
+archetype = "furniture"
+parent = "buoy_4"
+[entities.buoy_4_leg_2.transform]
+position = [-0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, -10.9163]
+[entities.buoy_4_leg_2.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_4_leg_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_4_bell]
+archetype = "furniture"
+parent = "buoy_4"
+[entities.buoy_4_bell.transform]
+position = [0.0, 1.35, 0.0]
+[entities.buoy_4_bell.bounds]
+min = [-0.22, -0.23, -0.22]
+max = [0.22, 0.23, 0.22]
+shape = "cylinder"
+[entities.buoy_4_bell.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_4_crown]
+archetype = "furniture"
+parent = "buoy_4"
+[entities.buoy_4_crown.transform]
+position = [0.0, 1.62, 0.0]
+[entities.buoy_4_crown.bounds]
+min = [-0.2, -0.11, -0.2]
+max = [0.2, 0.11, 0.2]
+shape = "sphere"
+[entities.buoy_4_crown.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_4_lamp]
+archetype = "furniture"
+parent = "buoy_4"
+[entities.buoy_4_lamp.transform]
+position = [0.0, 2.45, 0.0]
+[entities.buoy_4_lamp.bounds]
+min = [-0.25, -0.25, -0.25]
+max = [0.25, 0.25, 0.25]
+shape = "sphere"
+[entities.buoy_4_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+
+[entities.buoy_5]
+[entities.buoy_5.transform]
+position = [-45.972, 0.0, -1.6054]
+
+[entities.buoy_5_float]
+archetype = "furniture"
+parent = "buoy_5"
+[entities.buoy_5_float.transform]
+position = [0.0, 0.1, 0.0]
+[entities.buoy_5_float.bounds]
+min = [-0.85, -0.35, -0.85]
+max = [0.85, 0.35, 0.85]
+shape = "cylinder"
+[entities.buoy_5_float.material]
+color = [0.06, 0.3, 0.22, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.buoy_5_deck]
+archetype = "furniture"
+parent = "buoy_5"
+[entities.buoy_5_deck.transform]
+position = [0.0, 0.48, 0.0]
+[entities.buoy_5_deck.bounds]
+min = [-0.65, -0.04, -0.65]
+max = [0.65, 0.04, 0.65]
+shape = "cylinder"
+[entities.buoy_5_deck.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.6
+
+[entities.buoy_5_leg_0]
+archetype = "furniture"
+parent = "buoy_5"
+[entities.buoy_5_leg_0.transform]
+position = [0.0, 1.35, 0.36]
+rotation = [-12.6051, 0.0, 0.0]
+[entities.buoy_5_leg_0.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_5_leg_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_5_leg_1]
+archetype = "furniture"
+parent = "buoy_5"
+[entities.buoy_5_leg_1.transform]
+position = [0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, 10.9163]
+[entities.buoy_5_leg_1.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_5_leg_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_5_leg_2]
+archetype = "furniture"
+parent = "buoy_5"
+[entities.buoy_5_leg_2.transform]
+position = [-0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, -10.9163]
+[entities.buoy_5_leg_2.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_5_leg_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_5_bell]
+archetype = "furniture"
+parent = "buoy_5"
+[entities.buoy_5_bell.transform]
+position = [0.0, 1.35, 0.0]
+[entities.buoy_5_bell.bounds]
+min = [-0.22, -0.23, -0.22]
+max = [0.22, 0.23, 0.22]
+shape = "cylinder"
+[entities.buoy_5_bell.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_5_crown]
+archetype = "furniture"
+parent = "buoy_5"
+[entities.buoy_5_crown.transform]
+position = [0.0, 1.62, 0.0]
+[entities.buoy_5_crown.bounds]
+min = [-0.2, -0.11, -0.2]
+max = [0.2, 0.11, 0.2]
+shape = "sphere"
+[entities.buoy_5_crown.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_5_lamp]
+archetype = "furniture"
+parent = "buoy_5"
+[entities.buoy_5_lamp.transform]
+position = [0.0, 2.45, 0.0]
+[entities.buoy_5_lamp.bounds]
+min = [-0.25, -0.25, -0.25]
+max = [0.25, 0.25, 0.25]
+shape = "sphere"
+[entities.buoy_5_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+
+[entities.buoy_6]
+[entities.buoy_6.transform]
+position = [-22.1638, 0.0, 28.3684]
+
+[entities.buoy_6_float]
+archetype = "furniture"
+parent = "buoy_6"
+[entities.buoy_6_float.transform]
+position = [0.0, 0.1, 0.0]
+[entities.buoy_6_float.bounds]
+min = [-0.85, -0.35, -0.85]
+max = [0.85, 0.35, 0.85]
+shape = "cylinder"
+[entities.buoy_6_float.material]
+color = [0.55, 0.1, 0.07, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.buoy_6_deck]
+archetype = "furniture"
+parent = "buoy_6"
+[entities.buoy_6_deck.transform]
+position = [0.0, 0.48, 0.0]
+[entities.buoy_6_deck.bounds]
+min = [-0.65, -0.04, -0.65]
+max = [0.65, 0.04, 0.65]
+shape = "cylinder"
+[entities.buoy_6_deck.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.6
+
+[entities.buoy_6_leg_0]
+archetype = "furniture"
+parent = "buoy_6"
+[entities.buoy_6_leg_0.transform]
+position = [0.0, 1.35, 0.36]
+rotation = [-12.6051, 0.0, 0.0]
+[entities.buoy_6_leg_0.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_6_leg_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_6_leg_1]
+archetype = "furniture"
+parent = "buoy_6"
+[entities.buoy_6_leg_1.transform]
+position = [0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, 10.9163]
+[entities.buoy_6_leg_1.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_6_leg_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_6_leg_2]
+archetype = "furniture"
+parent = "buoy_6"
+[entities.buoy_6_leg_2.transform]
+position = [-0.3118, 1.35, -0.18]
+rotation = [6.3025, 0.0, -10.9163]
+[entities.buoy_6_leg_2.bounds]
+min = [-0.03, -0.875, -0.03]
+max = [0.03, 0.875, 0.03]
+shape = "cylinder"
+[entities.buoy_6_leg_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.buoy_6_bell]
+archetype = "furniture"
+parent = "buoy_6"
+[entities.buoy_6_bell.transform]
+position = [0.0, 1.35, 0.0]
+[entities.buoy_6_bell.bounds]
+min = [-0.22, -0.23, -0.22]
+max = [0.22, 0.23, 0.22]
+shape = "cylinder"
+[entities.buoy_6_bell.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_6_crown]
+archetype = "furniture"
+parent = "buoy_6"
+[entities.buoy_6_crown.transform]
+position = [0.0, 1.62, 0.0]
+[entities.buoy_6_crown.bounds]
+min = [-0.2, -0.11, -0.2]
+max = [0.2, 0.11, 0.2]
+shape = "sphere"
+[entities.buoy_6_crown.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buoy_6_lamp]
+archetype = "furniture"
+parent = "buoy_6"
+[entities.buoy_6_lamp.transform]
+position = [0.0, 2.45, 0.0]
+[entities.buoy_6_lamp.bounds]
+min = [-0.25, -0.25, -0.25]
+max = [0.25, 0.25, 0.25]
+shape = "sphere"
+[entities.buoy_6_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+
+# ---------------------------------------------------------------------------
+#  The tender: a launch the director steers round the mole. Its engine is
+#  an audio_source that rides it: a loop, placed, pitch and volume set live,
+#  with the Doppler shift of its own slow passing (doppler = 1, the physical one).
+# ---------------------------------------------------------------------------
+
+[entities.tender]
+[entities.tender.transform]
+position = [0.0, 0.0, 34.0]
+[entities.tender.audio_source]
+file = "audio/motor.wav"
+loop = true
+spatial = true
+volume = 0.0
+autoplay = false
+min_distance = 7.0
+max_distance = 110.0
+bus = "world"
+doppler = 1.0
+
+[entities.tender_hull]
+archetype = "furniture"
+parent = "tender"
+[entities.tender_hull.transform]
+position = [0.0, 0.25, 0.0]
+[entities.tender_hull.bounds]
+min = [-0.75, -0.35, -2.1]
+max = [0.75, 0.35, 2.1]
+[entities.tender_hull.material]
+color = [0.1, 0.16, 0.24, 1.0]
+roughness = 0.45
+metallic = 0.0
+
+[entities.tender_bow]
+archetype = "furniture"
+parent = "tender"
+[entities.tender_bow.transform]
+position = [0.0, 0.25, 2.35]
+rotation = [0.0, 45.0, 0.0]
+[entities.tender_bow.bounds]
+min = [-0.53, -0.35, -0.53]
+max = [0.53, 0.35, 0.53]
+[entities.tender_bow.material]
+color = [0.1, 0.16, 0.24, 1.0]
+roughness = 0.45
+metallic = 0.0
+
+[entities.tender_rail]
+archetype = "furniture"
+parent = "tender"
+[entities.tender_rail.transform]
+position = [0.0, 0.63, 0.0]
+[entities.tender_rail.bounds]
+min = [-0.8, -0.04, -2.15]
+max = [0.8, 0.04, 2.15]
+[entities.tender_rail.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.tender_cabin]
+archetype = "furniture"
+parent = "tender"
+[entities.tender_cabin.transform]
+position = [0.0, 1.0, -0.5]
+[entities.tender_cabin.bounds]
+min = [-0.55, -0.4, -0.75]
+max = [0.55, 0.4, 0.75]
+[entities.tender_cabin.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.tender_window]
+archetype = "furniture"
+parent = "tender"
+[entities.tender_window.transform]
+position = [0.0, 1.08, 0.26]
+[entities.tender_window.bounds]
+min = [-0.45, -0.17, -0.015]
+max = [0.45, 0.17, 0.015]
+[entities.tender_window.material]
+color = [0.9, 0.7, 0.4, 1.0]
+roughness = 0.6
+metallic = 0.0
+emissive = [1.6, 1.0, 0.4]
+cast_shadows = false
+
+[entities.tender_mast]
+archetype = "furniture"
+parent = "tender"
+[entities.tender_mast.transform]
+position = [0.0, 1.9, -0.5]
+[entities.tender_mast.bounds]
+min = [-0.025, -0.5, -0.025]
+max = [0.025, 0.5, 0.025]
+shape = "cylinder"
+[entities.tender_mast.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.tender_lamp]
+archetype = "furniture"
+parent = "tender"
+[entities.tender_lamp.transform]
+position = [0.0, 2.5, -0.5]
+[entities.tender_lamp.bounds]
+min = [-0.15, -0.15, -0.15]
+max = [0.15, 0.15, 0.15]
+shape = "sphere"
+[entities.tender_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+[entities.tender_lamp.light]
+type = "point"
+color = [1.0, 0.6, 0.2]
+intensity = 2.0
+range = 12.0
+
+# ---------------------------------------------------------------------------
+#  The cutter: a fast launch the director runs past the mole's west side,
+#  24 m/s, sounding a steady whistle that a script hangs on it (play_sound_on).
+#  It waits under the sea until it is wanted.
+# ---------------------------------------------------------------------------
+
+[entities.cutter]
+[entities.cutter.transform]
+position = [-36.0, -30.0, 0.0]
+
+[entities.cutter_hull]
+archetype = "furniture"
+parent = "cutter"
+[entities.cutter_hull.transform]
+position = [0.0, 0.3, 0.0]
+[entities.cutter_hull.bounds]
+min = [-0.95, -0.4, -3.2]
+max = [0.95, 0.4, 3.2]
+[entities.cutter_hull.material]
+color = [0.55, 0.1, 0.07, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.cutter_bow]
+archetype = "furniture"
+parent = "cutter"
+[entities.cutter_bow.transform]
+position = [0.0, 0.3, 3.5]
+rotation = [0.0, 45.0, 0.0]
+[entities.cutter_bow.bounds]
+min = [-0.67, -0.4, -0.67]
+max = [0.67, 0.4, 0.67]
+[entities.cutter_bow.material]
+color = [0.55, 0.1, 0.07, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.cutter_stripe]
+archetype = "furniture"
+parent = "cutter"
+[entities.cutter_stripe.transform]
+position = [0.0, 0.66, 0.0]
+[entities.cutter_stripe.bounds]
+min = [-0.98, -0.05, -3.25]
+max = [0.98, 0.05, 3.25]
+[entities.cutter_stripe.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.cutter_house]
+archetype = "furniture"
+parent = "cutter"
+[entities.cutter_house.transform]
+position = [0.0, 1.2, -0.6]
+[entities.cutter_house.bounds]
+min = [-0.7, -0.45, -1.1]
+max = [0.7, 0.45, 1.1]
+[entities.cutter_house.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.cutter_window]
+archetype = "furniture"
+parent = "cutter"
+[entities.cutter_window.transform]
+position = [0.0, 1.3, 0.52]
+[entities.cutter_window.bounds]
+min = [-0.575, -0.18, -0.015]
+max = [0.575, 0.18, 0.015]
+[entities.cutter_window.material]
+color = [0.9, 0.7, 0.4, 1.0]
+roughness = 0.6
+metallic = 0.0
+emissive = [1.8, 1.1, 0.45]
+cast_shadows = false
+
+[entities.cutter_funnel]
+archetype = "furniture"
+parent = "cutter"
+[entities.cutter_funnel.transform]
+position = [0.0, 2.0, -1.0]
+[entities.cutter_funnel.bounds]
+min = [-0.2, -0.4, -0.2]
+max = [0.2, 0.4, 0.2]
+shape = "cylinder"
+[entities.cutter_funnel.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.cutter_whistle]
+archetype = "furniture"
+parent = "cutter"
+[entities.cutter_whistle.transform]
+position = [0.0, 2.5, -1.0]
+[entities.cutter_whistle.bounds]
+min = [-0.07, -0.17, -0.07]
+max = [0.07, 0.17, 0.07]
+shape = "cylinder"
+[entities.cutter_whistle.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.cutter_lamp]
+archetype = "furniture"
+parent = "cutter"
+[entities.cutter_lamp.transform]
+position = [0.0, 3.0, -1.0]
+[entities.cutter_lamp.bounds]
+min = [-0.21, -0.21, -0.21]
+max = [0.21, 0.21, 0.21]
+shape = "sphere"
+[entities.cutter_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+[entities.cutter_lamp.light]
+type = "point"
+color = [1.0, 0.6, 0.2]
+intensity = 2.6
+range = 16.0
+
+# ---------------------------------------------------------------------------
+#  2  A sound has a place: one audio_source, its two distances drawn on the deck
+# ---------------------------------------------------------------------------
+
+# Exhibit: a beacon
+[entities.ex_source]
+[entities.ex_source.transform]
+position = [0.0, 2.1, -12.5]
+rotation = [0.0, 360.0, 0.0]
+
+[entities.plinth_source]
+archetype = "furniture"
+parent = "ex_source"
+[entities.plinth_source.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_source.bounds]
+min = [-1.3, -0.25, -1.2]
+max = [1.3, 0.25, 1.2]
+[entities.plinth_source.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_source.collider]
+shape = "box"
+size = [2.6, 0.5, 2.4]
+[entities.plinth_source.rigidbody]
+body_type = "static"
+
+[entities.plinth_source_lip]
+archetype = "furniture"
+parent = "ex_source"
+[entities.plinth_source_lip.transform]
+position = [0.0, -0.03, 1.212]
+[entities.plinth_source_lip.bounds]
+min = [-1.315, -0.03, -0.0125]
+max = [1.315, 0.03, 0.0125]
+[entities.plinth_source_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.source_foot]
+archetype = "furniture"
+parent = "ex_source"
+[entities.source_foot.transform]
+position = [0.0, 0.1, 0.0]
+[entities.source_foot.bounds]
+min = [-0.45, -0.1, -0.45]
+max = [0.45, 0.1, 0.45]
+shape = "cylinder"
+[entities.source_foot.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.source_post]
+archetype = "furniture"
+parent = "ex_source"
+[entities.source_post.transform]
+position = [0.0, 0.85, 0.0]
+[entities.source_post.bounds]
+min = [-0.08, -0.85, -0.08]
+max = [0.08, 0.85, 0.08]
+shape = "cylinder"
+[entities.source_post.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.source_cage]
+archetype = "furniture"
+parent = "ex_source"
+[entities.source_cage.transform]
+position = [0.0, 1.95, 0.0]
+[entities.source_cage.bounds]
+min = [-0.36, -0.03, -0.36]
+max = [0.36, 0.03, 0.36]
+shape = "cylinder"
+[entities.source_cage.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.source_roof]
+archetype = "furniture"
+parent = "ex_source"
+[entities.source_roof.transform]
+position = [0.0, 2.52, 0.0]
+[entities.source_roof.bounds]
+min = [-0.4, -0.15, -0.4]
+max = [0.4, 0.15, 0.4]
+shape = "sphere"
+[entities.source_roof.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# The beacon's hum: a placed loop, full within 2.5 m and silent past 16 m
+[entities.source_beacon]
+parent = "ex_source"
+[entities.source_beacon.transform]
+position = [0.0, 2.22, 0.0]
+[entities.source_beacon.audio_source]
+file = "audio/hum.wav"
+loop = true
+spatial = true
+volume = 0.0
+autoplay = false
+min_distance = 2.5
+max_distance = 16.0
+bus = "world"
+
+[entities.source_lamp]
+archetype = "furniture"
+parent = "ex_source"
+[entities.source_lamp.transform]
+position = [0.0, 2.22, 0.0]
+[entities.source_lamp.bounds]
+min = [-0.25, -0.25, -0.25]
+max = [0.25, 0.25, 0.25]
+shape = "sphere"
+[entities.source_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+[entities.source_lamp.light]
+type = "point"
+color = [1.0, 0.6, 0.2]
+intensity = 2.5
+range = 14.0
+
+# ---------------------------------------------------------------------------
+#  3  How far it carries: three pingers, one rolloff each (audio_source.rolloff)
+# ---------------------------------------------------------------------------
+
+# Exhibit: three pingers
+[entities.ex_rolloff]
+[entities.ex_rolloff.transform]
+position = [6.758, 2.1, -10.5157]
+rotation = [0.0, 327.2727, 0.0]
+
+[entities.plinth_rolloff]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.plinth_rolloff.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_rolloff.bounds]
+min = [-2.3, -0.25, -1.1]
+max = [2.3, 0.25, 1.1]
+[entities.plinth_rolloff.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_rolloff.collider]
+shape = "box"
+size = [4.6, 0.5, 2.2]
+[entities.plinth_rolloff.rigidbody]
+body_type = "static"
+
+[entities.plinth_rolloff_lip]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.plinth_rolloff_lip.transform]
+position = [0.0, -0.03, 1.112]
+[entities.plinth_rolloff_lip.bounds]
+min = [-2.315, -0.03, -0.0125]
+max = [2.315, 0.03, 0.0125]
+[entities.plinth_rolloff_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# A pinger: one ping each play_audio, rolloff 0.6
+[entities.rolloff_pinger_0]
+parent = "ex_rolloff"
+[entities.rolloff_pinger_0.transform]
+position = [-1.5, 1.95, 0.0]
+[entities.rolloff_pinger_0.audio_source]
+file = "audio/ping.wav"
+loop = false
+spatial = true
+volume = 0.9
+autoplay = false
+min_distance = 4.0
+max_distance = 60.0
+rolloff = 0.6
+bus = "world"
+group = "rolloff"
+
+[entities.rolloff_foot_0]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_foot_0.transform]
+position = [-1.5, 0.08, 0.0]
+[entities.rolloff_foot_0.bounds]
+min = [-0.3, -0.08, -0.3]
+max = [0.3, 0.08, 0.3]
+shape = "cylinder"
+[entities.rolloff_foot_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.rolloff_post_0]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_post_0.transform]
+position = [-1.5, 0.75, 0.0]
+[entities.rolloff_post_0.bounds]
+min = [-0.055, -0.75, -0.055]
+max = [0.055, 0.75, 0.055]
+shape = "cylinder"
+[entities.rolloff_post_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.rolloff_horn_0]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_horn_0.transform]
+position = [-1.5, 1.5, 0.12]
+rotation = [90.0, 0.0, 0.0]
+[entities.rolloff_horn_0.bounds]
+min = [-0.17, -0.15, -0.17]
+max = [0.17, 0.15, 0.17]
+shape = "cylinder"
+[entities.rolloff_horn_0.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.rolloff_lamp_0]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_lamp_0.transform]
+position = [-1.5, 1.95, 0.0]
+[entities.rolloff_lamp_0.bounds]
+min = [-0.18, -0.18, -0.18]
+max = [0.18, 0.18, 0.18]
+shape = "sphere"
+[entities.rolloff_lamp_0.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+
+# A pinger: one ping each play_audio, rolloff 1.0
+[entities.rolloff_pinger_1]
+parent = "ex_rolloff"
+[entities.rolloff_pinger_1.transform]
+position = [0.0, 1.95, 0.0]
+[entities.rolloff_pinger_1.audio_source]
+file = "audio/ping.wav"
+loop = false
+spatial = true
+volume = 0.9
+autoplay = false
+min_distance = 4.0
+max_distance = 60.0
+rolloff = 1.0
+bus = "world"
+group = "rolloff"
+
+[entities.rolloff_foot_1]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_foot_1.transform]
+position = [0.0, 0.08, 0.0]
+[entities.rolloff_foot_1.bounds]
+min = [-0.3, -0.08, -0.3]
+max = [0.3, 0.08, 0.3]
+shape = "cylinder"
+[entities.rolloff_foot_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.rolloff_post_1]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_post_1.transform]
+position = [0.0, 0.75, 0.0]
+[entities.rolloff_post_1.bounds]
+min = [-0.055, -0.75, -0.055]
+max = [0.055, 0.75, 0.055]
+shape = "cylinder"
+[entities.rolloff_post_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.rolloff_horn_1]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_horn_1.transform]
+position = [0.0, 1.5, 0.12]
+rotation = [90.0, 0.0, 0.0]
+[entities.rolloff_horn_1.bounds]
+min = [-0.17, -0.15, -0.17]
+max = [0.17, 0.15, 0.17]
+shape = "cylinder"
+[entities.rolloff_horn_1.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.rolloff_lamp_1]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_lamp_1.transform]
+position = [0.0, 1.95, 0.0]
+[entities.rolloff_lamp_1.bounds]
+min = [-0.18, -0.18, -0.18]
+max = [0.18, 0.18, 0.18]
+shape = "sphere"
+[entities.rolloff_lamp_1.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+[entities.rolloff_lamp_1.light]
+type = "point"
+color = [1.0, 0.6, 0.2]
+intensity = 1.6
+range = 12.0
+
+# A pinger: one ping each play_audio, rolloff 2.0
+[entities.rolloff_pinger_2]
+parent = "ex_rolloff"
+[entities.rolloff_pinger_2.transform]
+position = [1.5, 1.95, 0.0]
+[entities.rolloff_pinger_2.audio_source]
+file = "audio/ping.wav"
+loop = false
+spatial = true
+volume = 0.9
+autoplay = false
+min_distance = 4.0
+max_distance = 60.0
+rolloff = 2.0
+bus = "world"
+group = "rolloff"
+
+[entities.rolloff_foot_2]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_foot_2.transform]
+position = [1.5, 0.08, 0.0]
+[entities.rolloff_foot_2.bounds]
+min = [-0.3, -0.08, -0.3]
+max = [0.3, 0.08, 0.3]
+shape = "cylinder"
+[entities.rolloff_foot_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.rolloff_post_2]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_post_2.transform]
+position = [1.5, 0.75, 0.0]
+[entities.rolloff_post_2.bounds]
+min = [-0.055, -0.75, -0.055]
+max = [0.055, 0.75, 0.055]
+shape = "cylinder"
+[entities.rolloff_post_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.rolloff_horn_2]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_horn_2.transform]
+position = [1.5, 1.5, 0.12]
+rotation = [90.0, 0.0, 0.0]
+[entities.rolloff_horn_2.bounds]
+min = [-0.17, -0.15, -0.17]
+max = [0.17, 0.15, 0.17]
+shape = "cylinder"
+[entities.rolloff_horn_2.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.rolloff_lamp_2]
+archetype = "furniture"
+parent = "ex_rolloff"
+[entities.rolloff_lamp_2.transform]
+position = [1.5, 1.95, 0.0]
+[entities.rolloff_lamp_2.bounds]
+min = [-0.18, -0.18, -0.18]
+max = [0.18, 0.18, 0.18]
+shape = "sphere"
+[entities.rolloff_lamp_2.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+
+# ---------------------------------------------------------------------------
+#  6  One sample, a whole scale: eight bells, one file, play_sound's pitch
+# ---------------------------------------------------------------------------
+
+# Exhibit: a carillon of eight bells
+[entities.ex_carillon]
+[entities.ex_carillon.transform]
+position = [11.3704, 2.1, -5.1927]
+rotation = [0.0, 294.5455, 0.0]
+
+[entities.plinth_carillon]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.plinth_carillon.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_carillon.bounds]
+min = [-3.0, -0.25, -1.2]
+max = [3.0, 0.25, 1.2]
+[entities.plinth_carillon.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_carillon.collider]
+shape = "box"
+size = [6.0, 0.5, 2.4]
+[entities.plinth_carillon.rigidbody]
+body_type = "static"
+
+[entities.plinth_carillon_lip]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.plinth_carillon_lip.transform]
+position = [0.0, -0.03, 1.212]
+[entities.plinth_carillon_lip.bounds]
+min = [-3.015, -0.03, -0.0125]
+max = [3.015, 0.03, 0.0125]
+[entities.plinth_carillon_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.screen_carillon]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.screen_carillon.transform]
+position = [0.0, 1.05, -1.55]
+[entities.screen_carillon.bounds]
+min = [-3.6, -1.8, -0.08]
+max = [3.6, 1.8, 0.08]
+[entities.screen_carillon.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.carillon_post_l]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_post_l.transform]
+position = [-2.8, 1.45, -0.2]
+[entities.carillon_post_l.bounds]
+min = [-0.07, -1.45, -0.07]
+max = [0.07, 1.45, 0.07]
+shape = "cylinder"
+[entities.carillon_post_l.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.carillon_post_r]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_post_r.transform]
+position = [2.8, 1.45, -0.2]
+[entities.carillon_post_r.bounds]
+min = [-0.07, -1.45, -0.07]
+max = [0.07, 1.45, 0.07]
+shape = "cylinder"
+[entities.carillon_post_r.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.carillon_beam]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_beam.transform]
+position = [0.0, 2.9, -0.2]
+[entities.carillon_beam.bounds]
+min = [-2.95, -0.07, -0.09]
+max = [2.95, 0.07, 0.09]
+[entities.carillon_beam.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.carillon_rod_0]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_rod_0.transform]
+position = [-2.28, 2.545, -0.2]
+[entities.carillon_rod_0.bounds]
+min = [-0.015, -0.285, -0.015]
+max = [0.015, 0.285, 0.015]
+shape = "cylinder"
+[entities.carillon_rod_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# Bell 1: the one bell file at pitch 1.000
+[entities.carillon_bell_0]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_bell_0.transform]
+position = [-2.28, 1.96, -0.2]
+[entities.carillon_bell_0.bounds]
+min = [-0.28, -0.3, -0.28]
+max = [0.28, 0.3, 0.28]
+shape = "cylinder"
+[entities.carillon_bell_0.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.carillon_crown_0]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_crown_0.transform]
+position = [-2.28, 2.26, -0.2]
+[entities.carillon_crown_0.bounds]
+min = [-0.2576, -0.14, -0.2576]
+max = [0.2576, 0.14, 0.2576]
+shape = "sphere"
+[entities.carillon_crown_0.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_lip_0]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_lip_0.transform]
+position = [-2.28, 1.66, -0.2]
+[entities.carillon_lip_0.bounds]
+min = [-0.3248, -0.0175, -0.3248]
+max = [0.3248, 0.0175, 0.3248]
+shape = "cylinder"
+[entities.carillon_lip_0.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_rod_1]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_rod_1.transform]
+position = [-1.63, 2.5541, -0.2]
+[entities.carillon_rod_1.bounds]
+min = [-0.015, -0.2759, -0.015]
+max = [0.015, 0.2759, 0.015]
+shape = "cylinder"
+[entities.carillon_rod_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# Bell 2: the one bell file at pitch 1.122
+[entities.carillon_bell_1]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_bell_1.transform]
+position = [-1.63, 2.0032, -0.2]
+[entities.carillon_bell_1.bounds]
+min = [-0.2568, -0.2751, -0.2568]
+max = [0.2568, 0.2751, 0.2568]
+shape = "cylinder"
+[entities.carillon_bell_1.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.carillon_crown_1]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_crown_1.transform]
+position = [-1.63, 2.2783, -0.2]
+[entities.carillon_crown_1.bounds]
+min = [-0.2362, -0.1284, -0.2362]
+max = [0.2362, 0.1284, 0.2362]
+shape = "sphere"
+[entities.carillon_crown_1.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_lip_1]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_lip_1.transform]
+position = [-1.63, 1.7281, -0.2]
+[entities.carillon_lip_1.bounds]
+min = [-0.2978, -0.0175, -0.2978]
+max = [0.2978, 0.0175, 0.2978]
+shape = "cylinder"
+[entities.carillon_lip_1.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_rod_2]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_rod_2.transform]
+position = [-0.98, 2.5625, -0.2]
+[entities.carillon_rod_2.bounds]
+min = [-0.015, -0.2675, -0.015]
+max = [0.015, 0.2675, 0.015]
+shape = "cylinder"
+[entities.carillon_rod_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# Bell 3: the one bell file at pitch 1.260
+[entities.carillon_bell_2]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_bell_2.transform]
+position = [-0.98, 2.0427, -0.2]
+[entities.carillon_bell_2.bounds]
+min = [-0.2355, -0.2523, -0.2355]
+max = [0.2355, 0.2523, 0.2355]
+shape = "cylinder"
+[entities.carillon_bell_2.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.carillon_crown_2]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_crown_2.transform]
+position = [-0.98, 2.295, -0.2]
+[entities.carillon_crown_2.bounds]
+min = [-0.2166, -0.1177, -0.2166]
+max = [0.2166, 0.1177, 0.2166]
+shape = "sphere"
+[entities.carillon_crown_2.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_lip_2]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_lip_2.transform]
+position = [-0.98, 1.7905, -0.2]
+[entities.carillon_lip_2.bounds]
+min = [-0.2731, -0.0175, -0.2731]
+max = [0.2731, 0.0175, 0.2731]
+shape = "cylinder"
+[entities.carillon_lip_2.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_rod_3]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_rod_3.transform]
+position = [-0.33, 2.5664, -0.2]
+[entities.carillon_rod_3.bounds]
+min = [-0.015, -0.2636, -0.015]
+max = [0.015, 0.2636, 0.015]
+shape = "cylinder"
+[entities.carillon_rod_3.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# Bell 4: the one bell file at pitch 1.335
+[entities.carillon_bell_3]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_bell_3.transform]
+position = [-0.33, 2.0613, -0.2]
+[entities.carillon_bell_3.bounds]
+min = [-0.2255, -0.2416, -0.2255]
+max = [0.2255, 0.2416, 0.2255]
+shape = "cylinder"
+[entities.carillon_bell_3.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.carillon_crown_3]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_crown_3.transform]
+position = [-0.33, 2.3028, -0.2]
+[entities.carillon_crown_3.bounds]
+min = [-0.2074, -0.1127, -0.2074]
+max = [0.2074, 0.1127, 0.2074]
+shape = "sphere"
+[entities.carillon_crown_3.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_lip_3]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_lip_3.transform]
+position = [-0.33, 1.8197, -0.2]
+[entities.carillon_lip_3.bounds]
+min = [-0.2615, -0.0175, -0.2615]
+max = [0.2615, 0.0175, 0.2615]
+shape = "cylinder"
+[entities.carillon_lip_3.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_rod_4]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_rod_4.transform]
+position = [0.32, 2.5738, -0.2]
+[entities.carillon_rod_4.bounds]
+min = [-0.015, -0.2562, -0.015]
+max = [0.015, 0.2562, 0.015]
+shape = "cylinder"
+[entities.carillon_rod_4.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# Bell 5: the one bell file at pitch 1.498
+[entities.carillon_bell_4]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_bell_4.transform]
+position = [0.32, 2.096, -0.2]
+[entities.carillon_bell_4.bounds]
+min = [-0.2068, -0.2215, -0.2068]
+max = [0.2068, 0.2215, 0.2068]
+shape = "cylinder"
+[entities.carillon_bell_4.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.carillon_crown_4]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_crown_4.transform]
+position = [0.32, 2.3175, -0.2]
+[entities.carillon_crown_4.bounds]
+min = [-0.1902, -0.1034, -0.1902]
+max = [0.1902, 0.1034, 0.1902]
+shape = "sphere"
+[entities.carillon_crown_4.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_lip_4]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_lip_4.transform]
+position = [0.32, 1.8745, -0.2]
+[entities.carillon_lip_4.bounds]
+min = [-0.2398, -0.0175, -0.2398]
+max = [0.2398, 0.0175, 0.2398]
+shape = "cylinder"
+[entities.carillon_lip_4.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_rod_5]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_rod_5.transform]
+position = [0.97, 2.5805, -0.2]
+[entities.carillon_rod_5.bounds]
+min = [-0.015, -0.2495, -0.015]
+max = [0.015, 0.2495, 0.015]
+shape = "cylinder"
+[entities.carillon_rod_5.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# Bell 6: the one bell file at pitch 1.682
+[entities.carillon_bell_5]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_bell_5.transform]
+position = [0.97, 2.1279, -0.2]
+[entities.carillon_bell_5.bounds]
+min = [-0.1896, -0.2031, -0.1896]
+max = [0.1896, 0.2031, 0.1896]
+shape = "cylinder"
+[entities.carillon_bell_5.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.carillon_crown_5]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_crown_5.transform]
+position = [0.97, 2.331, -0.2]
+[entities.carillon_crown_5.bounds]
+min = [-0.1744, -0.0948, -0.1744]
+max = [0.1744, 0.0948, 0.1744]
+shape = "sphere"
+[entities.carillon_crown_5.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_lip_5]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_lip_5.transform]
+position = [0.97, 1.9248, -0.2]
+[entities.carillon_lip_5.bounds]
+min = [-0.2199, -0.0175, -0.2199]
+max = [0.2199, 0.0175, 0.2199]
+shape = "cylinder"
+[entities.carillon_lip_5.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_rod_6]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_rod_6.transform]
+position = [1.62, 2.5867, -0.2]
+[entities.carillon_rod_6.bounds]
+min = [-0.015, -0.2433, -0.015]
+max = [0.015, 0.2433, 0.015]
+shape = "cylinder"
+[entities.carillon_rod_6.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# Bell 7: the one bell file at pitch 1.888
+[entities.carillon_bell_6]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_bell_6.transform]
+position = [1.62, 2.1571, -0.2]
+[entities.carillon_bell_6.bounds]
+min = [-0.1739, -0.1863, -0.1739]
+max = [0.1739, 0.1863, 0.1739]
+shape = "cylinder"
+[entities.carillon_bell_6.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.carillon_crown_6]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_crown_6.transform]
+position = [1.62, 2.3434, -0.2]
+[entities.carillon_crown_6.bounds]
+min = [-0.16, -0.0869, -0.16]
+max = [0.16, 0.0869, 0.16]
+shape = "sphere"
+[entities.carillon_crown_6.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_lip_6]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_lip_6.transform]
+position = [1.62, 1.9708, -0.2]
+[entities.carillon_lip_6.bounds]
+min = [-0.2017, -0.0175, -0.2017]
+max = [0.2017, 0.0175, 0.2017]
+shape = "cylinder"
+[entities.carillon_lip_6.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_rod_7]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_rod_7.transform]
+position = [2.27, 2.5896, -0.2]
+[entities.carillon_rod_7.bounds]
+min = [-0.015, -0.2404, -0.015]
+max = [0.015, 0.2404, 0.015]
+shape = "cylinder"
+[entities.carillon_rod_7.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# Bell 8: the one bell file at pitch 2.000
+[entities.carillon_bell_7]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_bell_7.transform]
+position = [2.27, 2.1708, -0.2]
+[entities.carillon_bell_7.bounds]
+min = [-0.1665, -0.1784, -0.1665]
+max = [0.1665, 0.1784, 0.1665]
+shape = "cylinder"
+[entities.carillon_bell_7.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.carillon_crown_7]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_crown_7.transform]
+position = [2.27, 2.3492, -0.2]
+[entities.carillon_crown_7.bounds]
+min = [-0.1532, -0.0832, -0.1532]
+max = [0.1532, 0.0832, 0.1532]
+shape = "sphere"
+[entities.carillon_crown_7.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_lip_7]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_lip_7.transform]
+position = [2.27, 1.9924, -0.2]
+[entities.carillon_lip_7.bounds]
+min = [-0.1931, -0.0175, -0.1931]
+max = [0.1931, 0.0175, 0.1931]
+shape = "cylinder"
+[entities.carillon_lip_7.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.carillon_lamp]
+archetype = "furniture"
+parent = "ex_carillon"
+[entities.carillon_lamp.transform]
+position = [0.0, 0.16, 0.75]
+[entities.carillon_lamp.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.carillon_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+[entities.carillon_lamp.light]
+type = "point"
+color = [1.0, 0.84, 0.5]
+intensity = 2.2
+range = 9.0
+
+# ---------------------------------------------------------------------------
+#  7  Loops, fades and a queue: looping, set_sound_volume, stop_sound, is_sound_playing
+# ---------------------------------------------------------------------------
+
+# Exhibit: two beds and three calls
+[entities.ex_loops]
+[entities.ex_loops.transform]
+position = [12.3728, 2.1, 1.7789]
+rotation = [0.0, 261.8182, 0.0]
+
+[entities.plinth_loops]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.plinth_loops.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_loops.bounds]
+min = [-2.5, -0.25, -1.2]
+max = [2.5, 0.25, 1.2]
+[entities.plinth_loops.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_loops.collider]
+shape = "box"
+size = [5.0, 0.5, 2.4]
+[entities.plinth_loops.rigidbody]
+body_type = "static"
+
+[entities.plinth_loops_lip]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.plinth_loops_lip.transform]
+position = [0.0, -0.03, 1.212]
+[entities.plinth_loops_lip.bounds]
+min = [-2.515, -0.03, -0.0125]
+max = [2.515, 0.03, 0.0125]
+[entities.plinth_loops_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.screen_loops]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.screen_loops.transform]
+position = [0.0, 1.05, -1.55]
+[entities.screen_loops.bounds]
+min = [-3.1, -1.8, -0.08]
+max = [3.1, 1.8, 0.08]
+[entities.screen_loops.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.loops_base_rain]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_base_rain.transform]
+position = [-1.75, 0.07, -0.1]
+[entities.loops_base_rain.bounds]
+min = [-0.4, -0.07, -0.4]
+max = [0.4, 0.07, 0.4]
+shape = "cylinder"
+[entities.loops_base_rain.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.loops_glass_rain]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_glass_rain.transform]
+position = [-1.75, 1.0, -0.1]
+[entities.loops_glass_rain.bounds]
+min = [-0.33, -0.86, -0.33]
+max = [0.33, 0.86, 0.33]
+shape = "cylinder"
+[entities.loops_glass_rain.material]
+color = [0.65, 0.8, 0.95, 0.14]
+roughness = 0.1
+metallic = 0.0
+opacity = 0.14
+cast_shadows = false
+
+[entities.loops_cap_rain]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_cap_rain.transform]
+position = [-1.75, 1.9, -0.1]
+[entities.loops_cap_rain.bounds]
+min = [-0.4, -0.05, -0.4]
+max = [0.4, 0.05, 0.4]
+shape = "cylinder"
+[entities.loops_cap_rain.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.loops_core_rain]
+parent = "ex_loops"
+[entities.loops_core_rain.transform]
+position = [-1.75, 0.16, -0.1]
+scale = [1.0, 0.02, 1.0]
+
+[entities.loops_fill_rain]
+archetype = "furniture"
+parent = "loops_core_rain"
+[entities.loops_fill_rain.transform]
+position = [0.0, 0.8, 0.0]
+[entities.loops_fill_rain.bounds]
+min = [-0.2, -0.8, -0.2]
+max = [0.2, 0.8, 0.2]
+shape = "cylinder"
+[entities.loops_fill_rain.material]
+color = [0.08, 0.09, 0.12, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.loops_base_wind]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_base_wind.transform]
+position = [-0.65, 0.07, -0.1]
+[entities.loops_base_wind.bounds]
+min = [-0.4, -0.07, -0.4]
+max = [0.4, 0.07, 0.4]
+shape = "cylinder"
+[entities.loops_base_wind.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.loops_glass_wind]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_glass_wind.transform]
+position = [-0.65, 1.0, -0.1]
+[entities.loops_glass_wind.bounds]
+min = [-0.33, -0.86, -0.33]
+max = [0.33, 0.86, 0.33]
+shape = "cylinder"
+[entities.loops_glass_wind.material]
+color = [0.65, 0.8, 0.95, 0.14]
+roughness = 0.1
+metallic = 0.0
+opacity = 0.14
+cast_shadows = false
+
+[entities.loops_cap_wind]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_cap_wind.transform]
+position = [-0.65, 1.9, -0.1]
+[entities.loops_cap_wind.bounds]
+min = [-0.4, -0.05, -0.4]
+max = [0.4, 0.05, 0.4]
+shape = "cylinder"
+[entities.loops_cap_wind.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.loops_core_wind]
+parent = "ex_loops"
+[entities.loops_core_wind.transform]
+position = [-0.65, 0.16, -0.1]
+scale = [1.0, 0.02, 1.0]
+
+[entities.loops_fill_wind]
+archetype = "furniture"
+parent = "loops_core_wind"
+[entities.loops_fill_wind.transform]
+position = [0.0, 0.8, 0.0]
+[entities.loops_fill_wind.bounds]
+min = [-0.2, -0.8, -0.2]
+max = [0.2, 0.8, 0.2]
+shape = "cylinder"
+[entities.loops_fill_wind.material]
+color = [0.08, 0.09, 0.12, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.loops_call_post_0]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_call_post_0.transform]
+position = [0.75, 0.45, 0.0]
+[entities.loops_call_post_0.bounds]
+min = [-0.035, -0.45, -0.035]
+max = [0.035, 0.45, 0.035]
+shape = "cylinder"
+[entities.loops_call_post_0.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.loops_call_0]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_call_0.transform]
+position = [0.75, 1.08, 0.0]
+[entities.loops_call_0.bounds]
+min = [-0.17, -0.17, -0.17]
+max = [0.17, 0.17, 0.17]
+shape = "sphere"
+[entities.loops_call_0.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.015, 0.05, 0.0275]
+cast_shadows = false
+
+[entities.loops_call_post_1]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_call_post_1.transform]
+position = [1.45, 0.575, 0.0]
+[entities.loops_call_post_1.bounds]
+min = [-0.035, -0.575, -0.035]
+max = [0.035, 0.575, 0.035]
+shape = "cylinder"
+[entities.loops_call_post_1.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.loops_call_1]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_call_1.transform]
+position = [1.45, 1.33, 0.0]
+[entities.loops_call_1.bounds]
+min = [-0.17, -0.17, -0.17]
+max = [0.17, 0.17, 0.17]
+shape = "sphere"
+[entities.loops_call_1.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.015, 0.05, 0.0275]
+cast_shadows = false
+
+[entities.loops_call_post_2]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_call_post_2.transform]
+position = [2.15, 0.7, 0.0]
+[entities.loops_call_post_2.bounds]
+min = [-0.035, -0.7, -0.035]
+max = [0.035, 0.7, 0.035]
+shape = "cylinder"
+[entities.loops_call_post_2.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.loops_call_2]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_call_2.transform]
+position = [2.15, 1.58, 0.0]
+[entities.loops_call_2.bounds]
+min = [-0.17, -0.17, -0.17]
+max = [0.17, 0.17, 0.17]
+shape = "sphere"
+[entities.loops_call_2.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.015, 0.05, 0.0275]
+cast_shadows = false
+
+[entities.loops_lamp]
+archetype = "furniture"
+parent = "ex_loops"
+[entities.loops_lamp.transform]
+position = [-1.2, 2.3, 0.5]
+[entities.loops_lamp.bounds]
+min = [-0.08, -0.08, -0.08]
+max = [0.08, 0.08, 0.08]
+shape = "sphere"
+[entities.loops_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.016, 0.031, 0.05]
+cast_shadows = false
+[entities.loops_lamp.light]
+type = "point"
+color = [0.32, 0.62, 1.0]
+intensity = 1.8
+range = 9.0
+
+# ---------------------------------------------------------------------------
+#  8  Speed heard as pitch: a rotor whose note is its turning (set_sound_pitch)
+# ---------------------------------------------------------------------------
+
+# Exhibit: a rotor
+[entities.ex_pitch]
+[entities.ex_pitch.transform]
+position = [9.4469, 2.1, 8.1858]
+rotation = [0.0, 229.0909, 0.0]
+
+[entities.plinth_pitch]
+archetype = "furniture"
+parent = "ex_pitch"
+[entities.plinth_pitch.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_pitch.bounds]
+min = [-1.9, -0.25, -1.2]
+max = [1.9, 0.25, 1.2]
+[entities.plinth_pitch.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_pitch.collider]
+shape = "box"
+size = [3.8, 0.5, 2.4]
+[entities.plinth_pitch.rigidbody]
+body_type = "static"
+
+[entities.plinth_pitch_lip]
+archetype = "furniture"
+parent = "ex_pitch"
+[entities.plinth_pitch_lip.transform]
+position = [0.0, -0.03, 1.212]
+[entities.plinth_pitch_lip.bounds]
+min = [-1.915, -0.03, -0.0125]
+max = [1.915, 0.03, 0.0125]
+[entities.plinth_pitch_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.screen_pitch]
+archetype = "furniture"
+parent = "ex_pitch"
+[entities.screen_pitch.transform]
+position = [0.0, 1.05, -1.55]
+[entities.screen_pitch.bounds]
+min = [-2.5, -1.8, -0.08]
+max = [2.5, 1.8, 0.08]
+[entities.screen_pitch.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.pitch_foot]
+archetype = "furniture"
+parent = "ex_pitch"
+[entities.pitch_foot.transform]
+position = [0.0, 0.09, -0.25]
+[entities.pitch_foot.bounds]
+min = [-0.65, -0.09, -0.35]
+max = [0.65, 0.09, 0.35]
+[entities.pitch_foot.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.pitch_post]
+archetype = "furniture"
+parent = "ex_pitch"
+[entities.pitch_post.transform]
+position = [0.0, 0.875, -0.25]
+[entities.pitch_post.bounds]
+min = [-0.1, -0.875, -0.1]
+max = [0.1, 0.875, 0.1]
+shape = "cylinder"
+[entities.pitch_post.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+# The rotor: the director turns it as fast as its loop's pitch
+[entities.pitch_rotor]
+parent = "ex_pitch"
+[entities.pitch_rotor.transform]
+position = [0.0, 1.75, 0.0]
+
+[entities.pitch_hub]
+archetype = "furniture"
+parent = "pitch_rotor"
+[entities.pitch_hub.transform]
+position = [0.0, 0.0, 0.0]
+rotation = [90.0, 0.0, 0.0]
+[entities.pitch_hub.bounds]
+min = [-0.18, -0.1, -0.18]
+max = [0.18, 0.1, 0.18]
+shape = "cylinder"
+[entities.pitch_hub.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.pitch_blade_0]
+archetype = "furniture"
+parent = "pitch_rotor"
+[entities.pitch_blade_0.transform]
+position = [0.0, 0.62, 0.0]
+rotation = [0.0, 18.0, -0.0]
+[entities.pitch_blade_0.bounds]
+min = [-0.08, -0.5, -0.02]
+max = [0.08, 0.5, 0.02]
+[entities.pitch_blade_0.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.pitch_blade_1]
+archetype = "furniture"
+parent = "pitch_rotor"
+[entities.pitch_blade_1.transform]
+position = [0.5369, 0.31, 0.0]
+rotation = [0.0, 18.0, -60.0]
+[entities.pitch_blade_1.bounds]
+min = [-0.08, -0.5, -0.02]
+max = [0.08, 0.5, 0.02]
+[entities.pitch_blade_1.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.pitch_blade_2]
+archetype = "furniture"
+parent = "pitch_rotor"
+[entities.pitch_blade_2.transform]
+position = [0.5369, -0.31, 0.0]
+rotation = [0.0, 18.0, -120.0]
+[entities.pitch_blade_2.bounds]
+min = [-0.08, -0.5, -0.02]
+max = [0.08, 0.5, 0.02]
+[entities.pitch_blade_2.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.pitch_blade_3]
+archetype = "furniture"
+parent = "pitch_rotor"
+[entities.pitch_blade_3.transform]
+position = [0.0, -0.62, 0.0]
+rotation = [0.0, 18.0, -180.0]
+[entities.pitch_blade_3.bounds]
+min = [-0.08, -0.5, -0.02]
+max = [0.08, 0.5, 0.02]
+[entities.pitch_blade_3.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.pitch_blade_4]
+archetype = "furniture"
+parent = "pitch_rotor"
+[entities.pitch_blade_4.transform]
+position = [-0.5369, -0.31, 0.0]
+rotation = [0.0, 18.0, -240.0]
+[entities.pitch_blade_4.bounds]
+min = [-0.08, -0.5, -0.02]
+max = [0.08, 0.5, 0.02]
+[entities.pitch_blade_4.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.pitch_blade_5]
+archetype = "furniture"
+parent = "pitch_rotor"
+[entities.pitch_blade_5.transform]
+position = [-0.5369, 0.31, 0.0]
+rotation = [0.0, 18.0, -300.0]
+[entities.pitch_blade_5.bounds]
+min = [-0.08, -0.5, -0.02]
+max = [0.08, 0.5, 0.02]
+[entities.pitch_blade_5.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.pitch_tip]
+archetype = "furniture"
+parent = "pitch_rotor"
+[entities.pitch_tip.transform]
+position = [0.0, 1.12, 0.0]
+[entities.pitch_tip.bounds]
+min = [-0.08, -0.08, -0.08]
+max = [0.08, 0.08, 0.08]
+shape = "sphere"
+[entities.pitch_tip.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+
+[entities.pitch_lamp]
+archetype = "furniture"
+parent = "ex_pitch"
+[entities.pitch_lamp.transform]
+position = [1.3, 0.2, 0.6]
+[entities.pitch_lamp.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.pitch_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+[entities.pitch_lamp.light]
+type = "point"
+color = [1.0, 0.6, 0.2]
+intensity = 2.0
+range = 9.0
+
+# ---------------------------------------------------------------------------
+#  9  A mixer in a table: the scene's buses as seven faders
+# ---------------------------------------------------------------------------
+
+# Exhibit: the desk
+[entities.ex_buses]
+[entities.ex_buses.transform]
+position = [3.5217, 2.1, 11.9937]
+rotation = [0.0, 196.3636, 0.0]
+
+[entities.plinth_buses]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.plinth_buses.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_buses.bounds]
+min = [-2.7, -0.25, -1.2]
+max = [2.7, 0.25, 1.2]
+[entities.plinth_buses.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_buses.collider]
+shape = "box"
+size = [5.4, 0.5, 2.4]
+[entities.plinth_buses.rigidbody]
+body_type = "static"
+
+[entities.plinth_buses_lip]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.plinth_buses_lip.transform]
+position = [0.0, -0.03, 1.212]
+[entities.plinth_buses_lip.bounds]
+min = [-2.715, -0.03, -0.0125]
+max = [2.715, 0.03, 0.0125]
+[entities.plinth_buses_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.screen_buses]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.screen_buses.transform]
+position = [0.0, 1.05, -1.55]
+[entities.screen_buses.bounds]
+min = [-3.3, -1.8, -0.08]
+max = [3.3, 1.8, 0.08]
+[entities.screen_buses.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.buses_board]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_board.transform]
+position = [0.0, 1.05, -0.45]
+[entities.buses_board.bounds]
+min = [-2.45, -1.0, -0.06]
+max = [2.45, 1.0, 0.06]
+[entities.buses_board.material]
+color = [0.07, 0.075, 0.09, 1.0]
+roughness = 0.6
+metallic = 0.0
+
+[entities.buses_rail]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_rail.transform]
+position = [0.0, 2.1, -0.45]
+[entities.buses_rail.bounds]
+min = [-2.5, -0.035, -0.09]
+max = [2.5, 0.035, 0.09]
+[entities.buses_rail.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.buses_slot_sfx]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_slot_sfx.transform]
+position = [-2.1, 0.95, -0.38]
+[entities.buses_slot_sfx.bounds]
+min = [-0.035, -0.67, -0.015]
+max = [0.035, 0.67, 0.015]
+[entities.buses_slot_sfx.material]
+color = [0.02, 0.02, 0.025, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+# The sfx fader: the director sets its height to the bus's volume
+[entities.buses_fader_sfx]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_fader_sfx.transform]
+position = [-2.1, 0.3, -0.33]
+[entities.buses_fader_sfx.bounds]
+min = [-0.17, -0.06, -0.06]
+max = [0.17, 0.06, 0.06]
+[entities.buses_fader_sfx.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.buses_lamp_sfx]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_lamp_sfx.transform]
+position = [-2.1, 1.86, -0.3]
+[entities.buses_lamp_sfx.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.buses_lamp_sfx.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.046, 0.047, 0.05]
+cast_shadows = false
+
+[entities.buses_slot_music]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_slot_music.transform]
+position = [-1.4, 0.95, -0.38]
+[entities.buses_slot_music.bounds]
+min = [-0.035, -0.67, -0.015]
+max = [0.035, 0.67, 0.015]
+[entities.buses_slot_music.material]
+color = [0.02, 0.02, 0.025, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+# The music fader: the director sets its height to the bus's volume
+[entities.buses_fader_music]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_fader_music.transform]
+position = [-1.4, 0.3, -0.33]
+[entities.buses_fader_music.bounds]
+min = [-0.17, -0.06, -0.06]
+max = [0.17, 0.06, 0.06]
+[entities.buses_fader_music.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.buses_lamp_music]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_lamp_music.transform]
+position = [-1.4, 1.86, -0.3]
+[entities.buses_lamp_music.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.buses_lamp_music.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.04, 0.021, 0.05]
+cast_shadows = false
+
+[entities.buses_slot_world]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_slot_world.transform]
+position = [-0.7, 0.95, -0.38]
+[entities.buses_slot_world.bounds]
+min = [-0.035, -0.67, -0.015]
+max = [0.035, 0.67, 0.015]
+[entities.buses_slot_world.material]
+color = [0.02, 0.02, 0.025, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+# The world fader: the director sets its height to the bus's volume
+[entities.buses_fader_world]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_fader_world.transform]
+position = [-0.7, 0.3, -0.33]
+[entities.buses_fader_world.bounds]
+min = [-0.17, -0.06, -0.06]
+max = [0.17, 0.06, 0.06]
+[entities.buses_fader_world.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.buses_lamp_world]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_lamp_world.transform]
+position = [-0.7, 1.86, -0.3]
+[entities.buses_lamp_world.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.buses_lamp_world.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.03, 0.01]
+cast_shadows = false
+
+[entities.buses_slot_bells]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_slot_bells.transform]
+position = [-0.0, 0.95, -0.38]
+[entities.buses_slot_bells.bounds]
+min = [-0.035, -0.67, -0.015]
+max = [0.035, 0.67, 0.015]
+[entities.buses_slot_bells.material]
+color = [0.02, 0.02, 0.025, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+# The bells fader: the director sets its height to the bus's volume
+[entities.buses_fader_bells]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_fader_bells.transform]
+position = [-0.0, 0.3, -0.33]
+[entities.buses_fader_bells.bounds]
+min = [-0.17, -0.06, -0.06]
+max = [0.17, 0.06, 0.06]
+[entities.buses_fader_bells.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.buses_lamp_bells]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_lamp_bells.transform]
+position = [-0.0, 1.86, -0.3]
+[entities.buses_lamp_bells.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.buses_lamp_bells.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+
+[entities.buses_slot_shore]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_slot_shore.transform]
+position = [0.7, 0.95, -0.38]
+[entities.buses_slot_shore.bounds]
+min = [-0.035, -0.67, -0.015]
+max = [0.035, 0.67, 0.015]
+[entities.buses_slot_shore.material]
+color = [0.02, 0.02, 0.025, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+# The shore fader: the director sets its height to the bus's volume
+[entities.buses_fader_shore]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_fader_shore.transform]
+position = [0.7, 0.3, -0.33]
+[entities.buses_fader_shore.bounds]
+min = [-0.17, -0.06, -0.06]
+max = [0.17, 0.06, 0.06]
+[entities.buses_fader_shore.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.buses_lamp_shore]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_lamp_shore.transform]
+position = [0.7, 1.86, -0.3]
+[entities.buses_lamp_shore.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.buses_lamp_shore.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.0175, 0.0425, 0.045]
+cast_shadows = false
+
+[entities.buses_slot_weather]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_slot_weather.transform]
+position = [1.4, 0.95, -0.38]
+[entities.buses_slot_weather.bounds]
+min = [-0.035, -0.67, -0.015]
+max = [0.035, 0.67, 0.015]
+[entities.buses_slot_weather.material]
+color = [0.02, 0.02, 0.025, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+# The weather fader: the director sets its height to the bus's volume
+[entities.buses_fader_weather]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_fader_weather.transform]
+position = [1.4, 0.3, -0.33]
+[entities.buses_fader_weather.bounds]
+min = [-0.17, -0.06, -0.06]
+max = [0.17, 0.06, 0.06]
+[entities.buses_fader_weather.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.buses_lamp_weather]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_lamp_weather.transform]
+position = [1.4, 1.86, -0.3]
+[entities.buses_lamp_weather.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.buses_lamp_weather.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.016, 0.031, 0.05]
+cast_shadows = false
+
+[entities.buses_slot_signal]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_slot_signal.transform]
+position = [2.1, 0.95, -0.38]
+[entities.buses_slot_signal.bounds]
+min = [-0.035, -0.67, -0.015]
+max = [0.035, 0.67, 0.015]
+[entities.buses_slot_signal.material]
+color = [0.02, 0.02, 0.025, 1.0]
+roughness = 0.6
+metallic = 0.0
+cast_shadows = false
+
+# The signal fader: the director sets its height to the bus's volume
+[entities.buses_fader_signal]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_fader_signal.transform]
+position = [2.1, 0.3, -0.33]
+[entities.buses_fader_signal.bounds]
+min = [-0.17, -0.06, -0.06]
+max = [0.17, 0.06, 0.06]
+[entities.buses_fader_signal.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.buses_lamp_signal]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_lamp_signal.transform]
+position = [2.1, 1.86, -0.3]
+[entities.buses_lamp_signal.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.buses_lamp_signal.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.015, 0.05, 0.0275]
+cast_shadows = false
+
+[entities.buses_key]
+archetype = "furniture"
+parent = "ex_buses"
+[entities.buses_key.transform]
+position = [0.0, 2.5, 0.7]
+[entities.buses_key.bounds]
+min = [-0.07, -0.07, -0.07]
+max = [0.07, 0.07, 0.07]
+shape = "sphere"
+[entities.buses_key.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.045, 0.0425, 0.0375]
+cast_shadows = false
+[entities.buses_key.light]
+type = "point"
+color = [0.9, 0.85, 0.75]
+intensity = 2.4
+range = 9.0
+
+# ---------------------------------------------------------------------------
+#  10  Making room: the music dips under the signal lamp's call (a bus's duck)
+# ---------------------------------------------------------------------------
+
+# Exhibit: the signal lamp
+[entities.ex_duck]
+[entities.ex_duck.transform]
+position = [-3.5217, 2.1, 11.9937]
+rotation = [0.0, 163.6364, 0.0]
+
+[entities.plinth_duck]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.plinth_duck.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_duck.bounds]
+min = [-1.9, -0.25, -1.2]
+max = [1.9, 0.25, 1.2]
+[entities.plinth_duck.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_duck.collider]
+shape = "box"
+size = [3.8, 0.5, 2.4]
+[entities.plinth_duck.rigidbody]
+body_type = "static"
+
+[entities.plinth_duck_lip]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.plinth_duck_lip.transform]
+position = [0.0, -0.03, 1.212]
+[entities.plinth_duck_lip.bounds]
+min = [-1.915, -0.03, -0.0125]
+max = [1.915, 0.03, 0.0125]
+[entities.plinth_duck_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.screen_duck]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.screen_duck.transform]
+position = [0.0, 1.05, -1.55]
+[entities.screen_duck.bounds]
+min = [-2.5, -1.8, -0.08]
+max = [2.5, 1.8, 0.08]
+[entities.screen_duck.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.duck_foot]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.duck_foot.transform]
+position = [-0.8, 0.09, -0.2]
+[entities.duck_foot.bounds]
+min = [-0.4, -0.09, -0.4]
+max = [0.4, 0.09, 0.4]
+shape = "cylinder"
+[entities.duck_foot.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.duck_mast]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.duck_mast.transform]
+position = [-0.8, 1.25, -0.2]
+[entities.duck_mast.bounds]
+min = [-0.065, -1.25, -0.065]
+max = [0.065, 1.25, 0.065]
+shape = "cylinder"
+[entities.duck_mast.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.duck_yard]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.duck_yard.transform]
+position = [-0.8, 2.15, -0.2]
+[entities.duck_yard.bounds]
+min = [-0.75, -0.035, -0.035]
+max = [0.75, 0.035, 0.035]
+[entities.duck_yard.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.duck_hood]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.duck_hood.transform]
+position = [-0.8, 2.72, -0.2]
+[entities.duck_hood.bounds]
+min = [-0.33, -0.05, -0.33]
+max = [0.33, 0.05, 0.33]
+shape = "cylinder"
+[entities.duck_hood.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# The signal lamp: lit while its call is keyed, on the signal bus
+[entities.duck_lamp]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.duck_lamp.transform]
+position = [-0.8, 2.45, -0.2]
+[entities.duck_lamp.bounds]
+min = [-0.25, -0.25, -0.25]
+max = [0.25, 0.25, 0.25]
+shape = "sphere"
+[entities.duck_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.015, 0.05, 0.0275]
+cast_shadows = false
+[entities.duck_lamp.light]
+type = "point"
+color = [0.3, 1.0, 0.55]
+intensity = 0.6
+range = 12.0
+
+[entities.duck_gauge_base]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.duck_gauge_base.transform]
+position = [0.75, 0.07, -0.2]
+[entities.duck_gauge_base.bounds]
+min = [-0.35, -0.07, -0.35]
+max = [0.35, 0.07, 0.35]
+shape = "cylinder"
+[entities.duck_gauge_base.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.duck_gauge_glass]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.duck_gauge_glass.transform]
+position = [0.75, 1.1, -0.2]
+[entities.duck_gauge_glass.bounds]
+min = [-0.28, -0.96, -0.28]
+max = [0.28, 0.96, 0.28]
+shape = "cylinder"
+[entities.duck_gauge_glass.material]
+color = [0.65, 0.8, 0.95, 0.14]
+roughness = 0.1
+metallic = 0.0
+opacity = 0.14
+cast_shadows = false
+
+[entities.duck_gauge_cap]
+archetype = "furniture"
+parent = "ex_duck"
+[entities.duck_gauge_cap.transform]
+position = [0.75, 2.1, -0.2]
+[entities.duck_gauge_cap.bounds]
+min = [-0.35, -0.05, -0.35]
+max = [0.35, 0.05, 0.35]
+shape = "cylinder"
+[entities.duck_gauge_cap.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.duck_gauge]
+parent = "ex_duck"
+[entities.duck_gauge.transform]
+position = [0.75, 0.16, -0.2]
+
+[entities.duck_gauge_fill]
+archetype = "furniture"
+parent = "duck_gauge"
+[entities.duck_gauge_fill.transform]
+position = [0.0, 0.9, 0.0]
+[entities.duck_gauge_fill.bounds]
+min = [-0.17, -0.9, -0.17]
+max = [0.17, 0.9, 0.17]
+shape = "cylinder"
+[entities.duck_gauge_fill.material]
+color = [0.08, 0.07, 0.11, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+# ---------------------------------------------------------------------------
+#  11  Something in between: a bell under glass (set_bus_lowpass, set_audio_lowpass)
+# ---------------------------------------------------------------------------
+
+# Exhibit: the bell jar
+[entities.ex_lowpass]
+[entities.ex_lowpass.transform]
+position = [-9.4469, 2.1, 8.1858]
+rotation = [0.0, 130.9091, 0.0]
+
+[entities.plinth_lowpass]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.plinth_lowpass.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_lowpass.bounds]
+min = [-1.8, -0.25, -1.2]
+max = [1.8, 0.25, 1.2]
+[entities.plinth_lowpass.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_lowpass.collider]
+shape = "box"
+size = [3.6, 0.5, 2.4]
+[entities.plinth_lowpass.rigidbody]
+body_type = "static"
+
+[entities.plinth_lowpass_lip]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.plinth_lowpass_lip.transform]
+position = [0.0, -0.03, 1.212]
+[entities.plinth_lowpass_lip.bounds]
+min = [-1.815, -0.03, -0.0125]
+max = [1.815, 0.03, 0.0125]
+[entities.plinth_lowpass_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.screen_lowpass]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.screen_lowpass.transform]
+position = [0.0, 1.05, -1.55]
+[entities.screen_lowpass.bounds]
+min = [-2.4, -1.8, -0.08]
+max = [2.4, 1.8, 0.08]
+[entities.screen_lowpass.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.lowpass_stand]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.lowpass_stand.transform]
+position = [0.0, 0.2, 0.0]
+[entities.lowpass_stand.bounds]
+min = [-0.6, -0.2, -0.6]
+max = [0.6, 0.2, 0.6]
+shape = "cylinder"
+[entities.lowpass_stand.material]
+color = [0.1, 0.105, 0.125, 1.0]
+roughness = 0.4
+metallic = 0.0
+
+[entities.lowpass_post]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.lowpass_post.transform]
+position = [0.0, 0.575, 0.0]
+[entities.lowpass_post.bounds]
+min = [-0.025, -0.575, -0.025]
+max = [0.025, 0.575, 0.025]
+shape = "cylinder"
+[entities.lowpass_post.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.lowpass_arm]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.lowpass_arm.transform]
+position = [0.0, 1.15, 0.0]
+[entities.lowpass_arm.bounds]
+min = [-0.25, -0.02, -0.02]
+max = [0.25, 0.02, 0.02]
+[entities.lowpass_arm.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+# The bell under the jar: rung on the bells bus
+[entities.lowpass_bell]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.lowpass_bell.transform]
+position = [0.2, 0.9, 0.0]
+[entities.lowpass_bell.bounds]
+min = [-0.17, -0.18, -0.17]
+max = [0.17, 0.18, 0.17]
+shape = "cylinder"
+[entities.lowpass_bell.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+[entities.lowpass_bell_crown]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.lowpass_bell_crown.transform]
+position = [0.2, 1.08, 0.0]
+[entities.lowpass_bell_crown.bounds]
+min = [-0.155, -0.085, -0.155]
+max = [0.155, 0.085, 0.155]
+shape = "sphere"
+[entities.lowpass_bell_crown.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.lowpass_rail_l]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.lowpass_rail_l.transform]
+position = [-0.95, 1.65, -0.3]
+[entities.lowpass_rail_l.bounds]
+min = [-0.03, -1.65, -0.03]
+max = [0.03, 1.65, 0.03]
+shape = "cylinder"
+[entities.lowpass_rail_l.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.lowpass_rail_r]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.lowpass_rail_r.transform]
+position = [0.95, 1.65, -0.3]
+[entities.lowpass_rail_r.bounds]
+min = [-0.03, -1.65, -0.03]
+max = [0.03, 1.65, 0.03]
+shape = "cylinder"
+[entities.lowpass_rail_r.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.lowpass_rail_top]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.lowpass_rail_top.transform]
+position = [0.0, 3.3, -0.3]
+[entities.lowpass_rail_top.bounds]
+min = [-1.0, -0.035, -0.035]
+max = [1.0, 0.035, 0.035]
+[entities.lowpass_rail_top.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+# The jar: the director lowers it as it lowers the bells bus's cutoff
+[entities.lowpass_jar]
+parent = "ex_lowpass"
+[entities.lowpass_jar.transform]
+position = [0.0, 2.3, 0.0]
+
+[entities.lowpass_jar_glass]
+archetype = "furniture"
+parent = "lowpass_jar"
+[entities.lowpass_jar_glass.transform]
+position = [0.0, 0.0, 0.0]
+[entities.lowpass_jar_glass.bounds]
+min = [-0.525, -0.75, -0.525]
+max = [0.525, 0.75, 0.525]
+shape = "cylinder"
+[entities.lowpass_jar_glass.material]
+color = [0.65, 0.85, 0.95, 0.22]
+roughness = 0.05
+metallic = 0.0
+opacity = 0.22
+cast_shadows = false
+
+[entities.lowpass_jar_dome]
+archetype = "furniture"
+parent = "lowpass_jar"
+[entities.lowpass_jar_dome.transform]
+position = [0.0, 0.75, 0.0]
+[entities.lowpass_jar_dome.bounds]
+min = [-0.525, -0.25, -0.525]
+max = [0.525, 0.25, 0.525]
+shape = "sphere"
+[entities.lowpass_jar_dome.material]
+color = [0.65, 0.85, 0.95, 0.22]
+roughness = 0.05
+metallic = 0.0
+opacity = 0.22
+cast_shadows = false
+
+[entities.lowpass_jar_knob]
+archetype = "furniture"
+parent = "lowpass_jar"
+[entities.lowpass_jar_knob.transform]
+position = [0.0, 1.05, 0.0]
+[entities.lowpass_jar_knob.bounds]
+min = [-0.07, -0.07, -0.07]
+max = [0.07, 0.07, 0.07]
+shape = "sphere"
+[entities.lowpass_jar_knob.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.lowpass_lamp]
+archetype = "furniture"
+parent = "ex_lowpass"
+[entities.lowpass_lamp.transform]
+position = [-1.2, 0.2, 0.7]
+[entities.lowpass_lamp.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.lowpass_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false
+[entities.lowpass_lamp.light]
+type = "point"
+color = [1.0, 0.84, 0.5]
+intensity = 2.2
+range = 9.0
+
+# ---------------------------------------------------------------------------
+#  13  Sounds without a script: audio_trigger on three plates and a gate
+# ---------------------------------------------------------------------------
+
+# Exhibit: plates, balls, and a pendulum through a gate
+[entities.ex_triggers]
+[entities.ex_triggers.transform]
+position = [-12.3728, 2.1, 1.7789]
+rotation = [0.0, 98.1818, 0.0]
+
+[entities.plinth_triggers]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.plinth_triggers.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_triggers.bounds]
+min = [-2.9, -0.25, -1.3]
+max = [2.9, 0.25, 1.3]
+[entities.plinth_triggers.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_triggers.collider]
+shape = "box"
+size = [5.8, 0.5, 2.6]
+[entities.plinth_triggers.rigidbody]
+body_type = "static"
+
+[entities.plinth_triggers_lip]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.plinth_triggers_lip.transform]
+position = [0.0, -0.03, 1.312]
+[entities.plinth_triggers_lip.bounds]
+min = [-2.915, -0.03, -0.0125]
+max = [2.915, 0.03, 0.0125]
+[entities.plinth_triggers_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.screen_triggers]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.screen_triggers.transform]
+position = [0.0, 1.05, -1.65]
+[entities.screen_triggers.bounds]
+min = [-3.5, -1.8, -0.08]
+max = [3.5, 1.8, 0.08]
+[entities.screen_triggers.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+[entities.trig_leg_wood]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_leg_wood.transform]
+position = [-2.2, 0.25, 0.0]
+[entities.trig_leg_wood.bounds]
+min = [-0.05, -0.25, -0.05]
+max = [0.05, 0.25, 0.05]
+shape = "cylinder"
+[entities.trig_leg_wood.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+# A plate with audio_trigger.on_collision = "knock": the trigger plays it, no script does
+[entities.trig_plate_wood]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_plate_wood.transform]
+position = [-2.2, 0.55, 0.0]
+[entities.trig_plate_wood.bounds]
+min = [-0.4, -0.05, -0.4]
+max = [0.4, 0.05, 0.4]
+[entities.trig_plate_wood.material]
+color = [0.6, 0.45, 0.28, 1.0]
+roughness = 0.6
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+[entities.trig_plate_wood.collider]
+shape = "box"
+size = [0.8, 0.1, 0.8]
+restitution = 0.72
+restitution_combine = "max"
+friction = 0.4
+[entities.trig_plate_wood.rigidbody]
+body_type = "static"
+[entities.trig_plate_wood.audio_trigger]
+on_collision = "knock"
+volume = 0.8
+impulse_volume = [0.08, 1.9]
+pitch_spread = 0.5
+min_gap = 0.04
+min_distance = 3.0
+max_distance = 30.0
+enabled = false
+group = "triggers"
+max_same = 8
+[entities.trig_plate_wood.script]
+source = "plate.rhai"
+
+[entities.trig_ball_0]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_ball_0.transform]
+position = [-2.2, 2.3, 0.0]
+[entities.trig_ball_0.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.trig_ball_0.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.2
+metallic = 0.0
+[entities.trig_ball_0.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+restitution = 0.72
+friction = 0.3
+[entities.trig_ball_0.rigidbody]
+body_type = "dynamic"
+mass = 0.2
+
+[entities.trig_leg_glass]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_leg_glass.transform]
+position = [-1.15, 0.25, 0.0]
+[entities.trig_leg_glass.bounds]
+min = [-0.05, -0.25, -0.05]
+max = [0.05, 0.25, 0.05]
+shape = "cylinder"
+[entities.trig_leg_glass.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+# A plate with audio_trigger.on_collision = "plink": the trigger plays it, no script does
+[entities.trig_plate_glass]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_plate_glass.transform]
+position = [-1.15, 0.55, 0.0]
+[entities.trig_plate_glass.bounds]
+min = [-0.4, -0.05, -0.4]
+max = [0.4, 0.05, 0.4]
+[entities.trig_plate_glass.material]
+color = [0.55, 0.75, 0.85, 1.0]
+roughness = 0.1
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+[entities.trig_plate_glass.collider]
+shape = "box"
+size = [0.8, 0.1, 0.8]
+restitution = 0.72
+restitution_combine = "max"
+friction = 0.4
+[entities.trig_plate_glass.rigidbody]
+body_type = "static"
+[entities.trig_plate_glass.audio_trigger]
+on_collision = "plink"
+volume = 0.8
+impulse_volume = [0.08, 1.9]
+pitch_spread = 0.5
+min_gap = 0.04
+min_distance = 3.0
+max_distance = 30.0
+enabled = false
+group = "triggers"
+max_same = 8
+[entities.trig_plate_glass.script]
+source = "plate.rhai"
+
+[entities.trig_ball_1]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_ball_1.transform]
+position = [-1.15, 2.55, 0.0]
+[entities.trig_ball_1.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.trig_ball_1.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.2
+metallic = 0.0
+[entities.trig_ball_1.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+restitution = 0.72
+friction = 0.3
+[entities.trig_ball_1.rigidbody]
+body_type = "dynamic"
+mass = 0.2
+
+[entities.trig_leg_drum]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_leg_drum.transform]
+position = [-0.1, 0.25, 0.0]
+[entities.trig_leg_drum.bounds]
+min = [-0.05, -0.25, -0.05]
+max = [0.05, 0.25, 0.05]
+shape = "cylinder"
+[entities.trig_leg_drum.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+# A plate with audio_trigger.on_collision = "thud": the trigger plays it, no script does
+[entities.trig_plate_drum]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_plate_drum.transform]
+position = [-0.1, 0.55, 0.0]
+[entities.trig_plate_drum.bounds]
+min = [-0.4, -0.05, -0.4]
+max = [0.4, 0.05, 0.4]
+shape = "cylinder"
+[entities.trig_plate_drum.material]
+color = [0.55, 0.1, 0.07, 1.0]
+roughness = 0.7
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+[entities.trig_plate_drum.collider]
+shape = "cylinder"
+size = [0.8, 0.1, 0.8]
+restitution = 0.72
+restitution_combine = "max"
+friction = 0.4
+[entities.trig_plate_drum.rigidbody]
+body_type = "static"
+[entities.trig_plate_drum.audio_trigger]
+on_collision = "thud"
+volume = 0.8
+impulse_volume = [0.08, 1.9]
+pitch_spread = 0.5
+min_gap = 0.04
+min_distance = 3.0
+max_distance = 30.0
+enabled = false
+group = "triggers"
+max_same = 8
+[entities.trig_plate_drum.script]
+source = "plate.rhai"
+
+[entities.trig_ball_2]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_ball_2.transform]
+position = [-0.1, 2.8, 0.0]
+[entities.trig_ball_2.bounds]
+min = [-0.11, -0.11, -0.11]
+max = [0.11, 0.11, 0.11]
+shape = "sphere"
+[entities.trig_ball_2.material]
+color = [0.86, 0.84, 0.78, 1.0]
+roughness = 0.2
+metallic = 0.0
+[entities.trig_ball_2.collider]
+shape = "sphere"
+size = [0.22, 0.22, 0.22]
+restitution = 0.72
+friction = 0.3
+[entities.trig_ball_2.rigidbody]
+body_type = "dynamic"
+mass = 0.2
+
+[entities.trig_frame_l]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_frame_l.transform]
+position = [0.8, 1.25, -0.55]
+[entities.trig_frame_l.bounds]
+min = [-0.045, -1.25, -0.045]
+max = [0.045, 1.25, 0.045]
+shape = "cylinder"
+[entities.trig_frame_l.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.trig_frame_r]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_frame_r.transform]
+position = [2.7, 1.25, -0.55]
+[entities.trig_frame_r.bounds]
+min = [-0.045, -1.25, -0.045]
+max = [0.045, 1.25, 0.045]
+shape = "cylinder"
+[entities.trig_frame_r.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.trig_beam]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_beam.transform]
+position = [1.75, 2.5, -0.55]
+[entities.trig_beam.bounds]
+min = [-1.05, -0.045, -0.045]
+max = [1.05, 0.045, 0.045]
+[entities.trig_beam.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+[entities.trig_beam.collider]
+shape = "box"
+size = [2.1, 0.09, 0.09]
+[entities.trig_beam.rigidbody]
+body_type = "static"
+
+# The pendulum's bob: a dynamic body on a hinge, swinging through the gate
+[entities.trig_bob]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_bob.transform]
+position = [3.0505, 1.329, -0.55]
+rotation = [0.0, 0.0, 48.0]
+[entities.trig_bob.bounds]
+min = [-0.15, -0.15, -0.15]
+max = [0.15, 0.15, 0.15]
+shape = "sphere"
+[entities.trig_bob.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.25
+metallic = 1.0
+[entities.trig_bob.collider]
+shape = "sphere"
+size = [0.3, 0.3, 0.3]
+[entities.trig_bob.rigidbody]
+body_type = "dynamic"
+mass = 2.0
+linear_damping = 0.3
+angular_damping = 0.0
+
+[entities.trig_bob.joint]
+type = "hinge"
+parent = "trig_beam"
+anchor = [0.0, 1.75, 0.0]
+axis = [0.0, 0.0, 1.0]
+
+[entities.trig_rod]
+archetype = "furniture"
+parent = "trig_bob"
+[entities.trig_rod.transform]
+position = [0.0, 0.875, 0.0]
+[entities.trig_rod.bounds]
+min = [-0.015, -0.875, -0.015]
+max = [0.015, 0.875, 0.015]
+shape = "cylinder"
+[entities.trig_rod.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.trig_gate_a]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_gate_a.transform]
+position = [1.75, 0.55, -0.97]
+[entities.trig_gate_a.bounds]
+min = [-0.035, -0.55, -0.035]
+max = [0.035, 0.55, 0.035]
+shape = "cylinder"
+[entities.trig_gate_a.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.trig_gate_b]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_gate_b.transform]
+position = [1.75, 0.55, -0.13]
+[entities.trig_gate_b.bounds]
+min = [-0.035, -0.55, -0.035]
+max = [0.035, 0.55, 0.035]
+shape = "cylinder"
+[entities.trig_gate_b.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.trig_gate_top]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_gate_top.transform]
+position = [1.75, 1.1, -0.55]
+[entities.trig_gate_top.bounds]
+min = [-0.035, -0.035, -0.455]
+max = [0.035, 0.035, 0.455]
+[entities.trig_gate_top.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+
+# The gate: a sensor with audio_trigger.on_enter and on_exit
+[entities.trig_gate]
+parent = "ex_triggers"
+[entities.trig_gate.transform]
+position = [1.75, 0.72, -0.55]
+[entities.trig_gate.collider]
+shape = "box"
+size = [0.5, 0.7, 0.7]
+is_sensor = true
+[entities.trig_gate.rigidbody]
+body_type = "static"
+[entities.trig_gate.audio_trigger]
+on_enter = "enter"
+on_exit = "exit"
+volume = 0.7
+min_distance = 3.0
+max_distance = 30.0
+enabled = false
+group = "triggers"
+[entities.trig_gate.script]
+source = "gate.rhai"
+
+[entities.trig_handbell_post]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_handbell_post.transform]
+position = [2.55, 0.5, 0.85]
+[entities.trig_handbell_post.bounds]
+min = [-0.03, -0.5, -0.03]
+max = [0.03, 0.5, 0.03]
+shape = "cylinder"
+[entities.trig_handbell_post.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+# The hand bell: audio_trigger.on_interact, rung by whoever walks up and presses F
+[entities.trig_handbell]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_handbell.transform]
+position = [2.55, 1.16, 0.85]
+[entities.trig_handbell.bounds]
+min = [-0.13, -0.14, -0.13]
+max = [0.13, 0.14, 0.13]
+shape = "cylinder"
+[entities.trig_handbell.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+emissive = [0.0, 0.0, 0.0]
+[entities.trig_handbell.interactable]
+prompt_text = "Ring"
+range = 2.6
+[entities.trig_handbell.audio_trigger]
+on_interact = "bell"
+pitch = 1.682
+volume = 0.7
+bus = "bells"
+min_distance = 3.0
+max_distance = 30.0
+group = "triggers"
+[entities.trig_handbell.script]
+source = "handbell.rhai"
+
+[entities.trig_handbell_crown]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.trig_handbell_crown.transform]
+position = [2.55, 1.32, 0.85]
+[entities.trig_handbell_crown.bounds]
+min = [-0.12, -0.065, -0.12]
+max = [0.12, 0.065, 0.12]
+shape = "sphere"
+[entities.trig_handbell_crown.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.26
+metallic = 1.0
+
+[entities.triggers_lamp]
+archetype = "furniture"
+parent = "ex_triggers"
+[entities.triggers_lamp.transform]
+position = [-1.2, 0.18, 0.95]
+[entities.triggers_lamp.bounds]
+min = [-0.1, -0.1, -0.1]
+max = [0.1, 0.1, 0.1]
+shape = "sphere"
+[entities.triggers_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.046, 0.047, 0.05]
+cast_shadows = false
+[entities.triggers_lamp.light]
+type = "point"
+color = [0.92, 0.94, 1.0]
+intensity = 2.4
+range = 9.0
+
+# ---------------------------------------------------------------------------
+#  14  The sound's own clock: sixteen pads lit from audio_position, sixteen from summed frames
+# ---------------------------------------------------------------------------
+
+# Exhibit: two rows of pads
+[entities.ex_clock]
+[entities.ex_clock.transform]
+position = [-11.3704, 2.1, -5.1927]
+rotation = [0.0, 65.4545, 0.0]
+
+[entities.plinth_clock]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.plinth_clock.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_clock.bounds]
+min = [-2.8, -0.25, -1.2]
+max = [2.8, 0.25, 1.2]
+[entities.plinth_clock.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_clock.collider]
+shape = "box"
+size = [5.6, 0.5, 2.4]
+[entities.plinth_clock.rigidbody]
+body_type = "static"
+
+[entities.plinth_clock_lip]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.plinth_clock_lip.transform]
+position = [0.0, -0.03, 1.212]
+[entities.plinth_clock_lip.bounds]
+min = [-2.815, -0.03, -0.0125]
+max = [2.815, 0.03, 0.0125]
+[entities.plinth_clock_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.screen_clock]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.screen_clock.transform]
+position = [0.0, 1.05, -1.55]
+[entities.screen_clock.bounds]
+min = [-3.4, -1.8, -0.08]
+max = [3.4, 1.8, 0.08]
+[entities.screen_clock.material]
+color = [0.045, 0.05, 0.065, 1.0]
+roughness = 0.8
+metallic = 0.0
+
+# The click track: two bars of sixteenths, a loop, placed on the plinth
+[entities.clock_source]
+parent = "ex_clock"
+[entities.clock_source.transform]
+position = [0.0, 1.0, 0.0]
+[entities.clock_source.audio_source]
+file = "audio/clock.wav"
+loop = true
+spatial = true
+volume = 0.0
+autoplay = false
+min_distance = 6.5
+max_distance = 16.0
+rolloff = 1.0
+bus = "sfx"
+
+[entities.clock_rail_a]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_rail_a.transform]
+position = [0.0, 1.28, -0.35]
+[entities.clock_rail_a.bounds]
+min = [-2.6, -0.025, -0.025]
+max = [2.6, 0.025, 0.025]
+[entities.clock_rail_a.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.clock_rail_d]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_rail_d.transform]
+position = [0.0, 0.5, 0.25]
+[entities.clock_rail_d.bounds]
+min = [-2.6, -0.025, -0.025]
+max = [2.6, 0.025, 0.025]
+[entities.clock_rail_d.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.6
+metallic = 0.8
+
+[entities.clock_post_a_l]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_post_a_l.transform]
+position = [-2.6, 0.64, -0.35]
+[entities.clock_post_a_l.bounds]
+min = [-0.03, -0.64, -0.03]
+max = [0.03, 0.64, 0.03]
+shape = "cylinder"
+[entities.clock_post_a_l.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.clock_post_d_l]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_post_d_l.transform]
+position = [-2.6, 0.25, 0.25]
+[entities.clock_post_d_l.bounds]
+min = [-0.03, -0.25, -0.03]
+max = [0.03, 0.25, 0.03]
+shape = "cylinder"
+[entities.clock_post_d_l.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.clock_post_a_r]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_post_a_r.transform]
+position = [2.6, 0.64, -0.35]
+[entities.clock_post_a_r.bounds]
+min = [-0.03, -0.64, -0.03]
+max = [0.03, 0.64, 0.03]
+shape = "cylinder"
+[entities.clock_post_a_r.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.clock_post_d_r]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_post_d_r.transform]
+position = [2.6, 0.25, 0.25]
+[entities.clock_post_d_r.bounds]
+min = [-0.03, -0.25, -0.03]
+max = [0.03, 0.25, 0.03]
+shape = "cylinder"
+[entities.clock_post_d_r.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.clock_a_00]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_00.transform]
+position = [-2.4, 1.28, -0.35]
+[entities.clock_a_00.bounds]
+min = [-0.13, -0.13, -0.04]
+max = [0.13, 0.13, 0.04]
+[entities.clock_a_00.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_00]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_00.transform]
+position = [-2.4, 0.5, 0.25]
+[entities.clock_d_00.bounds]
+min = [-0.13, -0.13, -0.04]
+max = [0.13, 0.13, 0.04]
+[entities.clock_d_00.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_01]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_01.transform]
+position = [-2.08, 1.28, -0.35]
+[entities.clock_a_01.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_01.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_01]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_01.transform]
+position = [-2.08, 0.5, 0.25]
+[entities.clock_d_01.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_01.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_02]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_02.transform]
+position = [-1.76, 1.28, -0.35]
+[entities.clock_a_02.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_02.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_02]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_02.transform]
+position = [-1.76, 0.5, 0.25]
+[entities.clock_d_02.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_02.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_03]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_03.transform]
+position = [-1.44, 1.28, -0.35]
+[entities.clock_a_03.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_03.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_03]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_03.transform]
+position = [-1.44, 0.5, 0.25]
+[entities.clock_d_03.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_03.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_04]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_04.transform]
+position = [-1.12, 1.28, -0.35]
+[entities.clock_a_04.bounds]
+min = [-0.13, -0.13, -0.04]
+max = [0.13, 0.13, 0.04]
+[entities.clock_a_04.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_04]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_04.transform]
+position = [-1.12, 0.5, 0.25]
+[entities.clock_d_04.bounds]
+min = [-0.13, -0.13, -0.04]
+max = [0.13, 0.13, 0.04]
+[entities.clock_d_04.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_05]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_05.transform]
+position = [-0.8, 1.28, -0.35]
+[entities.clock_a_05.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_05.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_05]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_05.transform]
+position = [-0.8, 0.5, 0.25]
+[entities.clock_d_05.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_05.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_06]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_06.transform]
+position = [-0.48, 1.28, -0.35]
+[entities.clock_a_06.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_06.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_06]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_06.transform]
+position = [-0.48, 0.5, 0.25]
+[entities.clock_d_06.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_06.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_07]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_07.transform]
+position = [-0.16, 1.28, -0.35]
+[entities.clock_a_07.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_07.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_07]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_07.transform]
+position = [-0.16, 0.5, 0.25]
+[entities.clock_d_07.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_07.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_08]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_08.transform]
+position = [0.16, 1.28, -0.35]
+[entities.clock_a_08.bounds]
+min = [-0.13, -0.13, -0.04]
+max = [0.13, 0.13, 0.04]
+[entities.clock_a_08.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_08]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_08.transform]
+position = [0.16, 0.5, 0.25]
+[entities.clock_d_08.bounds]
+min = [-0.13, -0.13, -0.04]
+max = [0.13, 0.13, 0.04]
+[entities.clock_d_08.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_09]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_09.transform]
+position = [0.48, 1.28, -0.35]
+[entities.clock_a_09.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_09.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_09]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_09.transform]
+position = [0.48, 0.5, 0.25]
+[entities.clock_d_09.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_09.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_10]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_10.transform]
+position = [0.8, 1.28, -0.35]
+[entities.clock_a_10.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_10.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_10]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_10.transform]
+position = [0.8, 0.5, 0.25]
+[entities.clock_d_10.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_10.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_11]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_11.transform]
+position = [1.12, 1.28, -0.35]
+[entities.clock_a_11.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_11.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_11]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_11.transform]
+position = [1.12, 0.5, 0.25]
+[entities.clock_d_11.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_11.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_12]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_12.transform]
+position = [1.44, 1.28, -0.35]
+[entities.clock_a_12.bounds]
+min = [-0.13, -0.13, -0.04]
+max = [0.13, 0.13, 0.04]
+[entities.clock_a_12.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_12]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_12.transform]
+position = [1.44, 0.5, 0.25]
+[entities.clock_d_12.bounds]
+min = [-0.13, -0.13, -0.04]
+max = [0.13, 0.13, 0.04]
+[entities.clock_d_12.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_13]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_13.transform]
+position = [1.76, 1.28, -0.35]
+[entities.clock_a_13.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_13.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_13]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_13.transform]
+position = [1.76, 0.5, 0.25]
+[entities.clock_d_13.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_13.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_14]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_14.transform]
+position = [2.08, 1.28, -0.35]
+[entities.clock_a_14.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_14.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_14]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_14.transform]
+position = [2.08, 0.5, 0.25]
+[entities.clock_d_14.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_14.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_a_15]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_a_15.transform]
+position = [2.4, 1.28, -0.35]
+[entities.clock_a_15.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_a_15.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_d_15]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_d_15.transform]
+position = [2.4, 0.5, 0.25]
+[entities.clock_d_15.bounds]
+min = [-0.1, -0.1, -0.04]
+max = [0.1, 0.1, 0.04]
+[entities.clock_d_15.material]
+color = [0.09, 0.09, 0.1, 1.0]
+roughness = 0.3
+metallic = 0.0
+emissive = [0.0, 0.0, 0.0]
+cast_shadows = false
+
+[entities.clock_lamp]
+archetype = "furniture"
+parent = "ex_clock"
+[entities.clock_lamp.transform]
+position = [0.0, 2.2, 0.6]
+[entities.clock_lamp.bounds]
+min = [-0.07, -0.07, -0.07]
+max = [0.07, 0.07, 0.07]
+shape = "sphere"
+[entities.clock_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.046, 0.047, 0.05]
+cast_shadows = false
+[entities.clock_lamp.light]
+type = "point"
+color = [0.92, 0.94, 1.0]
+intensity = 1.6
+range = 9.0
+
+# ---------------------------------------------------------------------------
+#  15  The bench: one sound, every option
+# ---------------------------------------------------------------------------
+
+# Exhibit: the bench
+[entities.ex_bench]
+[entities.ex_bench.transform]
+position = [-6.758, 2.1, -10.5157]
+rotation = [0.0, 32.7273, 0.0]
+
+[entities.plinth_bench]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.plinth_bench.transform]
+position = [0.0, -0.25, 0.0]
+[entities.plinth_bench.bounds]
+min = [-1.5, -0.25, -1.2]
+max = [1.5, 0.25, 1.2]
+[entities.plinth_bench.material]
+color = [0.15, 0.16, 0.19, 1.0]
+roughness = 0.55
+metallic = 0.0
+[entities.plinth_bench.collider]
+shape = "box"
+size = [3.0, 0.5, 2.4]
+[entities.plinth_bench.rigidbody]
+body_type = "static"
+
+[entities.plinth_bench_lip]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.plinth_bench_lip.transform]
+position = [0.0, -0.03, 1.212]
+[entities.plinth_bench_lip.bounds]
+min = [-1.515, -0.03, -0.0125]
+max = [1.515, 0.03, 0.0125]
+[entities.plinth_bench_lip.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_table]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_table.transform]
+position = [0.0, 0.42, 0.2]
+[entities.bench_table.bounds]
+min = [-0.8, -0.03, -0.4]
+max = [0.8, 0.03, 0.4]
+[entities.bench_table.material]
+color = [0.6, 0.45, 0.28, 1.0]
+roughness = 0.5
+metallic = 0.0
+
+[entities.bench_leg_lb]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_leg_lb.transform]
+position = [-0.72, 0.21, -0.12]
+[entities.bench_leg_lb.bounds]
+min = [-0.025, -0.21, -0.025]
+max = [0.025, 0.21, 0.025]
+shape = "cylinder"
+[entities.bench_leg_lb.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bench_leg_lf]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_leg_lf.transform]
+position = [-0.72, 0.21, 0.52]
+[entities.bench_leg_lf.bounds]
+min = [-0.025, -0.21, -0.025]
+max = [0.025, 0.21, 0.025]
+shape = "cylinder"
+[entities.bench_leg_lf.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bench_leg_rb]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_leg_rb.transform]
+position = [0.72, 0.21, -0.12]
+[entities.bench_leg_rb.bounds]
+min = [-0.025, -0.21, -0.025]
+max = [0.025, 0.21, 0.025]
+shape = "cylinder"
+[entities.bench_leg_rb.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bench_leg_rf]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_leg_rf.transform]
+position = [0.72, 0.21, 0.52]
+[entities.bench_leg_rf.bounds]
+min = [-0.025, -0.21, -0.025]
+max = [0.025, 0.21, 0.025]
+shape = "cylinder"
+[entities.bench_leg_rf.material]
+color = [0.09, 0.095, 0.11, 1.0]
+roughness = 0.5
+metallic = 0.8
+
+[entities.bench_key]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_key.transform]
+position = [0.0, 0.5, 0.2]
+[entities.bench_key.bounds]
+min = [-0.25, -0.05, -0.15]
+max = [0.25, 0.05, 0.15]
+[entities.bench_key.material]
+color = [0.78, 0.56, 0.27, 1.0]
+roughness = 0.3
+metallic = 1.0
+
+[entities.bench_table_lamp]
+archetype = "furniture"
+parent = "ex_bench"
+[entities.bench_table_lamp.transform]
+position = [-0.55, 0.62, 0.2]
+[entities.bench_table_lamp.bounds]
+min = [-0.08, -0.08, -0.08]
+max = [0.08, 0.08, 0.08]
+shape = "sphere"
+[entities.bench_table_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.045, 0.0425, 0.0375]
+cast_shadows = false
+[entities.bench_table_lamp.light]
+type = "point"
+color = [0.9, 0.85, 0.75]
+intensity = 1.4
+range = 7.0
+
+# ---------------------------------------------------------------------------
+#    The bench's lamp: where its sound is, out along the line from the plinth
+# ---------------------------------------------------------------------------
+
+[entities.bench_lamp]
+archetype = "furniture"
+[entities.bench_lamp.transform]
+position = [-8.3799, 3.6, -13.0394]
+[entities.bench_lamp.bounds]
+min = [-0.2, -0.2, -0.2]
+max = [0.2, 0.2, 0.2]
+shape = "sphere"
+[entities.bench_lamp.material]
+color = [0.1, 0.1, 0.11, 1.0]
+roughness = 0.25
+metallic = 0.0
+emissive = [0.05, 0.042, 0.025]
+cast_shadows = false

@@ -1,0 +1,196 @@
+# Soundings' keys. The director (scripts/soundings.rhai) reads them all;
+# station_1 to station_9 and station_0 (the tenth) jump straight to one.
+# The move_* actions, sprint and jump are the first-person player's, which
+# the director gives its legs in walk mode (Tab); interact (F) rings what is
+# in reach of it.
+
+version = 1
+game_id = "flint_demos_soundings"
+
+[actions.next_station]
+kind = "button"
+[[actions.next_station.bindings]]
+type = "key"
+code = "ArrowRight"
+[[actions.next_station.bindings]]
+type = "key"
+code = "KeyE"
+
+[actions.prev_station]
+kind = "button"
+[[actions.prev_station.bindings]]
+type = "key"
+code = "ArrowLeft"
+[[actions.prev_station.bindings]]
+type = "key"
+code = "KeyQ"
+
+[actions.pause]
+kind = "button"
+[[actions.pause.bindings]]
+type = "key"
+code = "KeyP"
+
+[actions.captions]
+kind = "button"
+[[actions.captions.bindings]]
+type = "key"
+code = "KeyH"
+
+[actions.walk]
+kind = "button"
+[[actions.walk.bindings]]
+type = "key"
+code = "Tab"
+
+[actions.act]
+kind = "button"
+[[actions.act.bindings]]
+type = "key"
+code = "Space"
+
+# The first-person package's own word: F rings the hand bell in walk mode
+# (audio_trigger.on_interact), E being a station step here.
+[actions.interact]
+kind = "button"
+[[actions.interact.bindings]]
+type = "key"
+code = "KeyF"
+
+[actions.reset]
+kind = "button"
+[[actions.reset.bindings]]
+type = "key"
+code = "KeyR"
+
+[actions.user]
+kind = "button"
+[[actions.user.bindings]]
+type = "key"
+code = "KeyU"
+
+[actions.bench_up]
+kind = "button"
+[[actions.bench_up.bindings]]
+type = "key"
+code = "ArrowUp"
+
+[actions.bench_down]
+kind = "button"
+[[actions.bench_down.bindings]]
+type = "key"
+code = "ArrowDown"
+
+[actions.bench_less]
+kind = "button"
+[[actions.bench_less.bindings]]
+type = "key"
+code = "Minus"
+[[actions.bench_less.bindings]]
+type = "key"
+code = "NumpadSubtract"
+
+[actions.bench_more]
+kind = "button"
+[[actions.bench_more.bindings]]
+type = "key"
+code = "Equal"
+[[actions.bench_more.bindings]]
+type = "key"
+code = "NumpadAdd"
+
+[actions.move_forward]
+kind = "button"
+[[actions.move_forward.bindings]]
+type = "key"
+code = "KeyW"
+
+[actions.move_backward]
+kind = "button"
+[[actions.move_backward.bindings]]
+type = "key"
+code = "KeyS"
+
+[actions.move_left]
+kind = "button"
+[[actions.move_left.bindings]]
+type = "key"
+code = "KeyA"
+
+[actions.move_right]
+kind = "button"
+[[actions.move_right.bindings]]
+type = "key"
+code = "KeyD"
+
+[actions.sprint]
+kind = "button"
+[[actions.sprint.bindings]]
+type = "key"
+code = "ShiftLeft"
+
+[actions.jump]
+kind = "button"
+[[actions.jump.bindings]]
+type = "key"
+code = "Space"
+
+[actions.station_0]
+kind = "button"
+[[actions.station_0.bindings]]
+type = "key"
+code = "Digit0"
+
+[actions.station_1]
+kind = "button"
+[[actions.station_1.bindings]]
+type = "key"
+code = "Digit1"
+
+[actions.station_2]
+kind = "button"
+[[actions.station_2.bindings]]
+type = "key"
+code = "Digit2"
+
+[actions.station_3]
+kind = "button"
+[[actions.station_3.bindings]]
+type = "key"
+code = "Digit3"
+
+[actions.station_4]
+kind = "button"
+[[actions.station_4.bindings]]
+type = "key"
+code = "Digit4"
+
+[actions.station_5]
+kind = "button"
+[[actions.station_5.bindings]]
+type = "key"
+code = "Digit5"
+
+[actions.station_6]
+kind = "button"
+[[actions.station_6.bindings]]
+type = "key"
+code = "Digit6"
+
+[actions.station_7]
+kind = "button"
+[[actions.station_7.bindings]]
+type = "key"
+code = "Digit7"
+
+[actions.station_8]
+kind = "button"
+[[actions.station_8.bindings]]
+type = "key"
+code = "Digit8"
+
+[actions.station_9]
+kind = "button"
+[[actions.station_9.bindings]]
+type = "key"
+code = "Digit9"

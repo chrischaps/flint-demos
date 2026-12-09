@@ -1,0 +1,12 @@
+# A walk: Tab, a quarter turn to the right with the mouse (523.26 units at
+# 0.172 degrees a unit), forward for two seconds, a jump, then Tab back to
+# the tour. tests/walk.rhai checks where the walker and the camera went.
+1.0  down Tab
+1.1  up Tab
+1.2  look 523.26 0 0.2
+1.5  down KeyW
+3.5  up KeyW
+4.0  down Space
+4.1  up Space
+6.0  down Tab
+6.1  up Tab

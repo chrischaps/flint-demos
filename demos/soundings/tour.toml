@@ -1,0 +1,383 @@
+# Soundings' tour: fifteen stations, read by scripts/soundings.rhai with
+# load_data. Edit a station's words or camera here and reload the scene.
+#
+#   camera = "orbit"    round `center` at `radius`, `height` above it,
+#                       from `start_deg` at `deg_per_s`
+#   camera = "exhibit"  in front of exhibit `slot`, `dist` out, at `eye`
+#                       metres over the deck, looking at `look` over the
+#                       plinth's top, swaying by `sway` degrees over `sway_s`
+#   camera = "glide"    from `from` to `to` and back over `period` seconds,
+#                       looking at `at`; all three in exhibit `slot`'s frame
+#                       (x along the ring, y over the deck, z to the middle)
+#   camera = "point"    from `from` to `at` (world), drifting by `drift` m
+#
+# The camera is the listener: where a station stands is where it hears from.
+# `readout` names the live line under the words, which the director fills.
+
+[tour]
+hold = 16.0          # seconds a station lasts on autoplay
+flight = 2.6         # seconds the camera takes between stations
+ring = 12.5          # tools/build_scene.py's RING, SLOTS, TOP, DECK
+slots = 11
+top = 0.5
+deck = 1.6
+
+# Where each loud thing is and how far it carries: play_sound_at's options
+# and the audio_source fields the scene was written with
+[place]
+buoy_min = 8.0
+buoy_max = 150.0
+buoy_rolloff = 0.7
+horn = [-70.0, 28.5, -210.0]
+horn_min = 60.0
+horn_max = 1200.0
+horn_rolloff = 0.6
+horn_every = 14.0
+beacon_min = 2.5     # source_beacon's audio_source
+beacon_max = 16.0
+tender_min = 7.0     # tender's audio_source
+tender_max = 110.0
+tender_ring = 31.0   # metres from the middle of the mole
+organ_min = 9.0
+organ_max = 90.0
+ping_min = 4.0       # the three pingers' audio_sources (tools/build_scene.py)
+ping_max = 60.0
+rolloffs = [0.6, 1.0, 2.0]
+clock_min = 6.5      # clock_source's audio_source
+clock_max = 16.0
+cutter_x = -36.0     # the cutter's line, west of the mole, and half its run
+cutter_run = 84.0
+cutter_speed = 24.0
+cutter_min = 12.0
+cutter_max = 120.0
+cutter_rolloff = 1.0
+
+# The walk (Tab): what the director gives the first-person player while you
+# walk, and takes back on the tour: metres a second, the jump's speed, and
+# degrees turned per unit of mouse motion (the package's own number)
+[walk]
+speed = 3.4
+jump = 5.0
+look = 0.172
+
+# The organ's chamber and the far shore: the scene's reverb on the music bus
+# and echo on the shore bus, and how much the director turns up or sends
+[room]
+reverb = 0.5
+reverb_seconds = 1.8   # the tail's fall of 60 dB at feedback 0.9, damping 0.3 (the book's table)
+echo_time = 1.3
+echo_feedback = 0.35
+send = 0.8
+
+[duck]               # the scene's [audio.buses.music] duck
+bus = "music"
+under = "signal"
+by_db = -12.0
+attack = 0.08
+release = 0.8
+
+[[station]]
+id = "soundings"
+title = "Steering by ear"
+camera = "orbit"
+center = [0.0, 3.2, 0.0]
+radius = 30.0
+height = 6.0
+start_deg = 200.0
+deg_per_s = 3.2
+readout = "soundings"
+lines = [
+  "A mole in the fog, and nothing here can be seen from far off. So everything sounds,",
+  "and every light on it is a sound: seven bell buoys, a horn 220 m away, a tide organ.",
+  "The camera is the listener. As it turns, each bell moves from one ear to the other.",
+]
+
+[[station]]
+id = "source"
+title = "A sound has a place"
+camera = "glide"
+slot = 0
+from = [1.0, 1.9, 2.0]
+to = [9.5, 3.4, 17.0]
+at = [0.0, 2.6, 0.0]
+period = 13.0
+readout = "source"
+lines = [
+  "The beacon is one audio_source: a file, loop = true, and two distances. Inside",
+  "min_distance (the near ring) it is at full volume; at max_distance it is silent.",
+  "Past the far ring Flint pauses the loop, and picks it up where it stopped.",
+]
+
+[[station]]
+id = "rolloff"
+title = "How far it carries"
+camera = "glide"
+slot = 1
+from = [3.4, 2.0, 5.0]
+to = [22.0, 9.5, 58.0]
+at = [0.0, 2.2, 0.0]
+period = 13.0
+readout = "rolloff"
+lines = [
+  "Three pingers, each an audio_source with the same 4 m and 60 m and a rolloff of its own:",
+  "the curve between them, -60 * r^rolloff dB. At 2 a sound holds up and drops at the end,",
+  "as in a room. At 0.6 it falls away at once and then carries: a bell across open water.",
+]
+
+[[station]]
+id = "ears"
+title = "Left and right"
+camera = "point"
+from = [0.0, 3.6, 14.6]
+at = [0.0, 2.2, 44.0]
+drift = 0.5
+readout = "ears"
+lines = [
+  "The tender's engine is an audio_source that rides it. Flint places it for the listener",
+  "every frame: how loud by distance, and how much in each ear by where the camera faces.",
+  "It crosses in front from left to right, then goes round behind the mole.",
+]
+
+[[station]]
+id = "passing"
+title = "Going past"
+camera = "point"
+from = [-15.2, 3.4, 1.0]
+at = [-36.0, 1.8, 0.0]
+drift = 0.3
+readout = "passing"
+lines = [
+  "The cutter runs by at 24 m/s, its whistle held on one note: play_sound_on(cutter, \"whistle\"),",
+  "a script's sound that follows an entity. First with doppler: 0, and it only crosses and fades.",
+  "Then with doppler: 1: a semitone sharp as it comes, a semitone flat as it goes, read from the mixer.",
+]
+
+[[station]]
+id = "carillon"
+title = "One sample, a whole scale"
+camera = "exhibit"
+slot = 2
+dist = 6.4
+eye = 2.5
+look = 1.5
+sway = 7.0
+sway_s = 14.0
+readout = "carillon"
+lines = [
+  "Eight bells and one file. play_sound_at(\"bell\", x, y, z, #{ pitch: 1.498, max_same: 12 }) plays",
+  "it faster, which is higher, from that bell's own place; max_same is room for every bell still ringing.",
+  "The script rings changes: each row the last with neighbours swapped. Space rings by hand.",
+]
+
+[[station]]
+id = "loops"
+title = "Loops, fades and a queue"
+camera = "exhibit"
+slot = 3
+dist = 5.6
+eye = 2.2
+look = 1.1
+sway = 7.0
+sway_s = 14.0
+readout = "loops"
+lines = [
+  "Rain and wind are loops (looping: true). set_sound_volume(handle, v, 2.5) fades one into the",
+  "other, and each column stands at sound_volume(handle), read back from the mixer. The lamps are",
+  "a queue: each call waits for is_sound_playing(last). Leaving, stop_sound_group stops them all.",
+]
+
+[[station]]
+id = "pitch"
+title = "Speed heard as pitch"
+camera = "exhibit"
+slot = 4
+dist = 5.4
+eye = 2.3
+look = 1.4
+sway = 8.0
+sway_s = 14.0
+readout = "pitch"
+lines = [
+  "The rotor's note is one looping sound. set_sound_pitch(handle, 2.0, 1.2) glides it an",
+  "octave up over 1.2 s, and the rotor turns at sound_pitch(handle): as fast as it sounds.",
+  "Out past it the tender does the same with a field: audio_source.pitch, set as it speeds up.",
+]
+
+[[station]]
+id = "buses"
+title = "A mixer in a table"
+camera = "exhibit"
+slot = 5
+dist = 6.2
+eye = 2.3
+look = 1.3
+sway = 6.0
+sway_s = 14.0
+readout = "buses"
+lines = [
+  "Seven buses, five of them this scene's own ([audio.buses] in its file). Every sound plays on one, and",
+  "set_bus_volume(bus, v, fade) turns a whole bus down with its children: weather alone, then",
+  "world, which takes three with it. Each bar is bus_level(bus), the mixer's own meter.",
+]
+
+[[station]]
+id = "duck"
+title = "Making room"
+camera = "exhibit"
+slot = 6
+dist = 5.6
+eye = 2.4
+look = 1.5
+sway = 6.0
+sway_s = 14.0
+readout = "duck"
+lines = [
+  "The lamp calls in Morse on the signal bus. In the scene file the music bus says",
+  "duck = { under = \"signal\", by_db = -12 }, so the organ drops 12 dB while a call sounds",
+  "and comes back after. No script fades anything; the trace is bus_duck_db(\"music\"). Space calls.",
+]
+
+[[station]]
+id = "lowpass"
+title = "Something in between"
+camera = "exhibit"
+slot = 7
+dist = 5.4
+eye = 2.3
+look = 1.5
+sway = 7.0
+sway_s = 14.0
+readout = "lowpass"
+lines = [
+  "A bell under glass. set_bus_lowpass(\"bells\", 500, 2.2) closes the bells bus from 20 kHz over",
+  "2.2 s, and the jar comes down with bus_lowpass(\"bells\"): the bell is muffled and the organ,",
+  "on another bus, is not. Then set_audio_lowpass(700, 0.4) puts the glass round everything.",
+]
+
+[[station]]
+id = "room"
+title = "Stone, and the far shore"
+camera = "point"
+from = [6.5, 3.3, 9.0]
+at = [-1.0, 5.0, -9.5]
+drift = 0.4
+readout = "room"
+lines = [
+  "The organ sounds in a chamber under the deck: set_bus_reverb(\"music\", 0.5, 1.5) turns its room",
+  "up, and when the organ stops short the stone rings on. The shore bus is all echo, 1.3 s: 220 m",
+  "there and back. A clap and the horn are sent to it (send: \"shore\") and come back. Space claps.",
+]
+
+[[station]]
+id = "triggers"
+title = "Sounds without a script"
+camera = "exhibit"
+slot = 8
+dist = 5.8
+eye = 2.2
+look = 1.1
+sway = 8.0
+sway_s = 14.0
+readout = "triggers"
+lines = [
+  "Each plate has an audio_trigger: on_collision = \"knock\", and Flint plays it when a ball lands,",
+  "as hard as the hit (impulse_volume), so every bounce is quieter than the last. The gate is a",
+  "sensor with on_enter and on_exit. The hand bell is on_interact: walk up (Tab) and press F.",
+]
+entities = ["triggers"]
+
+[[station]]
+id = "clock"
+title = "The sound's own clock"
+camera = "exhibit"
+slot = 9
+dist = 5.8
+eye = 2.3
+look = 0.9
+sway = 6.0
+sway_s = 14.0
+readout = "clock"
+lines = [
+  "A click track, started on cue by play_audio. The upper pads are lit from audio_position(source),",
+  "the mixer's clock. The lower ones add up delta_time, as a script might. Then one frame",
+  "takes half a second (Space does it again): the sum falls behind, and stays behind.",
+]
+
+[[station]]
+id = "bench"
+title = "The bench"
+camera = "exhibit"
+slot = 10
+dist = 6.0
+eye = 2.9
+look = 0.3
+sway = 5.0
+sway_s = 14.0
+readout = "bench"
+lines = [
+  "One sound with every option play_sound and play_sound_at take. Up and Down pick a key,",
+  "- and = change it, Space plays it, and the lamp stands where the sound is. The readout is",
+  "the call, what the falloff predicts for it, and what sound_level(handle) then measured.",
+]
+
+# The bench: each key's values, and where it starts
+[[bench]]
+key = "sound"
+values = ["bell", "ping", "hum", "music", "horn"]
+at = 0
+[[bench]]
+key = "volume"
+values = [0.2, 0.5, 0.8, 1.0]
+at = 2
+[[bench]]
+key = "pitch"
+values = [0.5, 0.75, 1.0, 1.5, 2.0]
+at = 2
+[[bench]]
+key = "looping"
+values = [false, true]
+at = 0
+[[bench]]
+key = "bus"
+values = ["sfx", "music", "world", "bells", "signal"]
+at = 3
+[[bench]]
+key = "placed"       # play_sound_at, or play_sound (no place, no distances)
+values = [false, true]
+at = 1
+[[bench]]
+key = "distance"     # metres from the camera to the sound
+values = [2.0, 8.0, 20.0, 40.0]
+at = 1
+[[bench]]
+key = "min_distance"
+values = [1.0, 4.0, 10.0]
+at = 0
+[[bench]]
+key = "max_distance"
+values = [25.0, 60.0, 200.0]
+at = 0
+[[bench]]
+key = "rolloff"
+values = [0.6, 1.0, 2.0]
+at = 2
+[[bench]]
+key = "send"         # a second voice of it on the shore bus, which is all echo
+values = ["none", "shore"]
+at = 0
+[[bench]]
+key = "bus_lowpass"  # set_bus_lowpass on the sound's bus, Hz
+values = [20000.0, 3000.0, 800.0]
+at = 0
+
+# What the bench does on autoplay: [seconds in, key, value's index, then play?].
+# A bell at 8 m; the same bell at 20 m, almost gone at the default 25 m; again
+# with max_distance 200; an octave down; then with its echo off the shore.
+[bench_demo]
+steps = [
+  [2.8, "sound", 0, true],
+  [5.0, "distance", 2, true],
+  [7.4, "max_distance", 2, true],
+  [9.8, "pitch", 0, true],
+  [12.4, "pitch", 2, false], [12.5, "distance", 1, false], [12.6, "send", 1, true],
+]

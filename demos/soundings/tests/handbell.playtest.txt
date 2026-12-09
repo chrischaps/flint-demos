@@ -1,0 +1,6 @@
+# The hand bell: stand beside it and press F (the `interact` action).
+# tests/handbell.rhai puts the walker there at 1 s and counts what rings.
+2.0  down KeyF
+2.1  up KeyF
+4.0  down KeyF
+4.1  up KeyF

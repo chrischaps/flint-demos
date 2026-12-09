@@ -51,9 +51,11 @@ frames every time.
 - Engine roadblocks a demo hits are filed as Flint issues, and the demo's
   README names their numbers.
 - **Every demo plays on play.chaps.dev** as one scene of this repo
-  (Flint's `tools/play-site/games.toml`, Flint#1803), bundled with only
-  what it reaches. So a scene or file a script loads is named as a whole
-  path in a string, never built at run time; the card's picture is
+  (`games.toml` in chrischaps/play.chaps.dev, Flint#1803, Flint#1813),
+  bundled with only what it reaches. So a scene or file a script loads is
+  named as a whole path in a string, never built at run time, and a sound
+  played by bare name (`"bell"`) needs its file named whole somewhere too
+  (Flint#2182); the card's picture is
   `web/poster.jpg` beside the scene. Check with
   `flint bundle <scene> --list --dry-run` and `flint-player --bundle <pack>`.
   A new demo, or a change worth showing, needs a new pin there.
