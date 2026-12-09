@@ -1,4 +1,4 @@
-# Cascade's tour: thirteen stations, read by scripts/cascade.rhai with
+# Cascade's tour: fourteen stations, read by scripts/cascade.rhai with
 # load_data. Edit a station's words or camera here and reload the scene.
 #
 #   camera = "orbit"    round `center` at `radius`, `height` above it,
@@ -8,6 +8,11 @@
 #                       (and `look_in` toward the middle), swaying by `sway`
 #                       degrees over `sway_s` seconds
 #   camera = "point"    from `from` to `at`, drifting by `drift` metres
+#   camera = "pair"     station `first`'s camera, then at `then_at` seconds a
+#                       flight to station `second`'s
+#
+# `view` names a package's debug view the station shows (Flint#1859): on as
+# the camera lands, off as it leaves, unless F3 or --debug-mode had it on.
 #
 # `readout` is the live line under the words: the director fills the ones
 # it knows by name (machine, contacts, bounce, motors, ...).
@@ -248,6 +253,25 @@ lines = [
   "ccd (continuous collision detection). Gravity is the world's: the Moon is 1.62.",
 ]
 entities = ["bench"]
+
+# What Rapier sees (Flint#1859): the machine, then the joints, in the
+# physics view, which the director turns on as the camera lands and off as
+# it leaves (`view`). camera = "pair": station `first`'s camera, then at
+# `then_at` seconds a flight to station `second`'s.
+[[station]]
+id = "seen"
+title = "What Rapier sees"
+camera = "pair"
+first = "cascade"
+second = "joints"
+then_at = 8.0
+view = "physics"
+readout = "seen"
+lines = [
+  "The physics view: every collider as Rapier has it. Sky blue is static, never moved;",
+  "orange is kinematic, the slats, where the script puts them; mint is dynamic and awake,",
+  "lavender asleep. Purple is a joint and its free axis; vermillion, a contact and its normal.",
+]
 
 # The bench: each key's values, and where it starts
 [[bench]]

@@ -15,7 +15,7 @@ do yet.
 flint play demos/cascade/cascade.scene.toml
 ```
 
-It starts on autoplay: thirteen stations, 16 s each, with the camera flying
+It starts on autoplay: fourteen stations, 16 s each, with the camera flying
 between them. Each station has a few lines about what you're looking at and
 a live readout from the simulation. Take over whenever you like:
 
@@ -53,6 +53,7 @@ body type, the joints and the contacts over the picture. To start in it:
 | 11 | Rays | a turning head casts 64 rays a frame; hits drawn as points and normals that fade over 2 s | `raycast`, `draw_line_3d` |
 | 12 | Paths | a walker goes mark to mark round a maze; every 8 s a door turns sensor or solid and the grid bakes again round it | `find_path`, `move_along_path` |
 | 13 | The bench | one body with ten settings, dropped from 1 to 30 m onto a 2 cm glass pane: through it, or held with `ccd`; the world's gravity from Earth to the Moon | spawned bodies, `set_gravity`, `get_velocity` |
+| 14 | What Rapier sees | the machine, then the four joints, in the physics view: every collider as Rapier has it, coloured by body type, the joints' anchors and axes, the contacts | the station's `view = "physics"`: the director calls `show_debug_view` as the camera lands and again as it leaves |
 
 The stations are data. `tour.toml` holds each one's words, its camera and its
 readout, and the bench's keys, values and autoplay script.
@@ -136,8 +137,8 @@ under the shelf.
 The tour runs on game time, so a stepped capture draws the same frames every
 run. Each exhibit starts its cycle when its station is entered, so a station
 take starts at the start of it. `cascade.shots.toml` films the whole tour
-with its words, each station clean (no words, no flight in, 16 s), and the
-machine and the joints in the physics debug view:
+with its words and each station clean (no words, no flight in, 16 s),
+the fourteenth in the physics view it turns on itself:
 
 ```bash
 flint capture demos/cascade/cascade.shots.toml --encode mp4   # captures/cascade/<shot>/main.mp4
@@ -167,7 +168,7 @@ spatial sounds (`play_sound_at`), `load_data`, `draw_line_3d`,
 
 ## What the engine gained
 
-Building Cascade filed eighteen tickets against Flint (#1761 to #1778).
+Building Cascade filed eighteen tickets against Flint (#1761 to #1778), and its tour one more (#1859).
 Seventeen are merged, and Cascade now uses each fix:
 
 - **#1761** A script can push a body. The roller is thrown back up its ramp
@@ -189,7 +190,7 @@ Seventeen are merged, and Cascade now uses each fix:
   needs it: no collider specs are baked to GLBs.
 - **#1769** A headless playtest has the procgen mesh colliders. The machine's
   playtest dropped `--render`.
-- **#1770** The physics debug view and the F3 Physics panel: two takes film it.
+- **#1770** The physics debug view and the F3 Physics panel. Station 14 shows it.
 - **#1771** `bounds.shape`. The cylinder and capsule models and every
   `_look` child are gone.
 - **#1772** `on_collision(other, contact)`. Each chime rings as loud as the hit.
@@ -202,6 +203,10 @@ Seventeen are merged, and Cascade now uses each fix:
   each station headless.
 - **#1777** A spawned `convex` collider gets its hull. The barrel is
   dropped down the chute with the other shapes.
+- **#1859** A script shows a package's debug view. "What Rapier sees" is a
+  station on the tour: `show_debug_view("physics", true)` as the camera
+  lands, `false` as it leaves, and a view already on (F3, `--debug-mode`)
+  is left as the viewer set it (`debug_view_shown`).
 
 Still open:
 
@@ -214,6 +219,3 @@ Still open:
 - `move_along_path` reads and writes a parented entity's local position as
   if it were world, so a walker under its turned exhibit walked off the
   plinth (Flint#1778). The walker has no parent.
-- A script can't turn on a package's debug view (Flint#1859), so the physics
-  view is two separate takes (`view_machine`, `view_joints`) rather than a
-  station on the tour.

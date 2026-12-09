@@ -70,6 +70,17 @@ fn ex_dir(tour, k, dx, dy, dz) {
 // ---------------------------------------------------------------------
 
 fn station_pose(tour, st, u) {
+    if st.camera == "pair" {
+        let one = ();
+        let two = ();
+        for s in tour.station { if s.id == st.first { one = s; } if s.id == st.second { two = s; } }
+        let sw = num(st.then_at);
+        if u < sw { return station_pose(tour, one, u); }
+        let to = station_pose(tour, two, u - sw);
+        let k = (u - sw) / num(tour.tour.flight);
+        if k >= 1.0 { return to; }
+        return fly(station_pose(tour, one, sw), to, k);
+    }
     if st.camera == "orbit" {
         let c = vec3(st.center);
         let ang = rad(num(st.start_deg) + num(st.deg_per_s) * u);
@@ -201,6 +212,7 @@ let auto_t = 0.0;
 let captions = true;
 let walking = false;
 let readout = "";
+let view_ours = "";           // the debug view this tour turned on (Flint#1859), or ""
 let debug_cam = ();
 let serial = 0;
 let ghosts = 0;               // bodies retired: still in Rapier (Flint#1073)
@@ -392,6 +404,12 @@ fn on_update() {
         set_camera_target(pose.a[0], pose.a[1], pose.a[2]);
         last_pose = pose;
     }
+
+    // --- A station's debug view: on as the camera lands, off as it leaves.
+    //     One already on (F3, --debug-mode) is the viewer's, left as it is ---
+    let view = if st.contains("view") && !walking && u >= flight { st.view } else { "" };
+    if view_ours != "" && view_ours != view { show_debug_view(view_ours, false); view_ours = ""; }
+    if view != "" && view_ours == "" && !debug_view_shown(view) { show_debug_view(view, true); view_ours = view; }
 
     // --- Retired bodies leave the world once a physics step has seen them go ---
     let still = [];
@@ -820,6 +838,11 @@ fn on_update() {
         readout = `${ray_lines.len()} of 64 rays hit this frame  ·  ${ray_hits.len()} points in the last 2 s`;
     } else if here == "paths" {
         readout = `door ${if path_door_open { "open (a sensor)" } else { "shut (solid)" }}  ·  to mark ${path_mark + 1}: ${path_status}`;
+    } else if here == "seen" {
+        let part = if u < num(st.then_at) { "the machine" } else { "four joints" };
+        readout = if debug_view_shown(st.view) {
+            `${part}  ·  show_debug_view("${st.view}", true) as the camera landed  ·  off as it leaves`
+        } else { `${part}  ·  the view comes on as the camera lands` };
     } else if here == "bench" {
         if bench_bodies.len() > 0 {
             let b = bench_bodies[bench_bodies.len() - 1];
