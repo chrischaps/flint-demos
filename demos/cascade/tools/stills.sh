@@ -7,7 +7,7 @@
 # still_NN_<id>.png is one frame of each station's clean take (the player's
 # frames: physics runs there, not in `flint render`), at the moment that shows
 # the exhibit best: the dominoes mid-fall, the wall as the ball goes through
-# it, the sieve full; and the two physics-view takes (still_view_*.png).
+# it, the sieve full, the machine in the physics view.
 # stills.png is all of them on one sheet. Frames are
 # 30 a second from 1, so frame 0301 is 10 s in.
 set -euo pipefail
@@ -20,10 +20,11 @@ frame_of() {
         08_chain)    echo 0190 ;;   # 6.3 s: the ball through the wall
         10_layers)   echo 0391 ;;   # 13 s: the pour sorted
         13_bench)    echo 0373 ;;   # 12.4 s: the ccd ball at rest on the glass
+        14_seen)     echo 0181 ;;   # 6 s: the machine in the physics view
         *)           echo 0301 ;;
     esac
 }
-for d in captures/cascade/[01]*_* captures/cascade/view_*; do
+for d in captures/cascade/[01]*_*; do
     [ -d "$d/main" ] || continue
     id=$(basename "$d")
     cp "$d/main/frame_$(frame_of "$id").png" "$OUT/still_$id.png"

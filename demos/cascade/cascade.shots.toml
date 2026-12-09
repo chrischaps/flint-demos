@@ -20,7 +20,7 @@ out = "../../captures/cascade"
 [[shot]]
 id = "tour"
 scene = "cascade.scene.toml"
-seconds = 208.0
+seconds = 224.0
 notes = "The whole tour, autoplaying, with its words"
 
 [[shot]]
@@ -114,18 +114,12 @@ seconds = 16.0
 notes = "The bench, clean"
 args = ["--expression-timeline", "demos/cascade/shots/timelines/13_bench.timeline.json"]
 
-# What Rapier sees (Flint#1770): the physics debug view over two stations,
-# every collider by body type, the joints' anchors and axes, the contacts
+# What Rapier sees (Flint#1770): the station turns the physics view on
+# itself (Flint#1859), every collider by body type, the joints' anchors and
+# axes, the contacts: the machine, then the joints
 [[shot]]
-id = "view_machine"
+id = "14_seen"
 scene = "cascade.scene.toml"
 seconds = 16.0
-notes = "The machine in the physics debug view, clean"
-args = ["--expression-timeline", "demos/cascade/shots/timelines/01_cascade.timeline.json", "--debug-mode", "physics"]
-
-[[shot]]
-id = "view_joints"
-scene = "cascade.scene.toml"
-seconds = 16.0
-notes = "Four joints in the physics debug view, clean"
-args = ["--expression-timeline", "demos/cascade/shots/timelines/07_joints.timeline.json", "--debug-mode", "physics"]
+notes = "What Rapier sees, clean"
+args = ["--expression-timeline", "demos/cascade/shots/timelines/14_seen.timeline.json"]

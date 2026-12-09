@@ -7,7 +7,7 @@ steps there, where `flint render` steps none), picked by an expression
 timeline ({"station": N, "cut": true}, Flint#1776), so the frame is the same
 every run and no window opens. Writes renders/cascade/stations_<T>.png and
 each frame beside it. STATIONS is a comma list of station numbers (all
-thirteen by default); CAPTIONS=0 leaves the words off.
+fourteen by default); CAPTIONS=0 leaves the words off.
 """
 
 import json
@@ -22,7 +22,7 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 FLINT = os.environ.get("FLINT", os.path.join(ROOT, "engine", "target", "release", "flint"))
 T = float(sys.argv[1]) if len(sys.argv) > 1 else 9.0
 WIDTH = int(sys.argv[2]) if len(sys.argv) > 2 else 1280
-PICK = [int(s) for s in sys.argv[3].split(",")] if len(sys.argv) > 3 else list(range(1, 14))
+PICK = [int(s) for s in sys.argv[3].split(",")] if len(sys.argv) > 3 else list(range(1, 15))
 OUT = os.path.join(ROOT, "renders", "cascade")
 os.makedirs(OUT, exist_ok=True)
 
